@@ -13,6 +13,13 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
+  <div id="rest" hidden>
+    <p id="rest-text"></p>
+    <button type="button" id="rest-more">+30 s</button>
+    <button type="button" id="rest-stop">Stop</button>
+  </div>
+  <p id="rest-announcement" class="visually-hidden" role="status"></p>
+
   <main id="daily">
     <header>
       <div class="day-nav">
@@ -23,11 +30,11 @@
       <div class="day-tools">
         <input type="date" id="date-picker" min="2000-01-01" aria-label="Go to date">
         <nav>
-          <a class="open-page" href="#/due">Due</a>
-          <a class="open-page" href="#/decisions">Decisions</a>
-          <a class="open-page" href="#/charts">Charts</a>
-          <a class="open-page" href="#/trackers">Trackers</a>
-          <a class="open-page" href="#/backup">Backup</a>
+          <a href="#/due">Due</a>
+          <a href="#/decisions">Decisions</a>
+          <a href="#/charts">Charts</a>
+          <a href="#/trackers">Trackers</a>
+          <a href="#/backup">Backup</a>
         </nav>
       </div>
     </header>
@@ -90,6 +97,14 @@
       <h1 tabindex="-1">Workout</h1>
     </header>
     <div id="workout-content"></div>
+  </main>
+
+  <main id="history" hidden>
+    <header>
+      <a class="back" href="#/workout">Back</a>
+      <h1 tabindex="-1">Workout history</h1>
+    </header>
+    <div id="history-content"></div>
   </main>
 
   <p id="message" role="status" aria-live="polite"></p>

@@ -1,41 +1,23 @@
 import { localDate } from './trackers.js';
-import { dayAndMonth } from './due.js';
+import { dayAndMonth, fullDate } from './due.js';
 import {
-  EXERCISE, WORKOUT, KINDS, EXERCISE_NAME_LIMIT, exercisesOf, unfinishedWorkout, lastSets, prefill, setText, setsText,
-  parseSet, planAddExercise, planRemoveExercise, planStart, planInclude, planExclude, planLogSet, planRemoveSet,
+  EXERCISE, WORKOUT, PLAN, KINDS, EXERCISE_NAME_LIMIT, exercisesOf, unfinishedWorkout, lastSets, prefill, setText,
+  setsText, planText, parseSet, planAddExercise, planRemoveExercise, planStart, planInclude, planExclude, planLogSet, planRemoveSet,
   planFinish, planDiscard,
 } from './workout.js';
-import { byId, el, button, field, say, enqueue, saveThenRefresh, reconcile } from './ui.js';
-import { changeTracker, entriesOfTrackers } from './store.js';
+import { byId, el, button, field, say, enqueue, reconcile } from './ui.js';
+import { entriesOfTrackers } from './store.js';
+import { isRepeatTap, change, twoStep, historyLink } from './workoutactions.js';
+import { plansSection } from './planspage.js';
+import { restChoice, startRest, stopRest } from './restbar.js';
 
-const SAVE_FAILED = "Couldn't save that. Try again.";
 const LOAD_FAILED = "Couldn't open your workout. Close the app and open it again.";
 const NOTHING_LOGGED = 'Log a set first, or discard this workout.';
 const NAME_TAKEN = 'That name is already in the list.';
-const REPEAT_TAP_MS = 500;
-
-const lastTaps = new Map();
-
-// A double tap can outlast the save, and would then land on the refreshed screen as a new action.
-function isRepeatTap(action) {
-  const now = performance.now();
-  const repeated = now - (lastTaps.get(action) ?? -Infinity) < REPEAT_TAP_MS;
-  lastTaps.set(action, now);
-  return repeated;
-}
-
-// Resolves to the records written, or to nothing when saving failed.
-async function change(tracker, plan, refresh) {
-  let written;
-  const saved = await saveThenRefresh(async () => {
-    written = await changeTracker(tracker.id, plan);
-  }, refresh, SAVE_FAILED, LOAD_FAILED);
-  return saved ? written : undefined;
-}
 
 const numberInput = (inputMode) => el('input', { type: 'text', inputMode, autocomplete: 'off' });
 
-function exerciseBlock(workoutId, { exerciseId, name, kind }, previous, refresh) {
+function exerciseBlock(workoutId, { exerciseId, name, kind, planned }, previous, refresh) {
   const { inputLabel, field: countField } = KINDS[kind];
   const weight = numberInput('decimal');
   const count = numberInput('numeric');
@@ -49,17 +31,19 @@ function exerciseBlock(workoutId, { exerciseId, name, kind }, previous, refresh)
   }, { className: 'remove', 'aria-label': `Remove exercise: ${name}` });
   const element = el('section', { className: 'exercise' },
     el('h2', {}, name),
+    ...(planned ? [el('p', { className: 'detail' }, planText(planned, kind))] : []),
     ...(previous.length ? [el('p', { className: 'detail' }, `Last time: ${setsText(previous, kind)}`)] : []),
     list, form, exclude);
   let setCount;
 
-  form.onsubmit = (event) => {
+  form.onsubmit = async (event) => {
     event.preventDefault();
     const { set, error } = parseSet(kind, weight.value, count.value);
     if (error) return say(error);
     if (isRepeatTap(`log ${exerciseId}`)) return;
     const seen = setCount;
-    change(WORKOUT, (records) => planLogSet(records, workoutId, exerciseId, set, seen), refresh);
+    const written = await change(WORKOUT, (records) => planLogSet(records, workoutId, exerciseId, set, seen), refresh);
+    if (written?.length) startRest();
   };
 
   function show({ sets }) {
@@ -76,33 +60,18 @@ function exerciseBlock(workoutId, { exerciseId, name, kind }, previous, refresh)
     exclude.hidden = sets.length > 0;
     if (sets.length === setCount) return;
     setCount = sets.length;
-    const next = prefill(previous, sets);
+    const next = prefill(previous, sets, planned?.target, countField);
     weight.value = next?.weight ?? '';
     count.value = next?.[countField] ?? '';
   }
   return { element, show };
 }
 
-function discardControl(workoutId, refresh) {
-  const host = el('div', { className: 'actions' });
-  const ask = button('Discard workout', () => {
-    if (isRepeatTap('discard')) return;
-    const keep = button('Keep', () => {
-      host.replaceChildren(ask);
-      ask.focus();
-    });
-    host.replaceChildren(
-      el('p', {}, 'Discard this workout and its sets?'),
-      button('Discard', () => {
-        if (isRepeatTap('discard')) return;
-        change(WORKOUT, (records) => planDiscard(records, workoutId), refresh);
-      }),
-      keep);
-    keep.focus();
-  });
-  host.append(ask);
-  return host;
-}
+const discardControl = ({ id, date }, refresh) => twoStep({
+  action: 'discard', trigger: 'Discard workout', confirm: 'Discard',
+  question: `Discard the workout from ${fullDate(date)} and all its sets?`,
+  run: () => change(WORKOUT, (records) => planDiscard(records, id), refresh),
+});
 
 function activeView(workout, refresh) {
   const blocks = new Map();
@@ -130,8 +99,8 @@ function activeView(workout, refresh) {
     say(`Workout saved. Training is marked for ${day}.`);
   });
 
-  const element = el('div', {}, list, addForm,
-    el('div', { className: 'actions' }, finish), discardControl(workout.id, refresh));
+  const element = el('div', {}, restChoice(), list, addForm,
+    el('div', { className: 'actions' }, finish), discardControl(workout, refresh), historyLink());
 
   function show(records, current) {
     const { exercises } = current.value;
@@ -146,7 +115,7 @@ function activeView(workout, refresh) {
     for (const exercise of exercises) {
       let block = blocks.get(exercise.exerciseId);
       if (!block) {
-        block = exerciseBlock(workout.id, exercise, lastSets(records, exercise.exerciseId), refresh);
+        block = exerciseBlock(workout.id, exercise, lastSets(records, exercise.exerciseId, current), refresh);
         blocks.set(exercise.exerciseId, block);
         list.append(block.element);
       }
@@ -183,16 +152,18 @@ function exerciseForm(refresh) {
 }
 
 function idleView(refresh) {
-  const start = button('Start workout', () => {
+  const start = button('Start empty workout', () => {
     if (isRepeatTap('start')) return;
     change(WORKOUT, (records) => planStart(records, crypto.randomUUID()), refresh);
   });
   const heading = el('h2', { tabIndex: -1 }, 'Exercises');
   const list = el('ul', { className: 'due-list' });
-  const element = el('div', {}, el('div', { className: 'actions' }, start), heading, list,
+  const plans = plansSection(refresh);
+  const element = el('div', {}, el('div', { className: 'actions' }, start), historyLink(), plans.element, heading, list,
     el('details', {}, el('summary', {}, 'Add an exercise'), exerciseForm(refresh)));
 
   function show(records) {
+    plans.show(records);
     reconcile(list, exercisesOf(records).map(({ id, name, own }) => ({
       key: id,
       signature: name,
@@ -212,8 +183,9 @@ export function showWorkoutPage() {
     let view;
     let shown;
     const refresh = async () => {
-      const records = await entriesOfTrackers([WORKOUT.id, EXERCISE.id]);
+      const records = await entriesOfTrackers([WORKOUT.id, EXERCISE.id, PLAN.id]);
       const workout = unfinishedWorkout(records);
+      if (!workout) stopRest();
       const wanted = workout?.id ?? null;
       const switched = view && wanted !== shown;
       if (!view || switched) {

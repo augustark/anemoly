@@ -14,7 +14,7 @@ const LOAD_FAILED = "Couldn't open your decisions. Close the app and open it aga
 
 const act = (write, refresh) => saveThenRefresh(write, refresh, SAVE_FAILED, LOAD_FAILED);
 
-export function revisitBlock(onFollow) {
+export function revisitBlock() {
   const list = el('ul', { className: 'due-list' });
   const element = el('section', { className: 'due', hidden: true }, el('h2', {}, 'Revisit'), list);
 
@@ -24,7 +24,7 @@ export function revisitBlock(onFollow) {
       signature: JSON.stringify([value.decision, value.regret]),
       build: () => el('li', {},
         el('span', {}, value.decision, el('span', { className: 'detail' }, `Regret accepted: ${value.regret}`)),
-        el('a', { href: '#/decisions', onclick: onFollow, 'aria-label': `Revisit: ${value.decision}` }, 'Revisit')),
+        el('a', { href: '#/decisions', 'aria-label': `Revisit: ${value.decision}` }, 'Revisit')),
     }));
     reconcile(list, items, byId('day-title'));
     element.hidden = !items.length;

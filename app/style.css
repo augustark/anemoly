@@ -179,6 +179,14 @@ summary { min-height: var(--target); padding: 0.625rem 0; cursor: pointer; }
 .exercise-picker button { padding: 0 1rem; }
 .actions p { flex-basis: 100%; margin: 0; }
 
+.actions .actions { margin-top: 0; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 0.5rem; margin-top: 0.375rem; }
+html:has(#rest:not([hidden])) { scroll-padding-top: calc(5rem + env(safe-area-inset-top)); }
+#rest { position: sticky; top: env(safe-area-inset-top); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 0; border-bottom: 1px solid var(--hairline); background: var(--background); }
+#rest p { flex: 1; margin: 0; font-weight: 600; }
+#rest button { padding: 0 1rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 .range { display: flex; gap: 0.5rem; margin-top: 0.875rem; }
 .range button { padding: 0 1rem; }
 figure { min-width: 0; margin: 0; padding-bottom: 0.25rem; border-bottom: 1px solid var(--hairline); }

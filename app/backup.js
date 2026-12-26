@@ -1,7 +1,10 @@
 import { TRACKERS, DAY_TAG, AMOUNT_RULES, numberError, localDate, shiftDay } from './trackers.js';
 import { REPEATS, DUE_NAME_LIMIT } from './due.js';
 import { DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES } from './decisions.js';
-import { EXERCISE, WORKOUT, KINDS, EXERCISE_NAME_LIMIT, WEIGHT_RULES } from './workout.js';
+import {
+  EXERCISE, WORKOUT, PLAN, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
+  WEIGHT_RULES,
+} from './workout.js';
 
 const APP = 'anemoly';
 const FORMAT = 1;
@@ -16,7 +19,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -62,13 +65,45 @@ function readSet(set, kind) {
   return { ...(set.weight !== undefined && { weight: set.weight }), [field]: set[field] };
 }
 
-function readPerformed(exercise) {
-  ensure(isObject(exercise));
-  const { exerciseId, sets } = exercise;
-  const { name, kind } = readExerciseName(exercise);
-  ensure(isId(exerciseId) && Array.isArray(sets));
-  return { exerciseId, name, kind, sets: sets.map((set) => readSet(set, kind)) };
+function readPlanned(planned, kind) {
+  ensure(isObject(planned));
+  const { sets, target } = planned;
+  ensure(isNumberFor(sets, PLAN_SETS_RULES));
+  ensure(target === undefined || isNumberFor(target, KINDS[kind].rules));
+  return { sets, ...(target !== undefined && { target }) };
 }
+
+function readExercise(exercise) {
+  ensure(isObject(exercise));
+  const { exerciseId } = exercise;
+  ensure(isId(exerciseId));
+  return { exerciseId, ...readExerciseName(exercise) };
+}
+
+function readPerformed(exercise) {
+  const known = readExercise(exercise);
+  const { sets, planned } = exercise;
+  ensure(Array.isArray(sets));
+  return {
+    ...known,
+    sets: sets.map((set) => readSet(set, known.kind)),
+    ...(planned !== undefined && { planned: readPlanned(planned, known.kind) }),
+  };
+}
+
+function readPlanExercise(exercise) {
+  const known = readExercise(exercise);
+  return { ...known, ...readPlanned(exercise, known.kind) };
+}
+
+function readUnique(exercises, read) {
+  ensure(Array.isArray(exercises));
+  const clean = exercises.map(read);
+  ensure(new Set(clean.map(({ exerciseId }) => exerciseId)).size === clean.length);
+  return clean;
+}
+
+const isPlanName = (name) => isText(name) && name.length <= PLAN_NAME_LIMIT;
 
 // Option names are not checked against the current lists: renaming one in trackers.js must not make older backups unrestorable.
 const valueReaders = {
@@ -131,11 +166,21 @@ const valueReaders = {
   },
   workout(value) {
     ensure(isObject(value));
-    const { startedAt, finishedAt, exercises } = value;
-    ensure(isTimestamp(startedAt) && (finishedAt === undefined || isTimestamp(finishedAt)) && Array.isArray(exercises));
-    const clean = exercises.map(readPerformed);
-    ensure(new Set(clean.map(({ exerciseId }) => exerciseId)).size === clean.length);
-    return { startedAt, ...(finishedAt !== undefined && { finishedAt }), exercises: clean };
+    const { startedAt, finishedAt, planName, exercises } = value;
+    ensure(isTimestamp(startedAt) && (finishedAt === undefined || isTimestamp(finishedAt)));
+    ensure(planName === undefined || isPlanName(planName));
+    return {
+      startedAt,
+      ...(finishedAt !== undefined && { finishedAt }),
+      ...(planName !== undefined && { planName }),
+      exercises: readUnique(exercises, readPerformed),
+    };
+  },
+  plan(value) {
+    ensure(isObject(value) && isPlanName(value.name));
+    const exercises = readUnique(value.exercises, readPlanExercise);
+    ensure(exercises.length >= 1 && exercises.length <= PLAN_EXERCISE_LIMIT);
+    return { name: value.name, exercises };
   },
   due(value) {
     ensure(isObject(value));

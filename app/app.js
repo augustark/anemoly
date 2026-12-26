@@ -13,6 +13,7 @@ import { dueBlock, showDuePage } from './duepage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
 import { showWorkoutPage } from './workoutpage.js';
+import { showHistoryPage } from './historypage.js';
 import { DECISION } from './decisions.js';
 import { WORKOUT, unfinishedWorkout } from './workout.js';
 
@@ -27,6 +28,7 @@ const DUE_HASH = '#/due';
 const DECISIONS_HASH = '#/decisions';
 const CHARTS_HASH = '#/charts';
 const WORKOUT_HASH = '#/workout';
+const HISTORY_HASH = '#/history';
 const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
@@ -36,7 +38,7 @@ const datePicker = byId('date-picker');
 const nextDay = byId('next-day');
 const restoreFile = byId('restore-file');
 
-const state = { date: localDate(), followsToday: true, cameFromDaily: false };
+const state = { date: localDate(), followsToday: true };
 
 let refreshSummaries = async () => {};
 
@@ -257,7 +259,7 @@ function summaries(date, shown) {
   const dueTrackers = date === localDate() ? shown.filter(({ type }) => type === 'due') : [];
   const due = dueTrackers.length ? dueBlock(dueTrackers) : null;
   const monthly = shown.filter(({ type }) => type === 'monthly').map((tracker) => monthlyControl(tracker, month));
-  const revisit = date === localDate() ? revisitBlock(rememberCameFromDaily) : null;
+  const revisit = date === localDate() ? revisitBlock() : null;
   const needed = [...dueTrackers, ...monthly.map(({ tracker }) => tracker)].map(({ id }) => id);
   if (revisit) needed.push(DECISION.id);
   if (monthly.some(({ tracker }) => tracker.limit)) needed.push('spending', 'bills');
@@ -271,15 +273,10 @@ function summaries(date, shown) {
   return { due, revisit, month, monthly, refresh };
 }
 
-function rememberCameFromDaily() {
-  state.cameFromDaily = true;
-}
-
-async function workoutLink(date) {
+async function workoutLink(date, underTraining) {
   const unfinished = unfinishedWorkout(await entriesOfTrackers([WORKOUT.id]));
-  if (!unfinished && date !== localDate()) return null;
-  return el('a', { className: 'workout-link', href: WORKOUT_HASH, onclick: rememberCameFromDaily },
-    unfinished ? 'Continue workout' : 'Log a workout');
+  if (!unfinished && !(underTraining && date === localDate())) return null;
+  return el('a', { className: 'workout-link', href: WORKOUT_HASH }, unfinished ? 'Continue workout' : 'Log a workout');
 }
 
 function renderHeader(date) {
@@ -306,14 +303,15 @@ function showDay() {
         return control.element;
       });
       const training = logged.findIndex(({ id }) => id === 'training');
-      const link = training >= 0 && await workoutLink(date);
-      if (link) elements[training].append(link);
+      const link = await workoutLink(date, training >= 0);
+      if (link && training >= 0) elements[training].append(link);
       if (!shown.length) {
         elements.unshift(el('p', { className: 'empty' }, 'All trackers are off. ', el('a', { href: TRACKERS_HASH }, 'Choose trackers')));
       }
       const view = summaries(date, shown);
       if (view.revisit) elements.unshift(view.revisit.element);
       if (view.due) elements.unshift(view.due.element);
+      if (link && training < 0) elements.unshift(link);
       if (view.monthly.length) {
         const monthEntries = await entriesOn(view.month);
         for (const control of view.monthly) control.show(ownEntries(monthEntries, control.tracker));
@@ -424,6 +422,7 @@ const pages = {
   [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
   [CHARTS_HASH]: { id: 'charts', show: showChartsPage },
   [WORKOUT_HASH]: { id: 'workout', show: showWorkoutPage },
+  [HISTORY_HASH]: { id: 'history', show: showHistoryPage },
 };
 
 function route() {
@@ -435,20 +434,24 @@ function route() {
   return (page?.show ?? showDay)();
 }
 
+function showRoutedPage() {
+  route();
+  document.querySelector('main:not([hidden]) h1').focus({ preventScroll: true });
+}
+
 byId('previous-day').onclick = () => goToDay(shiftDay(state.date, -1));
 nextDay.onclick = () => goToDay(shiftDay(state.date, 1));
 datePicker.onchange = () => {
   // Typing a year by hand passes through values such as 0002; wait for a plausible one.
   if (datePicker.value >= datePicker.min) goToDay(datePicker.value);
 };
-for (const link of document.querySelectorAll('.open-page')) {
-  link.onclick = rememberCameFromDaily;
-}
 for (const link of document.querySelectorAll('.back')) {
   link.onclick = (event) => {
-    if (!state.cameFromDaily) return;
     event.preventDefault();
-    history.back();
+    if (history.state?.fromApp) return history.back();
+    // Replaced rather than added, so the page left behind cannot come back through the next Back.
+    history.replaceState(history.state, '', link.href);
+    showRoutedPage();
   };
 }
 byId('save-backup').onclick = saveBackup;
@@ -460,9 +463,15 @@ restoreFile.onchange = () => {
   if (file) restore(file);
 };
 
+// Each history entry records whether the app led to it, so Back never leaves the app.
+const markEntry = (fromApp) => {
+  if (!history.state) history.replaceState({ fromApp }, '');
+};
+markEntry(false);
+
 window.addEventListener('hashchange', () => {
-  route();
-  document.querySelector('main:not([hidden]) h1').focus({ preventScroll: true });
+  markEntry(true);
+  showRoutedPage();
 });
 
 document.addEventListener('visibilitychange', () => {

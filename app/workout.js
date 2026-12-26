@@ -1,8 +1,13 @@
-import { AMOUNT_RULES, localDate, parseNumber } from './trackers.js';
+import { AMOUNT_RULES, localDate, numberError, parseNumber } from './trackers.js';
 
 export const EXERCISE = { id: 'exercise', label: 'Exercise', type: 'exercise', multiple: true };
 export const WORKOUT = { id: 'workout', label: 'Workout', type: 'workout', multiple: true };
+export const PLAN = { id: 'plan', label: 'Plan', type: 'plan', multiple: true };
 export const EXERCISE_NAME_LIMIT = 60;
+export const PLAN_NAME_LIMIT = 60;
+export const PLAN_EXERCISE_LIMIT = 20;
+export const PLAN_SETS_RULES = { min: 1, max: 20, integer: true };
+export const NEW_ROW_SETS = 3;
 export const WEIGHT_RULES = AMOUNT_RULES;
 export const KINDS = {
   reps: { label: 'Reps', inputLabel: 'Reps', field: 'reps', rules: { min: 1, max: 1000, integer: true } },
@@ -32,15 +37,25 @@ const newestFirst = (records) => liveOf(records, WORKOUT).sort((a, b) => startOf
 
 export const unfinishedWorkout = (records) => newestFirst(records).find(({ value }) => !value.finishedAt);
 
-export function lastSets(records, exerciseId) {
-  for (const { value } of newestFirst(records)) {
+// "Last time" for a reopened workout must not come from one done after it.
+export function lastSets(records, exerciseId, current) {
+  const before = current ? startOf(current) : Infinity;
+  for (const { value } of newestFirst(records).filter((workout) => startOf(workout) < before)) {
     const exercise = value.finishedAt && value.exercises.find((candidate) => candidate.exerciseId === exerciseId);
     if (exercise?.sets.length) return exercise.sets;
   }
   return [];
 }
 
-export const prefill = (previous, logged) => previous[logged.length] ?? logged.at(-1);
+export function prefill(previous, logged, target, field) {
+  if (previous.length || target === undefined) return previous[logged.length] ?? logged.at(-1);
+  return { ...logged.at(-1), [field]: target };
+}
+
+export function planText({ sets, target }, kind) {
+  if (target === undefined) return `Plan: ${sets} ${sets === 1 ? 'set' : 'sets'}`;
+  return `Plan: ${sets} × ${target}${kind === 'time' ? ' s' : ''}`;
+}
 
 export function setText(set, kind) {
   const count = kind === 'time' ? `${set.seconds} s` : `${set.reps}`;
@@ -70,9 +85,17 @@ const tombstone = (record) => ({ ...record, value: null, deleted: true });
 export const planRemoveExercise = (records, id) =>
   liveOf(records, EXERCISE).filter((record) => record.id === id).map(tombstone);
 
-export function planStart(records, id, now = new Date()) {
+const fromPlan = ({ name, exercises }) => ({
+  planName: name,
+  exercises: exercises.map(({ exerciseId, name: exerciseName, kind, sets, target }) => ({
+    exerciseId, name: exerciseName, kind, sets: [], planned: { sets, ...(target !== undefined && { target }) },
+  })),
+});
+
+export function planStart(records, id, now = new Date(), plan) {
   if (unfinishedWorkout(records)) return [];
-  return [{ id, trackerId: WORKOUT.id, date: localDate(now), value: { startedAt: now.toISOString(), exercises: [] } }];
+  const value = { startedAt: now.toISOString(), ...(plan ? fromPlan(plan) : { exercises: [] }) };
+  return [{ id, trackerId: WORKOUT.id, date: localDate(now), value }];
 }
 
 const openWorkout = (records, id) =>
@@ -122,3 +145,74 @@ export const planDiscard = (records, workoutId) => {
   const workout = openWorkout(records, workoutId);
   return workout ? [tombstone(workout)] : [];
 };
+
+const finishedNewestFirst = (records) => newestFirst(records).filter(({ value }) => value.finishedAt);
+
+export const historyByDate = finishedNewestFirst;
+
+export function historyExercises(records) {
+  const names = new Map();
+  for (const { value } of finishedNewestFirst(records)) {
+    for (const { exerciseId, name } of value.exercises) {
+      if (!names.has(exerciseId)) names.set(exerciseId, name);
+    }
+  }
+  return [...names].map(([exerciseId, name]) => ({ exerciseId, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export const historyOf = (records, exerciseId) => finishedNewestFirst(records).flatMap(({ date, value }) =>
+  value.exercises
+    .filter((exercise) => exercise.exerciseId === exerciseId)
+    .map(({ sets, kind }) => ({ date, sets, kind })));
+
+const finishedWorkout = (records, id) => finishedNewestFirst(records).find((record) => record.id === id);
+
+export function planReopen(records, id) {
+  const workout = !unfinishedWorkout(records) && finishedWorkout(records, id);
+  if (!workout) return [];
+  const { finishedAt, ...value } = workout.value;
+  return [{ ...workout, value }];
+}
+
+export function planRemoveWorkout(records, id) {
+  const workout = finishedWorkout(records, id);
+  return workout ? [tombstone(workout)] : [];
+}
+
+export const plansOf = (records) => liveOf(records, PLAN).sort((a, b) => a.value.name.localeCompare(b.value.name));
+
+export function parsePlanRow(exercise, setsValue, targetValue) {
+  const { inputLabel, rules } = KINDS[exercise.kind];
+  const sets = parseNumber(setsValue, PLAN_SETS_RULES);
+  if (sets.error || sets.value === null) return { error: `${exercise.name}, sets: ${sets.error ?? 'Enter a number.'}` };
+  const target = parseNumber(targetValue, rules);
+  if (target.error) return { error: `${exercise.name}, ${inputLabel.toLowerCase()}: ${target.error}` };
+  return { row: { ...exercise, sets: sets.value, ...(target.value !== null && { target: target.value }) } };
+}
+
+const isValidRow = ({ kind, sets, target }) => !numberError(sets, PLAN_SETS_RULES)
+  && (target === undefined || !numberError(target, KINDS[kind].rules));
+
+export function planProblem(records, id, { name, exercises }) {
+  const wanted = name.trim().toLocaleLowerCase();
+  if (!wanted) return 'Enter a name.';
+  if (name.trim().length > PLAN_NAME_LIMIT) return `Keep the name to ${PLAN_NAME_LIMIT} characters.`;
+  if (plansOf(records).some((plan) => plan.id !== id && plan.value.name.toLocaleLowerCase() === wanted)) {
+    return 'A plan with that name already exists.';
+  }
+  if (!exercises.length) return 'Add an exercise to the plan.';
+  if (exercises.length > PLAN_EXERCISE_LIMIT) return `A plan holds up to ${PLAN_EXERCISE_LIMIT} exercises.`;
+  if (new Set(exercises.map(({ exerciseId }) => exerciseId)).size < exercises.length) return 'Add each exercise once.';
+  if (!exercises.every(isValidRow)) return 'Check the sets and targets.';
+  return undefined;
+}
+
+export function planSavePlan(records, id, { name, exercises }, today) {
+  const existing = records.find((record) => record.id === id);
+  if (existing?.deleted || planProblem(records, id, { name, exercises })) return [];
+  const value = { name: name.trim(), exercises };
+  return [existing ? { ...existing, value } : { id, trackerId: PLAN.id, date: today, value }];
+}
+
+export const planRemovePlan = (records, id) =>
+  liveOf(records, PLAN).filter((record) => record.id === id).map(tombstone);
