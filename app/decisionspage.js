@@ -6,6 +6,7 @@ import {
   revisitProblem, decisionProblem, decisionValue, planAnswer, planChange, planEdit, planRemove,
   openDecisions, closedDecisions, dueForRevisit,
 } from './decisions.js';
+import { CAVEAT, trackersToRead, comparisonOf } from './compare.js';
 import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, labelOf, reconcile, twoStep } from './ui.js';
 import { putEntry, changeLinked, entriesOfTrackers, getSettings } from './store.js';
 
@@ -115,9 +116,34 @@ function answerForm(record, choice, { cancel, choices, refresh }) {
   });
 }
 
+function resultNodes({ lines, rows }) {
+  if (lines) return lines.map((text) => el('p', {}, text));
+  const headings = ['', 'Before', 'After'].map((text) => el(text ? 'th' : 'td', {}, text));
+  return [el('table', {}, el('tr', {}, ...headings),
+    ...rows.map(([option, ...counts]) => el('tr', {}, ...[option, ...counts].map((text) => el('td', {}, text)))))];
+}
+
+function beforeAndAfter(record, nameOf) {
+  const body = el('div', {});
+  const details = el('details', { className: 'comparison' }, el('summary', {}, 'Before and after'), body);
+  details.ontoggle = () => {
+    if (!details.open) return;
+    enqueue(async () => {
+      const records = await entriesOfTrackers(trackersToRead(record));
+      const { periodText, results, also } = comparisonOf(record, records, localDate());
+      body.replaceChildren(
+        el('p', {}, periodText),
+        ...results.flatMap((result) => [el('h3', {}, nameOf(result.id)), ...resultNodes(result)]),
+        ...(also ? [el('p', {}, also)] : []),
+        el('p', { className: 'detail' }, CAVEAT));
+    }, LOAD_FAILED);
+  };
+  return details;
+}
+
 function decisionRow(record, lines, context) {
   const { id, value } = record;
-  const { refresh, choices } = context;
+  const { refresh, choices, nameOf } = context;
   const open = isOpenDecision(record);
   const row = el('li', {});
   const panel = el('div', {});
@@ -157,7 +183,7 @@ function decisionRow(record, lines, context) {
     }));
   }
 
-  row.append(...lines.map((text, index) => el('span', { className: index ? 'detail' : 'item-name' }, text)), past, panel);
+  row.append(...lines.map((text, index) => el('span', { className: index ? 'detail' : 'item-name' }, text)), past, ...(value.trackers?.length ? [beforeAndAfter(record, nameOf)] : []), panel);
   showActions();
   return row;
 }
@@ -198,7 +224,7 @@ export function showDecisionsPage() {
           return {
             key: record.id,
             signature: JSON.stringify([record.editedAt, lines]),
-            build: () => decisionRow(record, lines, { refresh, choices }),
+            build: () => decisionRow(record, lines, { refresh, choices, nameOf }),
           };
         });
         reconcile(list, items, heading);

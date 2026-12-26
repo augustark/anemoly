@@ -166,6 +166,8 @@ h2:focus:not(:focus-visible) { outline: none; }
 summary { min-height: var(--target); padding: 0.625rem 0; cursor: pointer; }
 .due-list .detail { font-size: 0.875rem; }
 .answers li { padding: 0; border: 0; margin-top: 0.25rem; }
+.comparison h3 { margin: 0.75rem 0 0; font-size: 1rem; font-weight: 600; }
+.comparison p { margin: 0.25rem 0 0.5rem; }
 .watch-picker { min-width: 0; margin: 0; padding: 0; border: 0; color: var(--muted); }
 .watch-picker legend { padding: 0; }
 .watch-picker label, .check { display: flex; align-items: center; gap: 0.625rem; min-height: var(--target); color: var(--text); cursor: pointer; }

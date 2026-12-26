@@ -82,7 +82,7 @@ export function dailyTotals(entries) {
   return [...amounts].map(([date, sameDay]) => ({ date, value: sumMoney(sameDay.map(({ value }) => amountOf(value))) }));
 }
 
-const chosenOptions = (tracker, value) => {
+export const chosenOptions = (tracker, value) => {
   if (tracker.type === 'done') return [tracker.doneLabel ?? 'Done'];
   return [value].flat();
 };
