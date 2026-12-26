@@ -47,7 +47,7 @@ function rangeText({ start, end }) {
 const oneDecimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const roundedToTenth = (number) => Math.round(number * 10) / 10;
 const unitFor = (number, unit) => (number === 1 ? SINGULAR[unit] : unit);
-const measured = (number, unit) =>
+export const measured = (number, unit) =>
   [oneDecimal.format(number), unit && unitFor(roundedToTenth(number), unit)].filter(Boolean).join(' ');
 
 const mean = (entries) => entries.reduce((sum, { value }) => sum + value, 0) / entries.length;

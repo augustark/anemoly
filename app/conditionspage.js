@@ -4,6 +4,7 @@ import { SLEEP_STARTED_KEY, clockTime } from './sleep.js';
 import { WORKOUT, unfinishedWorkout } from './workout.js';
 import { byId, el, enqueue, isOn, labelOf } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
+import { trackerName } from './trackerpage.js';
 
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
 
@@ -17,10 +18,10 @@ function runningNow(records) {
   return [el('section', {}, el('h2', {}, 'Running now'), el('ul', {}, ...running.map((link) => el('li', {}, link))))];
 }
 
-function readingRow(label, { latest, previous }) {
+function readingRow(name, { latest, previous }) {
   return el('li', {},
     el('div', { className: 'latest' },
-      el('span', { className: 'item-name' }, label),
+      el('span', { className: 'item-name' }, name),
       el('span', {}, latest.text)),
     el('span', { className: 'detail' }, latest.when),
     ...(previous ? [el('span', { className: 'detail' }, `Before: ${previous.text}, ${previous.when}`)] : []));
@@ -33,7 +34,9 @@ async function readingRows() {
   const today = localDate();
   return trackers.flatMap((tracker) => {
     const reading = latestReading(tracker, records, today);
-    return reading ? [{ domain: tracker.domain, row: readingRow(labelOf(tracker, settings), reading) }] : [];
+    if (!reading) return [];
+    const name = trackerName({ ...tracker, label: labelOf(tracker, settings) });
+    return [{ domain: tracker.domain, row: readingRow(name, reading) }];
   });
 }
 

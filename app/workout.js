@@ -185,7 +185,7 @@ export const areWeekdays = (days) => Array.isArray(days) && new Set(days).size =
   && days.every((day) => Number.isInteger(day) && day >= 0 && day < WEEKDAYS.length);
 
 // getUTCDay starts the week on Sunday.
-const weekdayOf = (date) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+export const weekdayOf = (date) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
 
 export const isPlannedOn = ({ value }, date) => Boolean(value.days?.includes(weekdayOf(date)));
 

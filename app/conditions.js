@@ -4,7 +4,7 @@ import { chosenOptions, dailyTotals } from './charts.js';
 
 export const READABLE = TRACKERS.filter(({ type }) => type !== 'due');
 
-function readingsByDate(tracker, entries) {
+export function readingsByDate(tracker, entries) {
   if (tracker.type === 'amount') return dailyTotals(entries).map(({ date, value }) => ({ date, text: formatAmount(value) }));
   if (tracker.type === 'note') return entries.map(({ date, value }) => ({ date, text: value }));
   if (tracker.type === 'monthly') return entries.map(({ date, value }) => ({ date, text: formatAmount(value) }));

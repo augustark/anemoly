@@ -20,6 +20,7 @@ import { showChartsPage } from './chartspage.js';
 import { fillLatest, showConditionsPage } from './conditionspage.js';
 import { showWorkoutPage } from './workoutpage.js';
 import { showHistoryPage } from './historypage.js';
+import { trackerName, trackerPageFor } from './trackerpage.js';
 import { DECISION } from './decisions.js';
 import {
   SLEEP_STARTED_KEY, SLEEP_TIMES, isTooShort, isTooLong, hoursWith, hoursWithout, clockTime, sleepText,
@@ -105,8 +106,8 @@ function commit(control, tracker, date, write) {
   }, SAVE_FAILED);
 }
 
-function group(label, ...children) {
-  return el('fieldset', { className: 'tracker' }, el('legend', {}, label), ...children);
+function group(tracker, ...children) {
+  return el('fieldset', { className: 'tracker' }, el('legend', {}, trackerName(tracker)), ...children);
 }
 
 function toggles(tracker, date, labels, isPressed, nextValue) {
@@ -119,7 +120,7 @@ function toggles(tracker, date, labels, isPressed, nextValue) {
   const buttons = labels.map((label) =>
     button(label, () => commit(control, tracker, date, async () =>
       saveReading(tracker, date, nextValue(await savedValue(tracker, date), label))), { 'aria-pressed': 'false' }));
-  control.element = group(tracker.label, el('div', { className: 'options' }, ...buttons));
+  control.element = group(tracker, el('div', { className: 'options' }, ...buttons));
   if (tracker.type === 'done') control.element.classList.add('inline');
   return control;
 }
@@ -154,7 +155,7 @@ function numberControl(tracker, date) {
     row.append(stepper('+', 1, 'More'));
   }
   if (tracker.unit) row.append(el('span', { className: 'unit' }, tracker.unit));
-  control.element = group(tracker.label, row);
+  control.element = group(tracker, row);
   control.element.classList.add('inline');
   return control;
 }
@@ -310,7 +311,7 @@ function listControl(tracker, date) {
     if (saved) fields.clear();
     adding = false;
   };
-  control.element = group(tracker.label, total, form, list);
+  control.element = group(tracker, total, form, list);
   control.element.classList.add('inline');
   return control;
 }
@@ -645,7 +646,7 @@ const pages = {
 };
 
 function route() {
-  const page = pages[location.hash];
+  const page = pages[location.hash] ?? trackerPageFor(location.hash);
   clearNewPasswords();
   dropPendingRestore();
   const current = page?.id ?? 'daily';
@@ -656,7 +657,7 @@ function route() {
     if (item.dataset.pages.split(' ').includes(current)) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   }
-  for (const { id } of Object.values(pages)) byId(id).hidden = id !== page?.id;
+  for (const { id } of [...Object.values(pages), { id: 'tracker' }]) byId(id).hidden = id !== page?.id;
   say('');
   window.scrollTo(0, 0);
   return (page?.show ?? showDay)();
