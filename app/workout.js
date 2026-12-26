@@ -8,6 +8,8 @@ export const PLAN_NAME_LIMIT = 60;
 export const PLAN_EXERCISE_LIMIT = 20;
 export const PLAN_SETS_RULES = { min: 1, max: 20, integer: true };
 export const NEW_ROW_SETS = 3;
+// Plans store the position in this list, so the order must never change.
+export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const WEIGHT_RULES = AMOUNT_RULES;
 export const KINDS = {
   reps: { label: 'Reps', inputLabel: 'Reps', field: 'reps', rules: { min: 1, max: 1000, integer: true } },
@@ -179,7 +181,22 @@ export function planRemoveWorkout(records, id) {
   return workout ? [tombstone(workout)] : [];
 }
 
+export const areWeekdays = (days) => Array.isArray(days) && new Set(days).size === days.length
+  && days.every((day) => Number.isInteger(day) && day >= 0 && day < WEEKDAYS.length);
+
+// getUTCDay starts the week on Sunday.
+const weekdayOf = (date) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
+
+export const isPlannedOn = ({ value }, date) => Boolean(value.days?.includes(weekdayOf(date)));
+
+export const weekdaysText = (days = []) => days.map((day) => WEEKDAYS[day]).join(', ');
+
 export const plansOf = (records) => liveOf(records, PLAN).sort((a, b) => a.value.name.localeCompare(b.value.name));
+
+export function plansLeftOn(records, date) {
+  const done = new Set(finishedNewestFirst(records).filter((workout) => workout.date === date).map(({ value }) => value.planName));
+  return plansOf(records).filter((plan) => isPlannedOn(plan, date) && !done.has(plan.value.name));
+}
 
 export function parsePlanRow(exercise, setsValue, targetValue) {
   const { inputLabel, rules } = KINDS[exercise.kind];
@@ -193,7 +210,7 @@ export function parsePlanRow(exercise, setsValue, targetValue) {
 const isValidRow = ({ kind, sets, target }) => !numberError(sets, PLAN_SETS_RULES)
   && (target === undefined || !numberError(target, KINDS[kind].rules));
 
-export function planProblem(records, id, { name, exercises }) {
+export function planProblem(records, id, { name, exercises, days = [] }) {
   const wanted = name.trim().toLocaleLowerCase();
   if (!wanted) return 'Enter a name.';
   if (name.trim().length > PLAN_NAME_LIMIT) return `Keep the name to ${PLAN_NAME_LIMIT} characters.`;
@@ -204,13 +221,14 @@ export function planProblem(records, id, { name, exercises }) {
   if (exercises.length > PLAN_EXERCISE_LIMIT) return `A plan holds up to ${PLAN_EXERCISE_LIMIT} exercises.`;
   if (new Set(exercises.map(({ exerciseId }) => exerciseId)).size < exercises.length) return 'Add each exercise once.';
   if (!exercises.every(isValidRow)) return 'Check the sets and targets.';
+  if (!areWeekdays(days)) return 'Check the days.';
   return undefined;
 }
 
-export function planSavePlan(records, id, { name, exercises }, today) {
+export function planSavePlan(records, id, { name, exercises, days = [] }, today) {
   const existing = records.find((record) => record.id === id);
-  if (existing?.deleted || planProblem(records, id, { name, exercises })) return [];
-  const value = { name: name.trim(), exercises };
+  if (existing?.deleted || planProblem(records, id, { name, exercises, days })) return [];
+  const value = { name: name.trim(), exercises, ...(days.length && { days: [...days].sort() }) };
   return [existing ? { ...existing, value } : { id, trackerId: PLAN.id, date: today, value }];
 }
 

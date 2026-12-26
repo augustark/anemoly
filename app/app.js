@@ -20,7 +20,7 @@ import { showChartsPage } from './chartspage.js';
 import { showWorkoutPage } from './workoutpage.js';
 import { showHistoryPage } from './historypage.js';
 import { DECISION } from './decisions.js';
-import { WORKOUT, unfinishedWorkout } from './workout.js';
+import { PLAN, WORKOUT, plansLeftOn, unfinishedWorkout } from './workout.js';
 
 const SAVE_FAILED = "Couldn't save that reading. Try again.";
 const SETTING_FAILED = "Couldn't save that setting. Try again.";
@@ -287,9 +287,12 @@ function summaries(date, shown) {
 }
 
 async function workoutLink(date, underTraining) {
-  const unfinished = unfinishedWorkout(await entriesOfTrackers([WORKOUT.id]));
-  if (!unfinished && !(underTraining && date === localDate())) return null;
-  return el('a', { className: 'workout-link', href: WORKOUT_HASH }, unfinished ? 'Continue workout' : 'Log a workout');
+  const records = await entriesOfTrackers([WORKOUT.id, PLAN.id]);
+  const link = (text) => el('a', { className: 'workout-link', href: WORKOUT_HASH }, text);
+  if (unfinishedWorkout(records)) return link('Continue workout');
+  if (!underTraining || date !== localDate()) return null;
+  const planned = plansLeftOn(records, date).map(({ value }) => value.name);
+  return link(planned.length ? `Log a workout: ${planned.join(', ')}` : 'Log a workout');
 }
 
 function backupReminder(date) {

@@ -176,7 +176,10 @@ summary { min-height: var(--target); padding: 0.625rem 0; cursor: pointer; }
 .watch-picker input, .check input { flex: none; width: 1.25rem; height: 1.25rem; min-height: 0; margin: 0; accent-color: var(--accent); }
 .watch-picker label:has(:disabled) { color: var(--muted); cursor: default; }
 
-.workout-link { margin-top: 0.375rem; color: var(--accent); }
+.workout-link { margin-top: 0.375rem; color: var(--accent); overflow-wrap: anywhere; }
+.weekdays { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 0.25rem; }
+.weekdays button { color: var(--text); }
+.weekdays button[aria-pressed="true"] { color: var(--on-accent); }
 .exercise { padding-bottom: 0.875rem; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; }
 .exercise p { margin: 0.25rem 0 0; }
 .set-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 0.5rem; margin-top: 0.5rem; }

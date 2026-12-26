@@ -1,4 +1,7 @@
+import { localDate } from './trackers.js';
 import { fullDate } from './due.js';
+import { exerciseCharts } from './charts.js';
+import { figure, forgetFigures } from './chartspage.js';
 import {
   WORKOUT, setsText, historyByDate, historyExercises, historyOf, planReopen, planRemoveWorkout,
 } from './workout.js';
@@ -61,10 +64,15 @@ function byExercise(records) {
   if (!exercises.length) return nothingYet();
   const select = el('select', {}, ...exercises.map(({ exerciseId, name }) => el('option', { value: exerciseId }, name)));
   const list = el('ul', { className: 'due-items' });
-  select.onchange = () => list.replaceChildren(...historyOf(records, select.value)
-    .map(({ date, sets, kind }) => exerciseLine(fullDate(date), sets, kind)));
+  const figures = el('div', {});
+  select.onchange = () => {
+    forgetFigures();
+    figures.replaceChildren(...exerciseCharts(records, select.value, localDate()).map(({ name, chart }) => figure(name, chart)));
+    list.replaceChildren(...historyOf(records, select.value)
+      .map(({ date, sets, kind }) => exerciseLine(fullDate(date), sets, kind)));
+  };
   select.onchange();
-  return el('div', {}, field('Exercise', select), list);
+  return el('div', {}, field('Exercise', select), figures, list);
 }
 
 export function showHistoryPage() {

@@ -1,5 +1,6 @@
 import { TRACKERS, shiftDay, sumMoney, formatAmount, amountOf } from './trackers.js';
 import { addMonths, daysUntil, monthStart, fullDate, monthName } from './due.js';
+import { KINDS, historyOf } from './workout.js';
 
 export const RANGES = [30, 90];
 export const MONTHS_SHOWN = 12;
@@ -11,6 +12,10 @@ const DAILY_NUMBERS = new Set(['sleep', 'water', 'work']);
 // A weekly reading that slips a few days still belongs on the same line.
 const LONGEST_JOINED_GAP = { weight: 10 };
 const NORMAL_DAYS = 14;
+const SHORTEST_EXERCISE_CHART = 30;
+// ponytail: six months, so day-and-month labels stay unambiguous; add a range choice if older progress matters.
+const LONGEST_EXERCISE_CHART = 180;
+const LONGEST_WORKOUT_GAP = 14;
 const NORMAL_READINGS = 7;
 const TICK_INTERVALS = 3;
 const NICE_STEPS = [1, 2, 5, 10];
@@ -147,4 +152,55 @@ export function chartFor(tracker, records, decisions, today, days) {
     markers,
     readings: drawn.readings.reverse().map(({ date, text }) => ({ date: nameDate(date), text })),
   };
+}
+
+const highest = (sets, field) => Math.max(...sets.map((set) => set[field]));
+
+function exerciseLine(name, days, axis, integer) {
+  const points = days.map(({ date, value }) => ({ date, value, slot: axis.slot(date) }));
+  const values = points.map(({ value }) => value);
+  return {
+    name,
+    chart: {
+      form: 'line',
+      points,
+      ticks: niceTicks(Math.min(...values), Math.max(...values), { integer }),
+      runs: segments(points, LONGEST_WORKOUT_GAP),
+      normal: null,
+      normalText: null,
+      axis,
+      monthly: false,
+      markers: [],
+    },
+  };
+}
+
+export function exerciseCharts(records, exerciseId, today) {
+  const earliest = shiftDay(today, 1 - LONGEST_EXERCISE_CHART);
+  const history = historyOf(records, exerciseId)
+    .filter(({ date }) => date >= earliest && date <= today)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (!history.length) return [];
+
+  const axis = dayAxis(today, Math.max(SHORTEST_EXERCISE_CHART, daysUntil(today, history[0].date) + 1));
+  const { field } = KINDS[history[0].kind];
+  const timed = field === 'seconds';
+  const days = [...Map.groupBy(history, ({ date }) => date)]
+    .map(([date, sessions]) => ({ date, sets: sessions.flatMap(({ sets }) => sets) }));
+  // Once an exercise has weights, a set without one is a missing reading, not a weight of zero.
+  const weighted = days
+    .map(({ date, sets }) => ({ date, sets: sets.filter(({ weight }) => weight !== undefined) }))
+    .filter(({ sets }) => sets.length);
+  if (!weighted.length) {
+    const best = days.map(({ date, sets }) => ({ date, value: highest(sets, field) }));
+    return [exerciseLine(timed ? 'Longest set, seconds' : 'Most reps in a set', best, axis, true)];
+  }
+
+  const heaviest = weighted.map(({ date, sets }) => ({ date, sets, value: highest(sets, 'weight') }));
+  const atHeaviest = heaviest.map(({ date, sets, value }) =>
+    ({ date, value: highest(sets.filter(({ weight }) => weight === value), field) }));
+  return [
+    exerciseLine('Heaviest weight', heaviest, axis, false),
+    exerciseLine(timed ? 'Longest set at that weight, seconds' : 'Most reps at that weight', atHeaviest, axis, true),
+  ];
 }

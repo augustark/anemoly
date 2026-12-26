@@ -1,6 +1,6 @@
 import {
-  PLAN, WORKOUT, KINDS, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, NEW_ROW_SETS, exercisesOf, plansOf, parsePlanRow,
-  planProblem, planSavePlan, planRemovePlan, planStart,
+  PLAN, WORKOUT, KINDS, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, NEW_ROW_SETS, WEEKDAYS, exercisesOf, plansOf, parsePlanRow,
+  planProblem, planSavePlan, planRemovePlan, planStart, isPlannedOn, weekdaysText,
 } from './workout.js';
 import { localDate } from './trackers.js';
 import { el, button, field, say, reconcile, isRepeatTap, twoStep } from './ui.js';
@@ -27,8 +27,21 @@ function exerciseRow({ exerciseId, name, kind, sets, target }, controls) {
   return row;
 }
 
+function dayPicker() {
+  const isChosen = (node) => node.getAttribute('aria-pressed') === 'true';
+  const buttons = WEEKDAYS.map((name) => button(name, ({ currentTarget }) =>
+    currentTarget.setAttribute('aria-pressed', String(!isChosen(currentTarget))), { 'aria-pressed': 'false' }));
+  return {
+    element: el('fieldset', { className: 'watch-picker' }, el('legend', {}, 'Days (optional)'),
+      el('div', { className: 'options weekdays' }, ...buttons)),
+    read: () => buttons.flatMap((node, day) => (isChosen(node) ? [day] : [])),
+    show: (days = []) => buttons.forEach((node, day) => node.setAttribute('aria-pressed', String(days.includes(day)))),
+  };
+}
+
 function planForm({ plan, save, cancel }) {
   const name = textInput({ maxLength: PLAN_NAME_LIMIT, value: plan?.value.name ?? '' });
+  const days = dayPicker();
   const list = el('ul', { className: 'due-items' });
   const select = el('select', { 'aria-label': 'Exercise for the plan' });
   let exercises = [];
@@ -80,6 +93,7 @@ function planForm({ plan, save, cancel }) {
 
   const clear = () => {
     name.value = plan?.value.name ?? '';
+    days.show(plan?.value.days);
     rows = [];
     list.replaceChildren();
     plan?.value.exercises.forEach(append);
@@ -87,7 +101,7 @@ function planForm({ plan, save, cancel }) {
   };
 
   const form = el('form', { className: 'due-form', noValidate: true },
-    field('Name', name), list, el('div', { className: 'add-form' }, select, include),
+    field('Name', name), days.element, list, el('div', { className: 'add-form' }, select, include),
     el('div', { className: 'actions' }, el('button', { type: 'submit' }, 'Save'), button('Cancel', () => cancel(clear))));
   form.onsubmit = async (event) => {
     event.preventDefault();
@@ -95,7 +109,7 @@ function planForm({ plan, save, cancel }) {
     const parsed = rows.map((row) => row.read());
     const error = parsed.find((result) => result.error)?.error;
     if (error) return say(error);
-    if (await save({ name: name.value.trim(), exercises: parsed.map(({ row }) => row) })) clear();
+    if (await save({ name: name.value.trim(), exercises: parsed.map(({ row }) => row), days: days.read() })) clear();
   };
   clear();
 
@@ -124,7 +138,7 @@ export function plansSection(refresh) {
     return Boolean(written?.length);
   }
 
-  function planRow(plan) {
+  function planRow(plan, isToday) {
     const { id, value } = plan;
     const row = el('li', {});
 
@@ -141,6 +155,7 @@ export function plansSection(refresh) {
       });
       row.replaceChildren(
         el('span', { className: 'item-name' }, value.name),
+        ...(value.days ? [el('span', { className: 'detail' }, `${isToday ? 'Today. ' : ''}${weekdaysText(value.days)}`)] : []),
         el('span', { className: 'detail' }, value.exercises.map((exercise) => exercise.name).join(', ')),
         el('div', { className: 'actions' }, start, edit, remove));
       return edit;
@@ -181,10 +196,13 @@ export function plansSection(refresh) {
     show(current) {
       records = current;
       add.update(exercisesOf(records));
-      reconcile(list, plansOf(records).map((plan) => ({
+      const today = localDate();
+      const plans = plansOf(records).map((plan) => ({ plan, isToday: isPlannedOn(plan, today) }))
+        .sort((a, b) => b.isToday - a.isToday);
+      reconcile(list, plans.map(({ plan, isToday }) => ({
         key: plan.id,
-        signature: plan.editedAt,
-        build: () => planRow(plan),
+        signature: `${plan.editedAt} ${isToday}`,
+        build: () => planRow(plan, isToday),
       })), heading);
     },
   };

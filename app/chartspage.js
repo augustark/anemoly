@@ -126,8 +126,10 @@ const observer = new ResizeObserver((observed) => {
 
 const SHAPE_NAMES = { grid: 'marks by day', bars: 'daily totals as bars', line: 'dots' };
 
-function figure(name, chart) {
-  const span = chart.monthly ? `last ${MONTHS_SHOWN} months` : `last ${range} days`;
+export const forgetFigures = () => observer.disconnect();
+
+export function figure(name, chart) {
+  const span = chart.monthly ? `last ${MONTHS_SHOWN} months` : `last ${chart.axis.length} days`;
   const plot = el('div', { className: 'plot', role: 'img', 'aria-label': `${name}, ${SHAPE_NAMES[chart.form]}, ${span}` });
   plot.style.height = `${TOP + plotHeight(chart) + AXIS_HEIGHT}px`;
   plot.chart = chart;
@@ -138,14 +140,14 @@ function figure(name, chart) {
     chart.normalText,
     ...chart.markers.map(({ date, text }) => `Line on ${dayAndMonth(date)}: ${text}`),
   ].filter(Boolean);
-  const table = el('table', {},
+  const table = chart.readings && el('table', {},
     el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Date'), el('th', { scope: 'col' }, 'Value'))),
     el('tbody', {}, ...chart.readings.map(({ date, text }) => el('tr', {}, el('td', {}, date), el('td', {}, text)))));
   return el('figure', {},
     el('h2', {}, name),
     plot,
     el('figcaption', {}, ...notes.map((note) => el('p', { className: 'hint' }, note))),
-    el('details', {}, el('summary', { 'aria-label': `Readings: ${name}` }, 'Readings'), table));
+    ...(table ? [el('details', {}, el('summary', { 'aria-label': `Readings: ${name}` }, 'Readings'), table)] : []));
 }
 
 export function showChartsPage() {

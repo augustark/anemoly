@@ -3,7 +3,7 @@ import { REPEATS, DUE_NAME_LIMIT, daysUntil, fullDate } from './due.js';
 import { DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES } from './decisions.js';
 import {
   EXERCISE, WORKOUT, PLAN, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
-  WEIGHT_RULES,
+  WEIGHT_RULES, areWeekdays,
 } from './workout.js';
 
 export const APP = 'anemoly';
@@ -188,7 +188,8 @@ const valueReaders = {
     ensure(isObject(value) && isPlanName(value.name));
     const exercises = readUnique(value.exercises, readPlanExercise);
     ensure(exercises.length >= 1 && exercises.length <= PLAN_EXERCISE_LIMIT);
-    return { name: value.name, exercises };
+    ensure(value.days === undefined || (areWeekdays(value.days) && value.days.length));
+    return { name: value.name, exercises, ...(value.days && { days: [...value.days] }) };
   },
   due(value) {
     ensure(isObject(value));
