@@ -7,16 +7,20 @@ import {
   readingsOf, monthCounts, optionCounts, lastDate, usualWeekdays, usualValue, usualByWeekday, weekTotals,
   recentDates,
 } from './facts.js';
-import { byId, el, button, enqueue, labelOf, factList, note, replaceHash, table, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
-import { entriesOfTrackers, getSettings } from './store.js';
+import { byId, el, button, enqueue, factList, note, replaceHash, table, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
+import { entriesOfTrackers } from './store.js';
 import { TRAINING_PAGES } from './trainingpage.js';
 import { SLEEP_PAGES } from './sleeppage.js';
 import { FASTING_PAGES } from './fastingpage.js';
+import { INTEREST_PAGES } from './interestpage.js';
+import { INTEREST_IDS } from './interests.js';
 import { WEIGHT_PAGES } from './weightpage.js';
 import { FEELING_PAGES } from './feelingspage.js';
 import { FEELINGS } from './feelings.js';
 import { MONEY_PAGES } from './moneypage.js';
 import { peoplePages } from './peoplepage.js';
+import { habitPages } from './habitpage.js';
+import { HABITS } from './habits.js';
 import { PEOPLE_TRACKERS } from './people.js';
 
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
@@ -24,10 +28,12 @@ const HOURS_PAGE = 'work';
 const PAGE_IDS = ['meditation', 'medication', 'spiritual', 'helping', 'food', 'water', 'symptoms', 'leisure', HOURS_PAGE];
 const HASH_PREFIX = '#/tracker/';
 const MARK = '●';
+const EARLIEST_DATE = '2000-01-01';
 const NAMED_PAGES = {
   training: { title: 'Training', trackerIds: ['training'], ...TRAINING_PAGES },
   sleep: { title: 'Sleep', trackerIds: ['sleep'], ...SLEEP_PAGES },
   fasting: { title: 'Fasting', trackerIds: ['fasting'], ...FASTING_PAGES },
+  interests: { title: 'Hobbies and Interests', trackerIds: INTEREST_IDS, ...INTEREST_PAGES },
   weight: { title: 'Weight', trackerIds: ['weight'], ...WEIGHT_PAGES },
   feelings: { title: 'Mood, Energy and Stress', trackerIds: FEELINGS.map(({ id }) => id), ...FEELING_PAGES },
   money: {
@@ -41,6 +47,7 @@ const NAMED_PAGES = {
     trackerIds: PEOPLE_TRACKERS.map(({ id }) => id),
     ...peoplePages({ monthCalendar: calendar, optionTable }),
   },
+  habits: { title: 'Habits', trackerIds: [HABITS.id], ...habitPages({ monthCalendar: calendar, dateFacts }) },
 };
 // Page links that depend on switches start as they were last seen, so moving between pages does not move them.
 const linksInUse = new Set();
@@ -49,18 +56,20 @@ const pageIdOf = (trackerId) => (PAGE_IDS.includes(trackerId)
   ? trackerId
   : Object.keys(NAMED_PAGES).find((id) => NAMED_PAGES[id].trackerIds.includes(trackerId)));
 
-export function trackerName({ id, label }) {
-  const pageId = pageIdOf(id);
+export function trackerName({ id, switchId = id, label }) {
+  const pageId = pageIdOf(switchId);
   if (!pageId) return label;
-  const path = NAMED_PAGES[pageId]?.trackerPaths?.[id] ?? '';
+  const path = NAMED_PAGES[pageId]?.trackerPaths?.[switchId] ?? '';
   return el('a', { className: 'tracker-link', href: pageHash({ id: pageId }, path) }, label);
 }
 
 const days = (count) => `${count} ${count === 1 ? 'day' : 'days'}`;
 
-function calendar(tracker, readings, today, detailOn = () => '') {
-  const texts = new Map(readingsByDate(tracker, [...readings].map(([date, value]) => ({ date, value })))
-    .map(({ date, text }) => [date, [text, detailOn(date)].filter(Boolean).join(': ')]));
+// With onSelect the days can be changed, so the readings are read afresh and redraw() shows them.
+function calendar(tracker, readings, today, detailOn = () => '', onSelect = undefined) {
+  const textOn = (date) => (readings.has(date)
+    ? [readingsByDate(tracker, [{ date, value: readings.get(date) }])[0].text, detailOn(date)].filter(Boolean).join(': ')
+    : 'no reading');
   let month = monthStart(today);
   let selected = today;
 
@@ -70,26 +79,29 @@ function calendar(tracker, readings, today, detailOn = () => '') {
   const select = (date) => {
     selected = date;
     pressDay(grid, date);
-    reading.textContent = date.startsWith(month.slice(0, 7))
-      ? `${dayLabel(date, today)}: ${texts.get(date) ?? 'no reading'}`
-      : '';
+    const shown = date.startsWith(month.slice(0, 7));
+    reading.textContent = shown ? `${dayLabel(date, today)}: ${textOn(date)}` : '';
+    onSelect?.(shown ? date : null);
   };
 
   const buildDay = (date) => {
     const mark = !readings.has(date) ? '' : tracker.type === 'number' ? String(readings.get(date)) : MARK;
     return dayButton(date, today, mark, () => select(date), {
-      disabled: date > today,
-      'aria-label': `${dayLabel(date, today)}, ${texts.get(date) ?? 'no reading'}`,
+      disabled: date > today || Boolean(onSelect && date < EARLIEST_DATE),
+      'aria-label': `${dayLabel(date, today)}, ${textOn(date)}`,
     });
   };
 
-  const nav = monthNav(today, (shown) => {
-    month = shown;
+  const redraw = () => {
     fillMonth(grid, month, buildDay);
     select(selected);
+  };
+  const nav = monthNav(today, (shown) => {
+    month = shown;
+    redraw();
   });
   nav.show(month);
-  return [nav.element, grid, reading];
+  return Object.assign([nav.element, grid, reading], { redraw });
 }
 
 function usualFacts(tracker, readings, today) {
@@ -106,17 +118,21 @@ function optionTable(tracker, readings, today) {
     .map(({ option, thisMonth, lastMonth }) => [option, thisMonth, lastMonth]));
 }
 
-function simplePage(tracker, readings, today) {
+function dateFacts(tracker, readings, today) {
   const { thisMonth, lastMonth } = monthCounts(readings, today);
   const last = lastDate(readings);
   return [
+    ['This month', days(thisMonth)],
+    ['Last month', days(lastMonth)],
+    ['Last time', last ? dayLabel(last, today) : 'No readings yet'],
+    ...usualFacts(tracker, readings, today),
+  ];
+}
+
+function simplePage(tracker, readings, today) {
+  return [
     ...calendar(tracker, readings, today),
-    factList([
-      ['This month', days(thisMonth)],
-      ['Last month', days(lastMonth)],
-      ['Last time', last ? dayLabel(last, today) : 'No readings yet'],
-      ...usualFacts(tracker, readings, today),
-    ]),
+    factList(dateFacts(tracker, readings, today)),
     ...(tracker.options ? [el('h2', {}, 'By option'), optionTable(tracker, readings, today)] : []),
   ];
 }
@@ -171,10 +187,10 @@ function frame(tracker, backHash, links = []) {
 function showTrackerPage(tracker) {
   const host = frame(tracker, '#/');
   return enqueue(async () => {
-    const [settings, records] = await Promise.all([getSettings(), entriesOfTrackers([tracker.id])]);
+    const records = await entriesOfTrackers([tracker.id]);
     const today = localDate();
     const page = tracker.id === HOURS_PAGE ? hoursPage : simplePage;
-    byId('tracker-title').textContent = labelOf(tracker, settings);
+    byId('tracker-title').textContent = tracker.label;
     host.replaceChildren(...page(tracker, readingsOf(records, tracker.id, today), today));
   }, LOAD_FAILED);
 }

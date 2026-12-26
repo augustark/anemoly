@@ -15,7 +15,7 @@ import {
 import { UNITS, preferenceOf, shownWeight, savedWeight } from './units.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
 import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalComparison } from './balances.js';
-import { byId, el, button, say, enqueue, isOn, labelOf, replaceHash, isRepeatTap } from './ui.js';
+import { byId, el, button, say, enqueue, isOn, replaceHash, isRepeatTap } from './ui.js';
 import { dueBlock } from './duepage.js';
 import { showCalendarPage } from './calendarpage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
@@ -34,6 +34,13 @@ import { SLEEP_TIMES, splitDay, sleepText } from './sleep.js';
 import { sleepTimer, removeSleep } from './sleeptimer.js';
 import { fastText } from './fasting.js';
 import { fastTimer, tapFastDay, removeFast } from './fasttimer.js';
+import { PROJECT, KIND_WORDS, projectList, projectName, sessionText } from './interests.js';
+import { sessionPanel, fillProjects, removeSession, tapHobbyDay } from './sessiontimer.js';
+import { HABITS, habitList, doneOn, dayHabits } from './habits.js';
+import { habitRecords, tapHabit } from './habitactions.js';
+import { habitTaps } from './habitpage.js';
+import { ROUTINE, routineList, routinesOn, runHash } from './routines.js';
+import { useStepControls } from './routinepage.js';
 import { PLAN, WORKOUT, PROGRAM, plansLeftOn, unfinishedWorkout } from './workout.js';
 import { WORKOUT_HASH, TRAINING_HASH } from './workoutactions.js';
 
@@ -137,7 +144,7 @@ function numberControl(tracker, date, { shown = (value) => value, saved = (value
   });
   const control = {
     show(entries) {
-      input.value = shown(entries[0]?.value) ?? '';
+      input.value = shown(entries.find(({ trackerId }) => trackerId === tracker.id)?.value) ?? '';
     },
   };
   input.onchange = () => {
@@ -200,15 +207,18 @@ function sleepControl(tracker, date) {
   return control;
 }
 
-function fastingControl(tracker, date) {
+// For writes that resolve to why nothing was written.
+async function commitPlanned(control, tracker, date, write) {
+  let problem;
+  await commit(control, tracker, date, async () => {
+    problem = await write();
+  });
+  if (problem) say(problem);
+}
+
+function fastingControl(tracker, date, { timers = true } = {}) {
   const list = el('ul', { className: 'entries' });
-  const save = async (write) => {
-    let problem;
-    await commit(control, tracker, date, async () => {
-      problem = await write();
-    });
-    if (problem) say(problem);
-  };
+  const save = (write) => commitPlanned(control, tracker, date, write);
   const done = button('Done', () => save(() => tapFastDay(date)), { 'aria-pressed': 'false', 'aria-label': 'Done fasting' });
   const control = {
     element: group(tracker, el('div', { className: 'options' }, done)),
@@ -225,7 +235,7 @@ function fastingControl(tracker, date) {
         }, { className: 'remove', 'aria-label': `Remove fast ${text}` });
         return el('li', {}, el('span', {}, text), remove);
       }));
-      if (date === localDate()) timer.render();
+      if (timers && date === localDate()) timer.render();
     },
   };
   const timer = fastTimer(timerSave(control, tracker, date));
@@ -234,7 +244,93 @@ function fastingControl(tracker, date) {
   return control;
 }
 
-const timedControls = { sleep: sleepControl, fasting: fastingControl };
+function hobbyDone(tracker, date) {
+  const done = button('Done', () => commitPlanned(control, tracker, date, () => tapHobbyDay(date)),
+    { 'aria-pressed': 'false', 'aria-label': 'Done hobbies' });
+  const control = {
+    element: group(tracker, el('div', { className: 'options' }, done)),
+    show(entries) {
+      done.setAttribute('aria-pressed', String(entries.some(({ trackerId }) => trackerId === tracker.id)));
+    },
+  };
+  control.element.classList.add('inline');
+  return control;
+}
+
+// Both trackers' panels show which one is running, so a start or end redraws them all.
+const sessionPanels = new Map();
+
+function sessionControl(tracker, date, projects) {
+  const control = tracker.type === 'done' ? hobbyDone(tracker, date) : numberControl(tracker, date);
+  const showReading = control.show;
+  const list = el('ul', { className: 'entries' });
+  const word = KIND_WORDS[tracker.id];
+  const project = el('select', { 'aria-label': `Project for ${word}` });
+  project.hidden = !fillProjects(project, projects, tracker.id);
+  const saveTimer = timerSave(control, tracker, date);
+  const panel = sessionPanel({
+    startLabel: `Start ${word}`,
+    startFields: [project],
+    choice: () => [tracker.id, project.value],
+    shows: (running) => running === tracker.id,
+    projects: () => projects,
+  }, async (write) => {
+    await saveTimer(write);
+    for (const other of sessionPanels.values()) other.render();
+  });
+  sessionPanels.set(tracker.id, panel);
+
+  control.show = (entries) => {
+    showReading(entries.filter(({ trackerId }) => trackerId === tracker.id));
+    const sessions = entries.filter(({ trackerId, value }) => trackerId === tracker.timesId && value.tracker === tracker.id)
+      .sort((a, b) => Date.parse(a.value.startedAt) - Date.parse(b.value.startedAt));
+    list.replaceChildren(...sessions.map((entry) => {
+      const text = sessionText(entry.value, projectName(projects, entry.value.project));
+      const remove = button('Remove', async () => {
+        if (isRepeatTap('remove-session')) return;
+        await commitPlanned(control, tracker, date, () => removeSession(entry));
+        control.element.querySelector('.options button, input').focus({ preventScroll: true });
+      }, { className: 'remove', 'aria-label': `Remove ${word} session ${text}` });
+      return el('li', {}, el('span', {}, text), remove);
+    }));
+    if (date === localDate()) panel.render();
+  };
+  control.element.append(list, panel.element);
+  return control;
+}
+
+function habitControl(tracker, date, habits, routines) {
+  let offered;
+  const taps = habitTaps((id) => commit(control, tracker, date, () => tapHabit(id, date)));
+  const control = {
+    element: group(tracker, ...routinesOn(routines, date).map(({ id, name }) => el('a', {
+      className: 'workout-link routine-link', href: runHash(id, date), 'aria-label': `Routine: ${name}`,
+    }, name)), taps.element),
+    show(entries) {
+      const done = doneOn(entries, date);
+      // Chosen once, so a put away habit can be tapped back on without its button moving.
+      offered ??= dayHabits(habits, done);
+      taps.show(offered, done);
+    },
+  };
+  return control;
+}
+
+const timedControls = { sleep: sleepControl, fasting: fastingControl, hobbies: sessionControl, learning: sessionControl };
+
+// A routine's tracker step: the daily control, without its timers.
+function routineControl(tracker, date, { entries, unitRecords }) {
+  let control;
+  if (tracker.id === 'weight') control = weightControl(tracker, date, preferenceOf(unitRecords));
+  else if (tracker.id === 'fasting') control = fastingControl(tracker, date, { timers: false });
+  else if (tracker.id === 'hobbies') control = hobbyDone(tracker, date);
+  else control = controls[tracker.type](tracker, date);
+  control.show(ownEntries(entries, tracker));
+  for (const node of control.element.querySelectorAll('.options button:not([aria-label])')) {
+    if (tracker.type === 'done') node.setAttribute('aria-label', `${node.textContent}: ${tracker.label}`);
+  }
+  return control.element;
+}
 
 function amountFields(tracker) {
   const amount = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', placeholder: 'Amount', 'aria-label': `${tracker.label} amount` });
@@ -449,17 +545,22 @@ function showDay() {
       const [settings, entries, categoryRecords, unitRecords] = await Promise.all(
         [getSettings(), entriesOn(date), entriesOfTrackers(['spending', CATEGORY.id]), entriesOfTrackers([UNITS.id])]);
       const categories = categoryList(categoryRecords);
+      const projects = projectList(await entriesOfTrackers([PROJECT.id]));
+      sessionPanels.clear();
       const shown = TRACKERS.filter((tracker) => isOn(tracker, settings))
-        .map((tracker) => ({ ...tracker, label: labelOf(tracker, settings), ...(tracker.categories && { categories }) }));
+        .map((tracker) => ({ ...tracker, ...(tracker.categories && { categories }) }));
       const logged = shown.filter(({ type }) => type in controls);
       const reasons = new Set(reasonChoices(
         await entriesOfTrackers(FEELINGS.flatMap(({ id, detailsId }) => [id, detailsId])), localDate()));
       setPeople(await entriesOfTrackers([PERSON.id]));
+      const habits = habitList(await habitRecords(), settings);
+      const routines = routineList(await entriesOfTrackers([ROUTINE.id]));
       const elements = logged.map((tracker) => {
         const build = timedControls[tracker.id] ?? controls[tracker.type];
-        const control = tracker.id === 'weight'
-          ? weightControl(tracker, date, preferenceOf(unitRecords))
-          : build(tracker, date);
+        let control;
+        if (tracker.id === 'weight') control = weightControl(tracker, date, preferenceOf(unitRecords));
+        else if (tracker.id === HABITS.id) control = habitControl(tracker, date, habits, routines);
+        else control = build(tracker, date, projects);
         if (tracker.detailsId) addDetails(control, tracker, date, reasons, commit);
         if (tracker.namesId) addNames(control, tracker, date, commit);
         control.show(ownEntries(entries, tracker));
@@ -515,7 +616,7 @@ async function changeSetting(id, change) {
 }
 
 function trackerRow(tracker, settings) {
-  const name = el('span', {}, labelOf(tracker, settings));
+  const name = el('span', {}, tracker.label);
   const toggle = el('input', { type: 'checkbox', role: 'switch', checked: isOn(tracker, settings) });
   toggle.onchange = () => {
     const on = toggle.checked;
@@ -530,16 +631,7 @@ function trackerRow(tracker, settings) {
     }, SETTING_FAILED);
   };
   const row = el('li', {}, el('label', { className: 'switch-row' }, name, toggle));
-  if (tracker.renamable) {
-    const rename = el('input', { type: 'text', maxLength: 40, autocomplete: 'off', value: settings.get(tracker.id)?.name ?? '', placeholder: tracker.label });
-    rename.onchange = () => enqueue(async () => {
-      const custom = rename.value.trim();
-      await changeSetting(tracker.id, { name: custom });
-      name.textContent = custom || tracker.label;
-      say('');
-    }, SETTING_FAILED);
-    row.append(el('label', { className: 'rename' }, 'Habit name', rename));
-  }
+  if (tracker.id === HABITS.id) row.append(el('a', { href: '#/tracker/habits' }, 'Habits page'));
   return row;
 }
 
@@ -778,4 +870,5 @@ navigator.storage?.persist?.().catch(console.error);
 // While developing on localhost a cached copy would hide edits.
 if (location.hostname !== 'localhost') navigator.serviceWorker?.register('sw.js').catch(console.error);
 renderHeader(state.date);
+useStepControls(routineControl);
 route();

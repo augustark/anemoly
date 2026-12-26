@@ -2,7 +2,7 @@ import { TRACKERS, localDate, dayLabel, dayHeading } from './trackers.js';
 import { REPEATS, monthStart } from './due.js';
 import { calendarItems, hiddenKinds } from './calendar.js';
 import {
-  byId, el, button, field, note, say, enqueue, labelOf, isOn, reconcile, saveThenRefresh, twoStep, monthNav, dayButton,
+  byId, el, button, field, note, say, enqueue, isOn, reconcile, saveThenRefresh, twoStep, monthNav, dayButton,
   fillMonth, pressDay,
 } from './ui.js';
 import { dueForm, dueRows, allDueSections, addDue } from './duepage.js';
@@ -161,7 +161,7 @@ function calendarView(trackers, settings) {
     { kind: EVENT.id, label: 'Events' },
     ...trackers.map((tracker) => ({
       kind: tracker.id,
-      label: tracker.id === 'training' ? 'Workouts' : labelOf(tracker, settings),
+      label: tracker.id === 'training' ? 'Workouts' : tracker.label,
     })),
     { kind: DECISION.id, label: 'Decisions' },
   ].map(({ kind, label }) => {

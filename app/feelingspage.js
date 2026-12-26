@@ -7,7 +7,7 @@ import {
 } from './facts.js';
 import { chartFor } from './charts.js';
 import { figure, forgetFigures } from './chartspage.js';
-import { el, factList, note, table, monthNav, isOn, labelOf } from './ui.js';
+import { el, factList, note, table, monthNav, isOn } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 import { WEEKDAYS } from './workout.js';
 
@@ -28,15 +28,15 @@ const readingLines = (name, day) => [
   ...(day.note ? [el('span', { className: 'detail' }, `Note: ${day.note}`)] : []),
 ];
 
-function overview({ trackers, settings, records, today }) {
+function overview({ trackers, records, today }) {
   const rows = trackers.map((tracker) => {
-    const name = labelOf(tracker, settings);
+    const name = tracker.label;
     const day = feelingDays(records, tracker, today).get(today);
     return el('li', {}, ...(day ? readingLines(name, day) : [el('span', { className: 'detail' }, `${name}: No reading yet`)]));
   });
   forgetFigures();
   const charts = trackers.map((tracker) => {
-    const name = labelOf(tracker, settings);
+    const name = tracker.label;
     const chart = chartFor(tracker, records, [], today, CHART_DAYS);
     return chart ? figure(name, chart) : note(`${name}: no readings in the past 4 weeks.`);
   });
@@ -44,7 +44,7 @@ function overview({ trackers, settings, records, today }) {
 }
 
 function history({ trackers, settings, records, today }) {
-  const columns = trackers.map((tracker) => ({ name: labelOf(tracker, settings), days: feelingDays(records, tracker, today) }));
+  const columns = trackers.map((tracker) => ({ name: tracker.label, days: feelingDays(records, tracker, today) }));
   const tags = readingsOf(records, DAY_TAG.id, today);
   const journal = settings.get(JOURNAL_ID)?.on
     ? records.filter(({ trackerId }) => trackerId === JOURNAL_ID).sort((a, b) => a.editedAt.localeCompare(b.editedAt))
@@ -119,7 +119,7 @@ function reasonsBlock(tracker, name, days) {
 function patterns({ trackers, settings, records, today }) {
   const tags = readingsOf(records, DAY_TAG.id, today);
   return trackers.map((tracker) => {
-    const name = labelOf(tracker, settings);
+    const name = tracker.label;
     const readings = readingsOf(records, tracker.id, today);
     return el('section', { className: 'feeling' },
       el('h2', {}, name),

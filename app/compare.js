@@ -3,6 +3,7 @@ import { fullDate, dayAndMonth, monthName } from './due.js';
 import { CHARTED, chosenOptions } from './charts.js';
 import { DECISION, answersOf, isOpenDecision } from './decisions.js';
 import { withWeightUnit } from './units.js';
+import { HABITS, HABIT, HABIT_DONE, habitList, habitTrackers, isHabitWatch, asHabitReading } from './habits.js';
 
 export const PERIOD_DAYS = 42;
 export const MINIMUM_DAYS = 14;
@@ -21,7 +22,8 @@ const DAILY_TYPES = new Set(['choice', 'multi', 'done', 'number', 'amount', 'not
 const DAILY_IDS = [...TRACKERS.filter(({ type }) => DAILY_TYPES.has(type)), DAY_TAG].map(({ id }) => id);
 const SINGULAR = { hours: 'hour', minutes: 'minute', glasses: 'glass' };
 
-export const trackersToRead = ({ value }) => [...new Set([...DAILY_IDS, ...value.trackers, DECISION.id])];
+export const trackersToRead = ({ value }) =>
+  [...new Set([...DAILY_IDS, ...value.trackers, DECISION.id, HABIT.id, HABIT_DONE.id])];
 
 export function periodsOf(record, today) {
   const fullEnd = shiftDay(record.date, PERIOD_DAYS);
@@ -149,13 +151,18 @@ function alsoText(record, records, { before, after }) {
 }
 
 export function comparisonOf(record, allRecords, today) {
-  const records = allRecords.filter(({ deleted }) => !deleted);
+  const records = allRecords.filter(({ deleted }) => !deleted).map(asHabitReading);
   const periods = periodsOf(record, today);
-  const loggedDates = [...new Set(records.filter(({ trackerId }) => DAILY_IDS.includes(trackerId)).map(({ date }) => date))];
+  const loggedDates = [...new Set(records
+    .filter(({ trackerId }) => DAILY_IDS.includes(trackerId) || isHabitWatch(trackerId))
+    .map(({ date }) => date))];
+  // A removed habit has no days left to count, so it gets no result.
+  const habits = habitTrackers(habitList(allRecords, new Map(), record.value.trackers));
+  const charted = CHARTED.flatMap((tracker) => (tracker.id === HABITS.id ? habits : [tracker]));
   return {
     periodText: `Before: ${rangeText(periods.before)}. After: ${rangeText(periods.after)}.`,
     results: record.value.trackers
-      .map((id) => CHARTED.find((tracker) => tracker.id === id))
+      .map((id) => charted.find((tracker) => tracker.id === id))
       .filter(Boolean)
       .map((tracker) => withWeightUnit(tracker, records))
       .map((tracker) => ({ id: tracker.id, ...trackerResult(tracker, records, record, periods, loggedDates) })),

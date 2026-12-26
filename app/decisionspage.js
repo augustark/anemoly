@@ -7,7 +7,11 @@ import {
   openDecisions, closedDecisions, dueForRevisit,
 } from './decisions.js';
 import { CAVEAT, trackersToRead, comparisonOf } from './compare.js';
-import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, labelOf, reconcile, twoStep } from './ui.js';
+import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, reconcile, twoStep } from './ui.js';
+import {
+  HABITS, FIRST_HABIT_ID, habitList, habitName, habitTrackers, isHabitWatch, REMOVED_HABIT,
+} from './habits.js';
+import { habitRecords, removedFirstHabit } from './habitactions.js';
 import { putEntry, changeLinked, entriesOfTrackers, entriesWithTotals, getSettings } from './store.js';
 
 const SAVE_FAILED = "Couldn't save that. Try again.";
@@ -139,7 +143,7 @@ function beforeAndAfter(record, nameOf) {
   details.ontoggle = () => {
     if (!details.open) return;
     enqueue(async () => {
-      const records = await entriesWithTotals(trackersToRead(record));
+      const records = [...await entriesWithTotals(trackersToRead(record)), ...await removedFirstHabit()];
       const { periodText, results, also } = comparisonOf(record, records, localDate());
       body.replaceChildren(
         el('p', {}, periodText),
@@ -203,12 +207,22 @@ export function showDecisionsPage() {
     const host = byId('decisions-content');
     host.replaceChildren();
     const settings = await getSettings();
-    const choices = (linked) => CHARTED
-      .filter((tracker) => isOn(tracker, settings) || linked.includes(tracker.id))
-      .map((tracker) => ({ id: tracker.id, label: labelOf(tracker, settings) }));
+    const habitData = await habitRecords();
+    const choices = (linked) => {
+      const habits = habitTrackers(habitList(habitData, settings, linked));
+      const offered = CHARTED
+        .flatMap((tracker) => (tracker.id === HABITS.id ? habits : [tracker]))
+        .filter((tracker) => linked.includes(tracker.id)
+          || (!tracker.away && isOn({ ...tracker, id: tracker.switchId ?? tracker.id }, settings)))
+        .map(({ id, label }) => ({ id, label }));
+      // A watched habit since removed stays ticked, so that editing does not drop it unasked.
+      const gone = linked.filter((id) => (id === FIRST_HABIT_ID || isHabitWatch(id))
+        && !offered.some((choice) => choice.id === id));
+      return [...offered, ...gone.map((id) => ({ id, label: REMOVED_HABIT }))];
+    };
     const nameOf = (id) => {
-      const tracker = CHARTED.find((candidate) => candidate.id === id);
-      return tracker ? labelOf(tracker, settings) : id;
+      if (id === FIRST_HABIT_ID || isHabitWatch(id)) return habitName(habitData, settings, id);
+      return CHARTED.find((candidate) => candidate.id === id)?.label ?? id;
     };
     const heading = byId('decisions').querySelector('h1');
     const groups = [['Open', openDecisions], ['Closed', closedDecisions]].map(([title, pick]) => {

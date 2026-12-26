@@ -13,10 +13,17 @@ import {
 } from './balances.js';
 import { SLEEP_TIMES, isSleep } from './sleep.js';
 import { FAST_TIMES, isFast } from './fasting.js';
+import { PROJECT, SESSION, INTEREST_IDS, PROJECT_NAME_LIMIT, SESSION_NOTE_LIMIT, isSession } from './interests.js';
 import { FEELING_DETAILS, FEELING_NOTE_LIMIT, REASON_LIMIT } from './feelings.js';
 import { EVENT, eventProblem } from './events.js';
 import { PERSON, PEOPLE_DETAILS, PERSON_NAME_LIMIT } from './people.js';
 import { UNITS, WEIGHT_UNITS, LENGTH_UNITS } from './units.js';
+import {
+  HABIT, HABIT_DONE, HABIT_NAME_LIMIT, FIRST_HABIT_ID, isHabitId, isHabitWatch, habitDoneId,
+} from './habits.js';
+import {
+  ROUTINE, ROUTINE_DAY, ROUTINE_NAME_LIMIT, STEP_LIMIT, STEP_TEXT_LIMIT, STEP_KINDS, STEP_TRACKERS, routineDayId,
+} from './routines.js';
 import { MEASUREMENT, MEASURED_PARTS, PART_KEYS, measurementId, lengthRules } from './measurements.js';
 
 export const APP = 'anemoly';
@@ -33,7 +40,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, MEASUREMENT, MEASURED_PARTS, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -144,6 +151,35 @@ function readPeople(people) {
   return [...people];
 }
 
+const isTrimmed = (value, limit) => isText(value) && value === value.trim() && value.length <= limit;
+
+function readUniqueById(items, read) {
+  ensure(Array.isArray(items));
+  const clean = items.map(read);
+  ensure(new Set(clean.map(({ id }) => id)).size === clean.length);
+  return clean;
+}
+
+function readStep(step) {
+  ensure(isObject(step) && isHabitId(step.id));
+  const [kind, ...others] = STEP_KINDS.filter((key) => step[key] !== undefined);
+  ensure(kind && !others.length);
+  const target = step[kind];
+  if (kind === 'habit') ensure(isHabitId(target));
+  if (kind === 'text') ensure(isTrimmed(target, STEP_TEXT_LIMIT));
+  if (kind === 'tracker') {
+    ensure(isId(target));
+    ensure(settingTrackers.has(target), TOO_NEW);
+    ensure(STEP_TRACKERS.some(({ id }) => id === target));
+  }
+  return { id: step.id, [kind]: target };
+}
+
+function readDoneText(done) {
+  ensure(isObject(done) && isHabitId(done.id) && isTrimmed(done.text, STEP_TEXT_LIMIT));
+  return { id: done.id, text: done.text };
+}
+
 // Option names are not checked against the current lists: renaming one in trackers.js must not make older backups unrestorable.
 const valueReaders = {
   choice(value) {
@@ -190,7 +226,7 @@ const valueReaders = {
     if (trackers !== undefined) {
       ensure(Array.isArray(trackers) && trackers.length <= WATCH_LIMIT && new Set(trackers).size === trackers.length);
       ensure(trackers.every(isId));
-      ensure(trackers.every((id) => settingTrackers.has(id)), TOO_NEW);
+      ensure(trackers.every((id) => settingTrackers.has(id) || isHabitWatch(id)), TOO_NEW);
     }
     ensure(answers === undefined || Array.isArray(answers));
     ensure(previousId === undefined || isId(previousId));
@@ -247,6 +283,52 @@ const valueReaders = {
     const { startedAt, endedAt } = value;
     ensure(isTimestamp(startedAt) && isTimestamp(endedAt) && isFast(value));
     return { startedAt, endedAt };
+  },
+  habit(value, tracker, { id }) {
+    ensure(isObject(value) && isHabitId(id));
+    const { name, away } = value;
+    ensure(isText(name) && name === name.trim() && name.length <= HABIT_NAME_LIMIT);
+    ensure(away === undefined || away === true);
+    return { name, ...(away && { away }) };
+  },
+  habitDone(value, tracker, { id, date }) {
+    ensure(isObject(value));
+    const { habit } = value;
+    ensure(isHabitId(habit) && habit !== FIRST_HABIT_ID && id === habitDoneId(date, habit));
+    return { habit };
+  },
+  routine(value, tracker, { id }) {
+    ensure(isObject(value) && isHabitId(id));
+    const { name, days, steps } = value;
+    ensure(isTrimmed(name, ROUTINE_NAME_LIMIT));
+    ensure(areWeekdays(days) && days.every((day, index) => !index || day > days[index - 1]));
+    const clean = readUniqueById(steps, readStep);
+    const targets = clean.filter((step) => step.text === undefined).map((step) => step.habit ?? step.tracker);
+    ensure(clean.length <= STEP_LIMIT && new Set(targets).size === targets.length);
+    return { name, days: [...days], steps: clean };
+  },
+  routineDay(value, tracker, { id, date }) {
+    ensure(isObject(value));
+    const { routine, done } = value;
+    ensure(isHabitId(routine) && id === routineDayId(date, routine));
+    const clean = readUniqueById(done, readDoneText);
+    ensure(clean.length);
+    return { routine, done: clean };
+  },
+  project(value) {
+    ensure(isObject(value));
+    const { name, tracker, away } = value;
+    ensure(isText(name) && name === name.trim() && name.length <= PROJECT_NAME_LIMIT);
+    ensure(INTEREST_IDS.includes(tracker) && (away === undefined || away === true));
+    return { name, tracker, ...(away && { away }) };
+  },
+  session(value) {
+    ensure(isObject(value));
+    const { tracker, startedAt, endedAt, project, note } = value;
+    ensure(INTEREST_IDS.includes(tracker) && isTimestamp(startedAt) && isTimestamp(endedAt) && isSession(value));
+    ensure(project === undefined || isId(project));
+    ensure(note === undefined || (isText(note) && note === note.trim() && note.length <= SESSION_NOTE_LIMIT));
+    return { tracker, startedAt, endedAt, ...(project !== undefined && { project }), ...(note !== undefined && { note }) };
   },
   feelingDetails(value) {
     ensure(isObject(value));

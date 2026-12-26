@@ -9,7 +9,10 @@ import {
 } from './people.js';
 import { showPeople } from './peoplepicker.js';
 import { dueSection } from './duepage.js';
-import { el, button, field, say, note, factList, reconcile, replaceHash, twoStep, isOn, saveThenRefresh } from './ui.js';
+import {
+  el, button, say, note, factList, reconcile, replaceHash, twoStep, isOn, saveThenRefresh, nameForm, lineItem, offNote,
+  guarded,
+} from './ui.js';
 import { entriesOfTrackers, getSettings, changeTracker } from './store.js';
 
 const SAVE_FAILED = "Couldn't save that. Try again.";
@@ -31,21 +34,6 @@ async function load() {
   return { on, records: records.filter(({ trackerId }) => !off.includes(trackerId)) };
 }
 
-const offNote = (text) => el('p', { className: 'empty' }, text, el('a', { href: '#/trackers' }, 'Choose trackers'));
-
-const guarded = (view) => {
-  const off = offNote(ALL_OFF);
-  const element = el('div', {}, off, view.element);
-  return {
-    element,
-    show(data) {
-      off.hidden = data.on.length > 0;
-      view.element.hidden = !data.on.length;
-      if (data.on.length) view.show(data);
-    },
-  };
-};
-
 // Answers true once saved. A refused name is said after the refresh, which would otherwise clear it.
 async function savePerson(change, refresh) {
   let problem;
@@ -58,24 +46,6 @@ async function savePerson(change, refresh) {
   return saved && !problem;
 }
 
-function nameForm(value, buttons, save) {
-  const name = el('input', { type: 'text', maxLength: PERSON_NAME_LIMIT, autocomplete: 'off', value });
-  const form = el('form', { className: 'due-form', noValidate: true },
-    field('Name', name), el('div', { className: 'actions' }, ...buttons));
-  let saving = false;
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (saving) return;
-    saving = true;
-    await save(name.value, form);
-    saving = false;
-  };
-  return form;
-}
-
-const lineItem = (name, ...details) => el('li', {}, name,
-  ...details.filter(Boolean).map((detail) => el('span', { className: 'detail' }, detail)));
-
 const itemName = (name) => el('span', { className: 'item-name' }, name);
 
 const lastSeenText = (date) => date && `Last seen ${fullDate(date)}`;
@@ -84,7 +54,8 @@ function listView(refresh) {
   const heading = el('h2', { tabIndex: -1 }, 'People');
   const list = el('ul', { className: 'due-items' });
   const empty = note('No people yet.');
-  const add = nameForm('', [el('button', { type: 'submit', 'aria-label': 'Add person' }, 'Add')], async (name, form) => {
+  const addButton = el('button', { type: 'submit', 'aria-label': 'Add person' }, 'Add');
+  const add = nameForm({ limit: PERSON_NAME_LIMIT, buttons: [addButton] }, async (name, form) => {
     if (await savePerson({ name }, refresh) && form.querySelector('input').value === name) form.reset();
   });
   const sections = PEOPLE_TRACKERS.filter(({ type }) => type === 'due')
@@ -156,10 +127,11 @@ function personView(itemId, refresh) {
       form.replaceWith(actions);
       edit.focus();
     };
-    const form = nameForm(person.name, [
+    const buttons = [
       el('button', { type: 'submit', 'aria-label': `Save ${person.name}` }, 'Save'),
       button('Cancel', close, { 'aria-label': `Cancel editing ${person.name}` }),
-    ], async (name) => {
+    ];
+    const form = nameForm({ limit: PERSON_NAME_LIMIT, value: person.name, buttons }, async (name) => {
       if (await savePerson({ id: person.id, name }, refresh) && form.isConnected) close();
     });
     actions.replaceWith(form);
@@ -236,9 +208,9 @@ function patternsView({ optionTable }) {
 export const peoplePages = (shared) => ({
   load,
   pages: [
-    { path: '', label: 'People', view: (refresh) => guarded(listView(refresh)) },
-    { path: 'time', label: 'Time', view: () => guarded(timeView(shared)) },
-    { path: 'patterns', label: 'Patterns', view: () => guarded(patternsView(shared)) },
-    { path: 'person', backPath: '', itemView: (itemId, refresh) => guarded(personView(itemId, refresh)) },
+    { path: '', label: 'People', view: (refresh) => guarded(listView(refresh), ALL_OFF) },
+    { path: 'time', label: 'Time', view: () => guarded(timeView(shared), ALL_OFF) },
+    { path: 'patterns', label: 'Patterns', view: () => guarded(patternsView(shared), ALL_OFF) },
+    { path: 'person', backPath: '', itemView: (itemId, refresh) => guarded(personView(itemId, refresh), ALL_OFF) },
   ],
 });

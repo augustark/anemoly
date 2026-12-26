@@ -132,8 +132,6 @@ export function monthField(label, tracker, save, refresh) {
   };
 }
 
-export const labelOf = (tracker, settings) => settings.get(tracker.id)?.name || tracker.label;
-
 export const isOn = (tracker, settings) => settings.get(tracker.id)?.on ?? Boolean(tracker.defaultOn);
 
 // Rows whose signature is unchanged are left in place, so focus and half-made edits survive.
@@ -169,6 +167,40 @@ export function isRepeatTap(action) {
   const repeated = now - (lastTaps.get(action) ?? -Infinity) < REPEAT_TAP_MS;
   lastTaps.set(action, now);
   return repeated;
+}
+
+export const lineItem = (name, ...details) => el('li', {}, name,
+  ...details.filter(Boolean).map((detail) => el('span', { className: 'detail' }, detail)));
+
+export const offNote = (text) => el('p', { className: 'empty' }, text, el('a', { href: '#/trackers' }, 'Choose trackers'));
+
+// A view of several trackers, replaced by the note while data.on is empty.
+export function guarded(view, offText) {
+  const off = offNote(offText);
+  const element = el('div', {}, off, view.element);
+  return {
+    element,
+    show(data) {
+      off.hidden = data.on.length > 0;
+      view.element.hidden = !data.on.length;
+      return data.on.length ? view.show(data) : undefined;
+    },
+  };
+}
+
+export function nameForm({ limit, value = '', fields = [], buttons }, save) {
+  const name = el('input', { type: 'text', maxLength: limit, autocomplete: 'off', value });
+  const form = el('form', { className: 'due-form', noValidate: true },
+    field('Name', name), ...fields, el('div', { className: 'actions' }, ...buttons));
+  let saving = false;
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    saving = true;
+    await save(name.value, form);
+    saving = false;
+  };
+  return form;
 }
 
 export function twoStep({ action, trigger, question, confirm, run, ...properties }) {

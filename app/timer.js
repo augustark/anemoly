@@ -1,7 +1,12 @@
 import { el, button, say, isRepeatTap, twoStep } from './ui.js';
 
 // A timer kept in localStorage: Start, then Done or Cancel. finish may resolve to why nothing was saved.
-export function timer({ action, startKey, startLabel, cancel, sinceText, isOver, overNote, done, finish }, save) {
+export function timer({
+  action, startKey, startLabel, cancel, sinceText, isOver, overNote, done, finish,
+  startFields = [],
+  startedAtOf = () => localStorage.getItem(startKey),
+  begin = () => localStorage.setItem(startKey, new Date().toISOString()),
+}, save) {
   const element = el('div', { className: 'sleep-timer' });
   const onTap = (write) => async () => {
     if (isRepeatTap(action)) return;
@@ -14,10 +19,8 @@ export function timer({ action, startKey, startLabel, cancel, sinceText, isOver,
   };
 
   function nodes() {
-    const startedAt = localStorage.getItem(startKey);
-    if (!startedAt) {
-      return [button(startLabel, onTap(() => localStorage.setItem(startKey, new Date().toISOString())))];
-    }
+    const startedAt = startedAtOf();
+    if (!startedAt) return [...startFields, button(startLabel, onTap(begin))];
     const cancelling = twoStep({
       action: cancel.action,
       trigger: 'Cancel',

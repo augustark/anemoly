@@ -13,6 +13,8 @@ const FILES = [
   'calendar.js', 'calendarpage.js', 'events.js', 'money.js', 'moneypage.js', 'categories.js', 'categorypanel.js', 'balances.js', 'balancepanel.js',
   'people.js', 'peoplepicker.js', 'peoplepage.js', 'namespanel.js', 'units.js', 'unitspanel.js', 'weightpage.js',
   'measurements.js', 'measurementspage.js', 'timer.js', 'fasting.js', 'fasttimer.js', 'fastingpage.js',
+  'interests.js', 'sessiontimer.js', 'interestpage.js', 'habits.js', 'habitactions.js', 'habitpage.js',
+  'routines.js', 'routinepage.js',
 ];
 
 // No skipWaiting: a new release takes over once the app is fully closed, so old and new modules never mix.

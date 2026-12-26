@@ -9,7 +9,7 @@ export const TRACKERS = [
   { id: 'energy', domain: 'Self', label: 'Energy', type: 'choice', options: LEVELS, detailsId: 'energy-details' },
   { id: 'stress', domain: 'Self', label: 'Stress', type: 'choice', options: LEVELS, detailsId: 'stress-details' },
   { id: 'meditation', domain: 'Self', label: 'Meditation', type: 'done' },
-  { id: 'custom-habit', domain: 'Self', label: 'Custom habit', type: 'done', renamable: true },
+  { id: 'custom-habit', domain: 'Self', label: 'Habits', type: 'done', timesId: 'habit-done' },
   { id: 'journal', domain: 'Self', label: 'Journal', type: 'note', multiple: true },
   { id: 'sleep', domain: 'Body', label: 'Sleep', unit: 'hours', ...HOURS, start: 7, timesId: 'sleep-times', defaultOn: true },
   { id: 'weight', domain: 'Body', label: 'Weight', type: 'number', min: 0, aboveMin: true },
@@ -36,8 +36,8 @@ export const TRACKERS = [
   { id: 'expirations', domain: 'Environment', label: 'Expirations', ...DUE, lead: 14, phrase: 'expiry' },
   { id: 'spiritual', domain: 'Meaning', label: 'Spiritual practice', type: 'done' },
   { id: 'helping', domain: 'Meaning', label: 'Helping others', type: 'done' },
-  { id: 'hobbies', domain: 'Experience', label: 'Hobbies and creative work', type: 'done' },
-  { id: 'learning', domain: 'Experience', label: 'Learning', unit: 'minutes', type: 'number', min: 0, integer: true },
+  { id: 'hobbies', domain: 'Experience', label: 'Hobbies and creative work', type: 'done', timesId: 'session' },
+  { id: 'learning', domain: 'Experience', label: 'Learning', unit: 'minutes', type: 'number', min: 0, integer: true, timesId: 'session' },
   { id: 'leisure', domain: 'Experience', label: 'Leisure', type: 'multi', options: ['Reading', 'Watching', 'Games', 'Music', 'Outdoors', 'Rest'] },
 ];
 

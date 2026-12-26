@@ -3,8 +3,10 @@ import { dayAndMonth, shortMonthAndYear } from './due.js';
 import { CHARTED, RANGES, MONTHS_SHOWN, chartFor } from './charts.js';
 import { DECISION } from './decisions.js';
 import { withWeightUnit, nameWithUnit } from './units.js';
-import { byId, el, button, enqueue, isOn, labelOf } from './ui.js';
-import { entriesWithTotals, getSettings } from './store.js';
+import { byId, el, button, enqueue, isOn } from './ui.js';
+import { getSettings } from './store.js';
+import { withHabits } from './habits.js';
+import { entriesWithHabits } from './habitactions.js';
 
 const LOAD_FAILED = "Couldn't open your charts. Close the app and open it again.";
 const NAMESPACE = 'http://www.w3.org/2000/svg';
@@ -173,8 +175,9 @@ export function showChartsPage() {
     observer.disconnect();
     host.replaceChildren();
     const settings = await getSettings();
-    const trackers = [...CHARTED.filter((tracker) => isOn(tracker, settings)), DAY_TAG];
-    const records = await entriesWithTotals([...trackers.map(({ id }) => id), DECISION.id]);
+    const switchedOn = [...CHARTED.filter((tracker) => isOn(tracker, settings)), DAY_TAG];
+    const { trackers, records } = withHabits(switchedOn,
+      await entriesWithHabits([...switchedOn.map(({ id }) => id), DECISION.id]), settings);
     const decisions = records.filter(({ trackerId }) => trackerId === DECISION.id);
     const figures = el('div', {});
 
@@ -184,7 +187,7 @@ export function showChartsPage() {
       const drawn = trackers.flatMap((tracker) => {
         const chart = chartFor(tracker, records, decisions, today, days);
         const { unit } = withWeightUnit(tracker, records);
-        const name = labelOf(tracker, settings);
+        const name = tracker.label;
         return chart ? [figure(tracker.id === 'weight' ? nameWithUnit(name, unit) : name, chart)] : [];
       });
       figures.replaceChildren(...(drawn.length

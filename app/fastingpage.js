@@ -20,7 +20,7 @@ const load = () => entriesOfTrackers([FASTING.id, FAST_TIMES.id]);
 const itemText = ({ date, entry }, today) =>
   (entry ? fastText(entry.value, today) : `${dateLabel(date, today)}, not timed`);
 
-async function saveChange(write, refresh) {
+export async function saveChange(write, refresh) {
   let problem;
   const saved = await saveThenRefresh(async () => {
     problem = await write();
