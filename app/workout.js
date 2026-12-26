@@ -1,9 +1,14 @@
-import { AMOUNT_RULES, localDate, numberError, parseNumber } from './trackers.js';
+import { AMOUNT_RULES, localDate, shiftDay, numberError, parseNumber } from './trackers.js';
+import { daysUntil } from './due.js';
 
 export const EXERCISE = { id: 'exercise', label: 'Exercise', type: 'exercise', multiple: true };
 export const WORKOUT = { id: 'workout', label: 'Workout', type: 'workout', multiple: true };
 export const PLAN = { id: 'plan', label: 'Plan', type: 'plan', multiple: true };
+export const PROGRAM = { id: 'program', label: 'Program', type: 'program', multiple: true };
 export const EXERCISE_NAME_LIMIT = 60;
+export const PROGRAM_NAME_LIMIT = 60;
+export const PROGRAM_PLAN_LIMIT = 14;
+export const PROGRAM_WEEKS_RULES = { min: 1, max: 52, integer: true };
 export const PLAN_NAME_LIMIT = 60;
 export const PLAN_EXERCISE_LIMIT = 20;
 export const PLAN_SETS_RULES = { min: 1, max: 20, integer: true };
@@ -94,9 +99,9 @@ const fromPlan = ({ name, exercises }) => ({
   })),
 });
 
-export function planStart(records, id, now = new Date(), plan) {
+export function planStart(records, id, now = new Date(), plan, program) {
   if (unfinishedWorkout(records)) return [];
-  const value = { startedAt: now.toISOString(), ...(plan ? fromPlan(plan) : { exercises: [] }) };
+  const value = { startedAt: now.toISOString(), ...(program && { program }), ...(plan ? fromPlan(plan) : { exercises: [] }) };
   return [{ id, trackerId: WORKOUT.id, date: localDate(now), value }];
 }
 
@@ -193,9 +198,78 @@ export const weekdaysText = (days = []) => days.map((day) => WEEKDAYS[day]).join
 
 export const plansOf = (records) => liveOf(records, PLAN).sort((a, b) => a.value.name.localeCompare(b.value.name));
 
+export const programsOf = (records) => liveOf(records, PROGRAM).sort((a, b) => a.value.name.localeCompare(b.value.name));
+
+const latestStartedFirst = (a, b) => startOf(b) - startOf(a);
+
+export const runningProgram = (records) =>
+  liveOf(records, PROGRAM).filter(({ value }) => value.startedAt).sort(latestStartedFirst)[0];
+
+export function nextInProgram(records, program) {
+  const { id, value } = program;
+  const latest = finishedNewestFirst(records)
+    .find((workout) => workout.value.program?.id === id && startOf(workout) >= startOf(program));
+  const from = latest ? latest.value.program.turn + 1 : 0;
+  const plans = new Map(plansOf(records).map((plan) => [plan.id, plan]));
+  for (let skipped = 0; skipped < value.planIds.length; skipped += 1) {
+    const turn = (from + skipped) % value.planIds.length;
+    const plan = plans.get(value.planIds[turn]);
+    if (plan) return { plan, turn };
+  }
+  return null;
+}
+
+export function turnFor(records, planId) {
+  const program = runningProgram(records);
+  const next = program && nextInProgram(records, program);
+  return next?.plan.id === planId ? { id: program.id, turn: next.turn } : undefined;
+}
+
+// The running program's plans come only from its turn order, and its plan goes first.
 export function plansLeftOn(records, date) {
-  const done = new Set(finishedNewestFirst(records).filter((workout) => workout.date === date).map(({ value }) => value.planName));
-  return plansOf(records).filter((plan) => isPlannedOn(plan, date) && !done.has(plan.value.name));
+  const finished = finishedNewestFirst(records).filter((workout) => workout.date === date);
+  const done = new Set(finished.map(({ value }) => value.planName));
+  const program = runningProgram(records);
+  const inProgram = new Set(program?.value.planIds);
+  const weekly = plansOf(records)
+    .filter((plan) => !inProgram.has(plan.id) && isPlannedOn(plan, date) && !done.has(plan.value.name));
+  if (!program || !isPlannedOn(program, date) || finished.some(({ value }) => value.program?.id === program.id)) return weekly;
+  const next = nextInProgram(records, program);
+  return next ? [next.plan, ...weekly] : weekly;
+}
+
+export function nextWorkout(records, today) {
+  const program = runningProgram(records);
+  for (let ahead = 0; ahead <= WEEKDAYS.length; ahead += 1) {
+    const date = shiftDay(today, ahead);
+    const [plan] = plansLeftOn(records, date);
+    if (plan) return { plan, date, ...(program?.value.planIds.includes(plan.id) && { program }) };
+  }
+  return null;
+}
+
+export function weekText({ value }, today) {
+  const elapsed = daysUntil(today, localDate(new Date(value.startedAt)));
+  const week = Math.max(0, Math.floor(elapsed / 7)) + 1;
+  return week > value.weeks ? `Week ${week}, planned for ${value.weeks}` : `Week ${week} of ${value.weeks}`;
+}
+
+export const workoutMinutes = ({ value }) => Math.round((Date.parse(value.finishedAt) - Date.parse(value.startedAt)) / 60_000);
+
+export const pastExercises = (records) => {
+  const current = new Set(exercisesOf(records).map(({ id }) => id));
+  return historyExercises(records)
+    .filter(({ exerciseId }) => !current.has(exerciseId))
+    .map(({ exerciseId, name }) => ({ id: exerciseId, name }));
+};
+
+export function historyDays(records, trainedDates) {
+  const workouts = historyByDate(records);
+  const logged = new Set(workouts.map(({ date }) => date));
+  return [
+    ...workouts.map((workout) => ({ date: workout.date, workout })),
+    ...trainedDates.filter((date) => !logged.has(date)).map((date) => ({ date })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
 }
 
 export function parsePlanRow(exercise, setsValue, targetValue) {
@@ -210,13 +284,19 @@ export function parsePlanRow(exercise, setsValue, targetValue) {
 const isValidRow = ({ kind, sets, target }) => !numberError(sets, PLAN_SETS_RULES)
   && (target === undefined || !numberError(target, KINDS[kind].rules));
 
-export function planProblem(records, id, { name, exercises, days = [] }) {
+function nameProblem(others, id, name, limit, noun) {
   const wanted = name.trim().toLocaleLowerCase();
   if (!wanted) return 'Enter a name.';
-  if (name.trim().length > PLAN_NAME_LIMIT) return `Keep the name to ${PLAN_NAME_LIMIT} characters.`;
-  if (plansOf(records).some((plan) => plan.id !== id && plan.value.name.toLocaleLowerCase() === wanted)) {
-    return 'A plan with that name already exists.';
+  if (name.trim().length > limit) return `Keep the name to ${limit} characters.`;
+  if (others.some((other) => other.id !== id && other.value.name.toLocaleLowerCase() === wanted)) {
+    return `A ${noun} with that name already exists.`;
   }
+  return undefined;
+}
+
+export function planProblem(records, id, { name, exercises, days = [] }) {
+  const badName = nameProblem(plansOf(records), id, name, PLAN_NAME_LIMIT, 'plan');
+  if (badName) return badName;
   if (!exercises.length) return 'Add an exercise to the plan.';
   if (exercises.length > PLAN_EXERCISE_LIMIT) return `A plan holds up to ${PLAN_EXERCISE_LIMIT} exercises.`;
   if (new Set(exercises.map(({ exerciseId }) => exerciseId)).size < exercises.length) return 'Add each exercise once.';
@@ -234,3 +314,37 @@ export function planSavePlan(records, id, { name, exercises, days = [] }, today)
 
 export const planRemovePlan = (records, id) =>
   liveOf(records, PLAN).filter((record) => record.id === id).map(tombstone);
+
+export function programProblem(records, id, { name, planIds, days, weeks }) {
+  const badName = nameProblem(programsOf(records), id, name, PROGRAM_NAME_LIMIT, 'program');
+  if (badName) return badName;
+  if (!planIds.length) return 'Add a plan to the program.';
+  if (planIds.length > PROGRAM_PLAN_LIMIT) return `A program holds up to ${PROGRAM_PLAN_LIMIT} plans.`;
+  if (!areWeekdays(days) || !days.length) return 'Choose a training day.';
+  const badWeeks = numberError(weeks, PROGRAM_WEEKS_RULES);
+  return badWeeks && `Weeks: ${badWeeks}`;
+}
+
+export function planSaveProgram(records, id, fields, today) {
+  const existing = records.find((record) => record.id === id);
+  if (existing?.deleted || programProblem(records, id, fields)) return [];
+  const { name, planIds, days, weeks } = fields;
+  const startedAt = existing?.value.startedAt;
+  const value = { name: name.trim(), planIds, days: [...days].sort(), weeks, ...(startedAt && { startedAt }) };
+  return [existing ? { ...existing, value } : { id, trackerId: PROGRAM.id, date: today, value }];
+}
+
+export const planRemoveProgram = (records, id) =>
+  liveOf(records, PROGRAM).filter((record) => record.id === id).map(tombstone);
+
+// Every start time goes, so that an earlier program cannot become the running one again.
+export const planStopProgram = (records) => liveOf(records, PROGRAM)
+  .filter(({ value }) => value.startedAt)
+  .map(({ value: { startedAt, ...value }, ...record }) => ({ ...record, value }));
+
+export function planStartProgram(records, id, now = new Date()) {
+  const program = liveOf(records, PROGRAM).find((record) => record.id === id);
+  if (!program) return [];
+  const stopped = planStopProgram(records).filter((record) => record.id !== id);
+  return [...stopped, { ...program, value: { ...program.value, startedAt: now.toISOString() } }];
+}

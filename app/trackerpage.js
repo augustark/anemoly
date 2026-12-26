@@ -7,22 +7,20 @@ import {
   readingsOf, monthDates, monthCounts, optionCounts, lastDate, usualWeekdays, usualValue, usualByWeekday, weekTotals,
   recentDates,
 } from './facts.js';
-import { byId, el, button, enqueue, labelOf } from './ui.js';
+import { byId, el, button, enqueue, labelOf, factList, note, replaceHash } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
+import { TRAINING_PAGES } from './trainingpage.js';
+import { SLEEP_PAGES } from './sleeppage.js';
 
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
 const HOURS_PAGE = 'work';
 const PAGE_IDS = ['meditation', 'medication', 'spiritual', 'helping', 'food', 'water', 'symptoms', 'leisure', HOURS_PAGE];
 const HASH_PREFIX = '#/tracker/';
 const MARK = '●';
+const NAMED_PAGES = { training: TRAINING_PAGES, sleep: SLEEP_PAGES };
 
 export const trackerName = ({ id, label }) =>
-  (PAGE_IDS.includes(id) ? el('a', { className: 'tracker-link', href: `${HASH_PREFIX}${id}` }, label) : label);
-
-const factList = (facts) => el('ul', { className: 'due-items' }, ...facts.map(([name, value]) =>
-  el('li', { className: 'latest' }, el('span', { className: 'item-name' }, name), el('span', {}, value))));
-
-const note = (text) => el('p', { className: 'empty' }, text);
+  (PAGE_IDS.includes(id) || id in NAMED_PAGES ? el('a', { className: 'tracker-link', href: `${HASH_PREFIX}${id}` }, label) : label);
 
 const days = (count) => `${count} ${count === 1 ? 'day' : 'days'}`;
 
@@ -130,22 +128,65 @@ function hoursPage(tracker, readings, today) {
   ];
 }
 
-function showTrackerPage(tracker) {
-  const title = byId('tracker-title');
-  const host = byId('tracker-content');
+const pageHash = (tracker, path) => `${HASH_PREFIX}${tracker.id}${path && `/${path}`}`;
+
+function pageLink(tracker, { path, label }, current) {
+  const link = el('a', { href: pageHash(tracker, path) }, label);
+  if (path === current) link.setAttribute('aria-current', 'page');
+  link.onclick = (event) => {
+    event.preventDefault();
+    replaceHash(link.getAttribute('href'));
+  };
+  return link;
+}
+
+function frame(tracker, backHash, links = []) {
   // Set before the readings load, so the focused heading is never empty or the last tracker's.
-  title.textContent = tracker.label;
+  byId('tracker-title').textContent = tracker.label;
+  byId('tracker').querySelector('.back').setAttribute('href', backHash);
+  const nav = byId('tracker-pages');
+  nav.hidden = !links.length;
+  nav.setAttribute('aria-label', `${tracker.label} pages`);
+  nav.replaceChildren(...links);
+  const host = byId('tracker-content');
   host.replaceChildren();
+  return host;
+}
+
+function showTrackerPage(tracker) {
+  const host = frame(tracker, '#/');
   return enqueue(async () => {
     const [settings, records] = await Promise.all([getSettings(), entriesOfTrackers([tracker.id])]);
     const today = localDate();
     const page = tracker.id === HOURS_PAGE ? hoursPage : simplePage;
-    title.textContent = labelOf(tracker, settings);
+    byId('tracker-title').textContent = labelOf(tracker, settings);
     host.replaceChildren(...page(tracker, readingsOf(records, tracker.id, today), today));
   }, LOAD_FAILED);
 }
 
+// An item page has no page links: switching from it would leave its list behind it in the history.
+function showNamedPage(tracker, { pages, load }, page, itemId) {
+  const host = itemId === undefined
+    ? frame(tracker, '#/', pages.map((other) => pageLink(tracker, other, page.path)))
+    : frame(tracker, pageHash(tracker, page.path));
+  return enqueue(async () => {
+    const refresh = async () => view.show(await load());
+    const view = itemId === undefined ? page.view(refresh) : page.itemView(itemId);
+    await refresh();
+    host.replaceChildren(view.element);
+  }, LOAD_FAILED);
+}
+
 export function trackerPageFor(hash) {
-  const tracker = TRACKERS.find(({ id }) => PAGE_IDS.includes(id) && hash === `${HASH_PREFIX}${id}`);
-  return tracker && { id: 'tracker', show: () => showTrackerPage(tracker) };
+  if (!hash.startsWith(HASH_PREFIX)) return undefined;
+  const [id, path = '', itemId, ...rest] = hash.slice(HASH_PREFIX.length).split('/');
+  const tracker = TRACKERS.find((candidate) => candidate.id === id);
+  if (!tracker) return undefined;
+  const named = NAMED_PAGES[id];
+  if (!named) {
+    return PAGE_IDS.includes(id) && hash === pageHash(tracker, '') ? { id: 'tracker', show: () => showTrackerPage(tracker) } : undefined;
+  }
+  const page = named.pages.find((candidate) => candidate.path === path);
+  if (!page || rest.length || (itemId !== undefined && !page.itemView)) return undefined;
+  return { id: 'tracker', nav: id, show: () => showNamedPage(tracker, named, page, itemId) };
 }

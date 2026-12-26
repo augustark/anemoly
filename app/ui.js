@@ -12,6 +12,12 @@ export function el(tag, properties = {}, ...children) {
 
 export const button = (text, onclick, properties = {}) => el('button', { type: 'button', onclick, ...properties }, text);
 
+// Stands in for a link where Back must not return to the page being left.
+export function replaceHash(hash) {
+  history.replaceState(history.state, '', hash);
+  dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
 export const say = (text) => {
   byId('message').textContent = text;
 };
@@ -27,6 +33,11 @@ export function enqueue(task, failure) {
 }
 
 export const field = (label, control) => el('label', { className: 'field' }, label, control);
+
+export const factList = (facts) => el('ul', { className: 'due-items' }, ...facts.map(([name, value]) =>
+  el('li', { className: 'latest' }, el('span', { className: 'item-name' }, name), el('span', {}, value))));
+
+export const note = (text) => el('p', { className: 'empty' }, text);
 
 export function saveThenRefresh(write, refresh, saveFailed, loadFailed) {
   return enqueue(async () => {

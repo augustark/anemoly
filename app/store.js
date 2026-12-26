@@ -71,6 +71,13 @@ export const putSetting = (setting) => put('settings', setting);
 
 export const getEntry = async (id) => finished((await objectStore('entries')).get(id));
 
+export const readingId = (tracker, date) => `${date}/${tracker.id}`;
+
+export const savedValue = async (tracker, date) => {
+  const entry = await getEntry(readingId(tracker, date));
+  return entry && !entry.deleted ? entry.value : null;
+};
+
 export async function entriesOn(date) {
   const all = await finished((await objectStore('entries')).index('date').getAll(date));
   return all.filter((entry) => !entry.deleted).sort((a, b) => a.editedAt.localeCompare(b.editedAt));

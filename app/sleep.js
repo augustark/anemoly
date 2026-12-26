@@ -5,6 +5,10 @@ export const SLEEP_STARTED_KEY = 'anemoly.sleepStartedAt';
 const MINUTE_MS = 60_000;
 const DAY_MINUTES = 24 * 60;
 const DAY_HOURS = 24;
+const HOUR_MINUTES = 60;
+const LONGEST_BREAK_IN_A_NIGHT = 2 * HOUR_MINUTES;
+const AXIS_STEP_HOURS = [1, 2, 3, 4, 6, 8, 12];
+const MOST_AXIS_INTERVALS = 3;
 
 export const SLEEP_TIMES = { id: 'sleep-times', label: 'Sleep times', type: 'sleepTimes', multiple: true };
 
@@ -29,10 +33,106 @@ const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute
 
 export const clockTime = (timestamp) => clockFormat.format(new Date(timestamp));
 
-function lengthText(minutes) {
+export function lengthText(minutes) {
   const hours = Math.floor(minutes / 60);
-  return [hours && `${hours} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(' ');
+  return [hours && `${hours} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(' ') || '0 min';
 }
 
 export const sleepText = (sleep) =>
   `${clockTime(sleep.startedAt)} to ${clockTime(sleep.wokeAt)}, ${lengthText(sleptMinutes(sleep))}`;
+
+const totalMinutes = (sleeps) => sleeps.reduce((sum, sleep) => sum + sleptMinutes(sleep), 0);
+
+const gapMinutes = (a, b) => Math.max(0,
+  Date.parse(a.startedAt) - Date.parse(b.wokeAt),
+  Date.parse(b.startedAt) - Date.parse(a.wokeAt)) / MINUTE_MS;
+
+function joinedTo(first, sleeps) {
+  const joined = [first];
+  for (const member of joined) {
+    joined.push(...sleeps.filter((sleep) => !joined.includes(sleep) && gapMinutes(member, sleep) <= LONGEST_BREAK_IN_A_NIGHT));
+  }
+  return sleeps.filter((sleep) => joined.includes(sleep));
+}
+
+// Stored hours are rounded to hundredths, so a day made only of timed sleeps can be out by a fraction of a minute each.
+function loggedMinutes(hours, sleeps) {
+  const timed = totalMinutes(sleeps);
+  if (hours === null) return timed;
+  const logged = Math.round(hours * HOUR_MINUTES);
+  return Math.abs(logged - timed) <= sleeps.length ? timed : logged;
+}
+
+export function splitDay(sleeps, hours = null) {
+  const ordered = [...sleeps].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  const logged = loggedMinutes(hours, ordered);
+  const longest = ordered.reduce((best, sleep) => (!best || sleptMinutes(sleep) > sleptMinutes(best) ? sleep : best), null);
+  const untimed = logged - totalMinutes(ordered);
+  if (!longest || untimed > sleptMinutes(longest)) {
+    return { night: null, typedMinutes: longest || hours !== null ? untimed : null, naps: ordered };
+  }
+  const nightSleeps = joinedTo(longest, ordered);
+  const naps = ordered.filter((sleep) => !nightSleeps.includes(sleep));
+  const rest = logged - totalMinutes(naps);
+  const wokeLast = nightSleeps.reduce((latest, sleep) => (Date.parse(sleep.wokeAt) > Date.parse(latest.wokeAt) ? sleep : latest));
+  const night = {
+    startedAt: nightSleeps[0].startedAt,
+    wokeAt: wokeLast.wokeAt,
+    minutes: rest > 0 ? rest : totalMinutes(nightSleeps),
+    sleeps: nightSleeps,
+  };
+  return { night, typedMinutes: null, naps };
+}
+
+const aroundClock = (minutes) => ((minutes % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
+
+export const clockMinutes = (timestamp) => {
+  const moment = new Date(timestamp);
+  return moment.getHours() * HOUR_MINUTES + moment.getMinutes();
+};
+
+export const clockText = (minutes) => clockTime(new Date(2000, 0, 15, 0, minutes));
+
+// Wall-clock difference, so a bar ends under the time it is labelled with on a DST night.
+export const wallMinutesBetween = (from, to) => Math.round(
+  (Date.parse(to) - Date.parse(from)) / MINUTE_MS
+  - new Date(to).getTimezoneOffset() + new Date(from).getTimezoneOffset());
+
+// Clock times are unwrapped from just after their widest empty stretch, so 23:50 and 00:10 are 20 minutes apart.
+export function clockQuantiles(times, fractions) {
+  const sorted = [...times].sort((a, b) => a - b);
+  const gapBefore = (index) => aroundClock(sorted[index] - sorted.at(index - 1));
+  const origin = sorted.reduce((best, time, index) => (gapBefore(index) > gapBefore(best) ? index : best), 0);
+  const unwrapped = sorted.map((time) => aroundClock(time - sorted[origin])).sort((a, b) => a - b);
+  return fractions.map((fraction) => {
+    const position = (unwrapped.length - 1) * fraction;
+    const below = unwrapped[Math.floor(position)];
+    const value = below + (unwrapped[Math.ceil(position)] - below) * (position % 1);
+    return aroundClock(Math.round(sorted[origin] + value));
+  });
+}
+
+// spans are { start: clock minutes, length: minutes }; the axis is the shortest stretch of clock that holds them all.
+export function timeAxis(spans) {
+  const fit = (origin) => {
+    const offsets = spans.map(({ start }) => aroundClock(start - origin));
+    const from = Math.floor(Math.min(...offsets) / HOUR_MINUTES) * HOUR_MINUTES;
+    const to = Math.ceil(Math.max(...offsets.map((offset, index) => offset + spans[index].length)) / HOUR_MINUTES) * HOUR_MINUTES;
+    return { origin, from, to };
+  };
+  const { origin, from, to } = Array.from({ length: DAY_HOURS }, (_, hour) => fit(hour * HOUR_MINUTES))
+    .reduce((best, next) => (next.to - next.from < best.to - best.from ? next : best));
+  const length = Math.max(HOUR_MINUTES, to - from);
+  const step = HOUR_MINUTES * (AXIS_STEP_HOURS.find((hours) => length <= hours * HOUR_MINUTES * MOST_AXIS_INTERVALS)
+    ?? AXIS_STEP_HOURS.at(-1));
+  const fraction = (position) => (position - from) / length;
+  const ticks = [];
+  for (let position = from; position <= from + length; position += HOUR_MINUTES) {
+    const clock = aroundClock(origin + position);
+    if (clock % step === 0) ticks.push({ clock, at: fraction(position) });
+  }
+  return {
+    ticks,
+    place: (start, minutes) => ({ left: fraction(aroundClock(start - origin)), width: minutes / length }),
+  };
+}

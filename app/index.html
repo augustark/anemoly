@@ -108,24 +108,17 @@
 
   <main id="workout" hidden>
     <header>
-      <a class="back" href="#/">Back</a>
+      <a class="back" href="#/tracker/training" data-fixed>Back</a>
       <h1 tabindex="-1">Workout</h1>
     </header>
     <div id="workout-content"></div>
-  </main>
-
-  <main id="history" hidden>
-    <header>
-      <a class="back" href="#/workout">Back</a>
-      <h1 tabindex="-1">Workout history</h1>
-    </header>
-    <div id="history-content"></div>
   </main>
 
   <main id="tracker" hidden>
     <header>
       <a class="back" href="#/">Back</a>
       <h1 tabindex="-1" id="tracker-title"></h1>
+      <nav id="tracker-pages" class="page-links" hidden></nav>
     </header>
     <div id="tracker-content"></div>
   </main>
@@ -136,13 +129,14 @@
     <a href="#/due" data-pages="due">Due</a>
     <a href="#/decisions" data-pages="decisions">Decisions</a>
     <a href="#/charts" data-pages="charts">Charts</a>
-    <a href="#/workout" data-pages="workout history" class="wide-only">Workout</a>
+    <a href="#/tracker/training" data-pages="training workout" class="wide-only">Training</a>
     <a href="#/trackers" data-pages="trackers" class="wide-only">Trackers</a>
     <a href="#/backup" data-pages="backup" class="wide-only">Backup</a>
-    <button type="button" popovertarget="more" data-pages="conditions trackers backup">More</button>
+    <button type="button" popovertarget="more" data-pages="conditions training workout trackers backup">More</button>
   </nav>
   <div id="more" popover>
     <a href="#/conditions">Conditions</a>
+    <a href="#/tracker/training">Training</a>
     <a href="#/trackers">Trackers</a>
     <a href="#/backup">Backup</a>
   </div>

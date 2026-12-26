@@ -77,6 +77,9 @@ header { padding: 0.75rem 0; border-bottom: 1px solid var(--hairline); }
 /* Kept rendered and under the title: showPicker() needs it, and desktop pickers open where it sits. */
 #date-picker { position: absolute; bottom: 0; left: 50%; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .intro { margin: 0.5rem 0 0; color: var(--muted); }
+.page-links { display: flex; flex-wrap: wrap; column-gap: 1.25rem; margin-bottom: -0.75rem; }
+.page-links a { border-block: 3px solid transparent; color: var(--muted); text-decoration: none; }
+.page-links a[aria-current="page"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 700; }
 
 .tracker { min-width: 0; margin: 0; padding: 0.4375rem 0 0.5rem; border: 0; border-bottom: 1px solid var(--hairline); }
 .tracker legend { float: left; width: 100%; margin-bottom: 0.25rem; padding: 0; font-weight: 600; }
@@ -130,6 +133,13 @@ button[aria-pressed="true"] {
 .sleep-timer > .actions { margin-top: 0; }
 .sleep-timer button { padding: 0 1rem; }
 .sleep-timer .wake { flex: 1; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+
+.night-track { position: relative; height: 0.875rem; margin-top: 0.25rem; border-bottom: 1px solid var(--hairline); }
+.night-track > span { position: absolute; top: 0; bottom: 0; }
+.night-track .usual { background: var(--hairline); }
+.night-track .asleep { top: 0.1875rem; bottom: 0.1875rem; min-width: 2px; border-radius: 2px; background: var(--accent); }
+.night-axis { position: relative; height: 1.25rem; color: var(--muted); font-size: 0.75rem; }
+.night-axis > span { position: absolute; white-space: nowrap; }
 
 .add-form { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .add-form input { flex: 1 1 4rem; }
@@ -222,6 +232,8 @@ body:has(#message:not(:empty)) { padding-bottom: calc(var(--bar-height) + 5rem);
 summary { min-height: var(--target); padding: 0.625rem 0; cursor: pointer; }
 .due-list .detail { font-size: 0.875rem; }
 .answers li { padding: 0; border: 0; margin-top: 0.25rem; }
+ol { margin: 0; padding-left: 1.5rem; }
+.turns li { padding: 0; border: 0; }
 .comparison h3 { margin: 0.75rem 0 0; font-size: 1rem; font-weight: 600; }
 .comparison p { margin: 0.25rem 0 0.5rem; }
 .watch-picker { min-width: 0; margin: 0; padding: 0; border: 0; color: var(--muted); }
@@ -290,7 +302,7 @@ th { color: var(--muted); font-weight: 600; }
   #bar > * { flex: none; justify-content: flex-start; min-height: var(--target); padding: 0 1rem; border-top: 0; border-left: 3px solid transparent; }
   #bar > [aria-current="page"] { border-left-color: var(--accent); }
   #bar > button, #more { display: none; }
-  /* The menu already leads back to the log; Workout history keeps its link to Workout. */
+  /* The menu already leads back to the log; pages one level down keep their Back. */
   .back[href="#/"] { display: none; }
 
   #message { left: calc(var(--edge) + var(--menu-width) + var(--gap)); max-width: var(--log-width); margin: 0; }

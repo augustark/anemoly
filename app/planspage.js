@@ -1,12 +1,12 @@
 import {
-  PLAN, WORKOUT, KINDS, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, NEW_ROW_SETS, WEEKDAYS, exercisesOf, plansOf, parsePlanRow,
-  planProblem, planSavePlan, planRemovePlan, planStart, isPlannedOn, weekdaysText,
+  PLAN, KINDS, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, NEW_ROW_SETS, WEEKDAYS, exercisesOf, plansOf, parsePlanRow,
+  planProblem, planSavePlan, planRemovePlan, isPlannedOn, weekdaysText, runningProgram,
 } from './workout.js';
 import { localDate } from './trackers.js';
 import { el, button, field, say, reconcile, isRepeatTap, twoStep } from './ui.js';
-import { change } from './workoutactions.js';
+import { change, startWorkout } from './workoutactions.js';
 
-const textInput = (properties) => el('input', { type: 'text', autocomplete: 'off', ...properties });
+export const textInput = (properties) => el('input', { type: 'text', autocomplete: 'off', ...properties });
 
 function exerciseRow({ exerciseId, name, kind, sets, target }, controls) {
   const setsInput = textInput({ inputMode: 'numeric', value: sets });
@@ -17,44 +17,16 @@ function exerciseRow({ exerciseId, name, kind, sets, target }, controls) {
     element,
     read: () => parsePlanRow(row.exercise, setsInput.value, targetInput.value),
   };
-  const action = (text, run) => button(text, () => run(row), { 'aria-label': `${text}: ${name}` });
-  row.remove = action('Remove', controls.remove);
   element.append(
     el('span', { className: 'item-name' }, name),
     el('div', { className: 'pair' },
       field('Sets', setsInput), field(`${KINDS[kind].inputLabel} (optional)`, targetInput)),
-    el('div', { className: 'actions' }, action('Move up', controls.up), action('Move down', controls.down), row.remove));
+    controls.actions(row, name));
   return row;
 }
 
-function dayPicker() {
-  const isChosen = (node) => node.getAttribute('aria-pressed') === 'true';
-  const buttons = WEEKDAYS.map((name) => button(name, ({ currentTarget }) =>
-    currentTarget.setAttribute('aria-pressed', String(!isChosen(currentTarget))), { 'aria-pressed': 'false' }));
-  return {
-    element: el('fieldset', { className: 'watch-picker' }, el('legend', {}, 'Days (optional)'),
-      el('div', { className: 'options weekdays' }, ...buttons)),
-    read: () => buttons.flatMap((node, day) => (isChosen(node) ? [day] : [])),
-    show: (days = []) => buttons.forEach((node, day) => node.setAttribute('aria-pressed', String(days.includes(day)))),
-  };
-}
-
-function planForm({ plan, save, cancel }) {
-  const name = textInput({ maxLength: PLAN_NAME_LIMIT, value: plan?.value.name ?? '' });
-  const days = dayPicker();
-  const list = el('ul', { className: 'due-items' });
-  const select = el('select', { 'aria-label': 'Exercise for the plan' });
-  let exercises = [];
+export function orderedRows(list, emptyFocus, removed = () => {}) {
   let rows = [];
-
-  const offer = () => {
-    const taken = new Set(rows.map(({ exercise }) => exercise.exerciseId));
-    const chosen = select.value;
-    select.replaceChildren(el('option', { value: '' }, 'Choose an exercise'),
-      ...exercises.filter(({ id }) => !taken.has(id)).map((exercise) => el('option', { value: exercise.id }, exercise.name)));
-    select.value = [...select.options].some(({ value }) => value === chosen) ? chosen : '';
-  };
-
   const move = (step) => (row) => {
     const from = rows.indexOf(row);
     const to = from + step;
@@ -64,28 +36,65 @@ function planForm({ plan, save, cancel }) {
     list.replaceChildren(...rows.map(({ element }) => element));
     focused.focus();
   };
-  const controls = {
-    up: move(-1),
-    down: move(1),
-    remove(row) {
-      const index = rows.indexOf(row);
-      rows = rows.filter((other) => other !== row);
-      row.element.remove();
-      offer();
-      (rows[Math.min(index, rows.length - 1)]?.remove ?? select).focus();
+  const remove = (row) => {
+    const index = rows.indexOf(row);
+    rows = rows.filter((other) => other !== row);
+    row.element.remove();
+    removed();
+    (rows[Math.min(index, rows.length - 1)]?.remove ?? emptyFocus).focus();
+  };
+  return {
+    all: () => rows,
+    append(row) {
+      rows.push(row);
+      list.append(row.element);
+    },
+    clear() {
+      rows = [];
+      list.replaceChildren();
+    },
+    actions(row, label) {
+      const action = (text, run) => button(text, () => run(row), { 'aria-label': `${text}: ${label}` });
+      row.remove = action('Remove', remove);
+      return el('div', { className: 'actions' }, action('Move up', move(-1)), action('Move down', move(1)), row.remove);
     },
   };
+}
 
-  const append = (planned) => {
-    const row = exerciseRow(planned, controls);
-    rows.push(row);
-    list.append(row.element);
+export function dayPicker(legend) {
+  const isChosen = (node) => node.getAttribute('aria-pressed') === 'true';
+  const buttons = WEEKDAYS.map((name) => button(name, ({ currentTarget }) =>
+    currentTarget.setAttribute('aria-pressed', String(!isChosen(currentTarget))), { 'aria-pressed': 'false' }));
+  return {
+    element: el('fieldset', { className: 'watch-picker' }, el('legend', {}, legend),
+      el('div', { className: 'options weekdays' }, ...buttons)),
+    read: () => buttons.flatMap((node, day) => (isChosen(node) ? [day] : [])),
+    show: (days = []) => buttons.forEach((node, day) => node.setAttribute('aria-pressed', String(days.includes(day)))),
   };
+}
+
+function planForm({ plan, save, cancel }) {
+  const name = textInput({ maxLength: PLAN_NAME_LIMIT, value: plan?.value.name ?? '' });
+  const days = dayPicker('Days (optional)');
+  const list = el('ul', { className: 'due-items' });
+  const select = el('select', { 'aria-label': 'Exercise for the plan' });
+  let exercises = [];
+
+  const offer = () => {
+    const taken = new Set(rows.all().map(({ exercise }) => exercise.exerciseId));
+    const chosen = select.value;
+    select.replaceChildren(el('option', { value: '' }, 'Choose an exercise'),
+      ...exercises.filter(({ id }) => !taken.has(id)).map((exercise) => el('option', { value: exercise.id }, exercise.name)));
+    select.value = [...select.options].some(({ value }) => value === chosen) ? chosen : '';
+  };
+
+  const rows = orderedRows(list, select, offer);
+  const append = (planned) => rows.append(exerciseRow(planned, rows));
 
   const include = button('Add', () => {
     const exercise = exercises.find(({ id }) => id === select.value);
     if (!exercise) return say('Choose an exercise.');
-    if (rows.length >= PLAN_EXERCISE_LIMIT) return say(`A plan holds up to ${PLAN_EXERCISE_LIMIT} exercises.`);
+    if (rows.all().length >= PLAN_EXERCISE_LIMIT) return say(`A plan holds up to ${PLAN_EXERCISE_LIMIT} exercises.`);
     append({ exerciseId: exercise.id, name: exercise.name, kind: exercise.kind, sets: NEW_ROW_SETS });
     select.value = '';
     offer();
@@ -94,8 +103,7 @@ function planForm({ plan, save, cancel }) {
   const clear = () => {
     name.value = plan?.value.name ?? '';
     days.show(plan?.value.days);
-    rows = [];
-    list.replaceChildren();
+    rows.clear();
     plan?.value.exercises.forEach(append);
     offer();
   };
@@ -106,7 +114,7 @@ function planForm({ plan, save, cancel }) {
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (isRepeatTap('save plan')) return;
-    const parsed = rows.map((row) => row.read());
+    const parsed = rows.all().map((row) => row.read());
     const error = parsed.find((result) => result.error)?.error;
     if (error) return say(error);
     if (await save({ name: name.value.trim(), exercises: parsed.map(({ row }) => row), days: days.read() })) clear();
@@ -143,10 +151,7 @@ export function plansSection(refresh) {
     const row = el('li', {});
 
     const showSummary = () => {
-      const start = button('Start', () => {
-        if (isRepeatTap('start')) return;
-        change(WORKOUT, (current) => planStart(current, crypto.randomUUID(), new Date(), value), refresh);
-      }, { 'aria-label': `Start: ${value.name}` });
+      const start = button('Start', () => startWorkout(refresh, plan), { 'aria-label': `Start: ${value.name}` });
       const edit = button('Edit', showForm, { 'aria-label': `Edit: ${value.name}` });
       const remove = twoStep({
         action: `remove plan ${id}`, trigger: 'Remove', question: 'Remove this plan?', confirm: 'Remove',
@@ -197,7 +202,10 @@ export function plansSection(refresh) {
       records = current;
       add.update(exercisesOf(records));
       const today = localDate();
-      const plans = plansOf(records).map((plan) => ({ plan, isToday: isPlannedOn(plan, today) }))
+      // A plan in the running program follows its turn, not its own days.
+      const inProgram = new Set(runningProgram(records)?.value.planIds);
+      const plans = plansOf(records)
+        .map((plan) => ({ plan, isToday: !inProgram.has(plan.id) && isPlannedOn(plan, today) }))
         .sort((a, b) => b.isToday - a.isToday);
       reconcile(list, plans.map(({ plan, isToday }) => ({
         key: plan.id,

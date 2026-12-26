@@ -1,12 +1,22 @@
 import { shiftDay } from './trackers.js';
 import { addMonths, daysUntil, monthStart } from './due.js';
 import { chosenOptions, median } from './charts.js';
-import { WEEKDAYS, weekdayOf } from './workout.js';
+import { WEEKDAYS, weekdayOf, historyByDate, workoutMinutes } from './workout.js';
+import { SLEEP_TIMES, splitDay, sleptMinutes, clockMinutes, clockQuantiles } from './sleep.js';
 
 export const USUAL_WINDOW_DAYS = 8 * 7;
 export const USUAL_MINIMUM_DAYS = 4 * 7;
 export const USUAL_WEEKDAY_READINGS = 3;
 export const RECENT_DAYS = 14;
+export const PAST_WEEKS = 4;
+export const USUAL_LENGTH_WORKOUTS = 3;
+// A longer session is taken for one that was left unfinished and closed later, not for training time.
+export const LONGEST_BELIEVABLE_MINUTES = 6 * 60;
+export const USUAL_TIMES_NIGHTS = 7;
+export const MONTH_MEDIAN_DAYS = 5;
+export const DAY_KIND_READINGS = 4;
+export const USUAL_NAP_COUNT = 3;
+const WEEKEND_FROM = 5;
 
 export const readingsOf = (records, trackerId, today) => new Map(records
   .filter((record) => record.trackerId === trackerId && !record.deleted && record.date <= today)
@@ -77,3 +87,95 @@ export function weekTotals(readings, today) {
 }
 
 export const recentDates = (readings) => [...readings.keys()].slice(-RECENT_DAYS).reverse();
+
+export function daysPerWeek(readings, today) {
+  const window = usualWindow(readings, today);
+  return window && (window.filter((date) => readings.has(date)).length / window.length) * 7;
+}
+
+export function weeklyWorkoutCounts(records, today) {
+  const thisWeek = shiftDay(today, -weekdayOf(today));
+  const dates = historyByDate(records).map(({ date }) => date).filter((date) => date <= today);
+  return Array.from({ length: PAST_WEEKS }, (_, index) => {
+    const start = shiftDay(thisWeek, -7 * index);
+    const end = shiftDay(start, 7);
+    return { start, count: dates.filter((date) => date >= start && date < end).length };
+  });
+}
+
+export function usualWorkoutMinutes(records, today) {
+  const earliest = shiftDay(today, -USUAL_WINDOW_DAYS);
+  const lengths = historyByDate(records)
+    .filter(({ date }) => date >= earliest && date <= today)
+    .map(workoutMinutes)
+    .filter((minutes) => minutes <= LONGEST_BELIEVABLE_MINUTES);
+  return lengths.length < USUAL_LENGTH_WORKOUTS ? null : median(lengths);
+}
+
+export function setsByExercise(records, today) {
+  const thisMonth = monthStart(today);
+  const lastMonth = addMonths(thisMonth, -1);
+  const rows = new Map();
+  for (const { date, value } of historyByDate(records)) {
+    const month = monthStart(date);
+    if (date > today || (month !== thisMonth && month !== lastMonth)) continue;
+    for (const { exerciseId, name, sets } of value.exercises) {
+      const row = rows.get(exerciseId) ?? { name, thisMonth: 0, lastMonth: 0 };
+      row[month === thisMonth ? 'thisMonth' : 'lastMonth'] += sets.length;
+      rows.set(exerciseId, row);
+    }
+  }
+  return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function sleepDays(records, today) {
+  const hours = readingsOf(records, 'sleep', today);
+  const timed = Map.groupBy(
+    records.filter(({ trackerId, date, deleted }) => trackerId === SLEEP_TIMES.id && !deleted && date <= today),
+    ({ date }) => date);
+  return new Map([...new Set([...hours.keys(), ...timed.keys()])].sort().map((date) =>
+    [date, splitDay((timed.get(date) ?? []).map(({ value }) => value), hours.get(date) ?? null)]));
+}
+
+const sinceUsualStart = (dates, today) => {
+  const earliest = shiftDay(today, -USUAL_WINDOW_DAYS);
+  return [...dates].filter((date) => date >= earliest && date <= today);
+};
+
+export function usualSleepTimes(days, today) {
+  const nights = sinceUsualStart(days.keys(), today).map((date) => days.get(date).night).filter(Boolean);
+  if (nights.length < USUAL_TIMES_NIGHTS) return null;
+  const asleep = nights.map(({ startedAt }) => clockMinutes(startedAt));
+  const [bedFrom, bed, bedTo] = clockQuantiles(asleep, [0.25, 0.5, 0.75]);
+  const [wake] = clockQuantiles(nights.map(({ wokeAt }) => clockMinutes(wokeAt)), [0.5]);
+  return { bed, wake, bedFrom, bedTo };
+}
+
+export function monthMedians(readings, today) {
+  const thisMonth = monthStart(today);
+  const of = (month) => {
+    const values = datesInMonth(readings, month).map((date) => readings.get(date));
+    return values.length < MONTH_MEDIAN_DAYS ? null : median(values);
+  };
+  return { thisMonth: of(thisMonth), lastMonth: of(addMonths(thisMonth, -1)) };
+}
+
+export function weekdayAndWeekend(readings, today) {
+  const dates = sinceUsualStart(readings.keys(), today).filter((date) => date < today);
+  const of = (wanted) => {
+    const values = dates.filter((date) => wanted(weekdayOf(date))).map((date) => readings.get(date));
+    return values.length < DAY_KIND_READINGS ? null : median(values);
+  };
+  return { weekdays: of((day) => day < WEEKEND_FROM), weekends: of((day) => day >= WEEKEND_FROM) };
+}
+
+export function napFacts(days, today) {
+  const thisMonth = monthStart(today);
+  const napDays = (month) => [...days].filter(([date, { naps }]) => monthStart(date) === month && naps.length).length;
+  const naps = sinceUsualStart(days.keys(), today).flatMap((date) => days.get(date).naps);
+  return {
+    thisMonth: napDays(thisMonth),
+    lastMonth: napDays(addMonths(thisMonth, -1)),
+    usualMinutes: naps.length < USUAL_NAP_COUNT ? null : median(naps.map(sleptMinutes)),
+  };
+}

@@ -1,19 +1,16 @@
 import { localDate } from './trackers.js';
 import { dayAndMonth, fullDate } from './due.js';
 import {
-  EXERCISE, WORKOUT, PLAN, KINDS, EXERCISE_NAME_LIMIT, exercisesOf, unfinishedWorkout, lastSets, prefill, setText,
-  setsText, planText, parseSet, planAddExercise, planRemoveExercise, planStart, planInclude, planExclude, planLogSet, planRemoveSet,
-  planFinish, planDiscard,
+  EXERCISE, WORKOUT, PLAN, KINDS, exercisesOf, unfinishedWorkout, lastSets, prefill, setText, setsText, planText,
+  parseSet, planInclude, planExclude, planLogSet, planRemoveSet, planFinish, planDiscard,
 } from './workout.js';
-import { byId, el, button, field, say, enqueue, reconcile, isRepeatTap, twoStep } from './ui.js';
+import { byId, el, button, field, say, enqueue, reconcile, replaceHash, isRepeatTap, twoStep } from './ui.js';
 import { entriesOfTrackers } from './store.js';
-import { change, historyLink } from './workoutactions.js';
-import { plansSection } from './planspage.js';
+import { change, WORKOUT_HASH, TRAINING_HASH } from './workoutactions.js';
 import { restChoice, startRest, stopRest } from './restbar.js';
 
 const LOAD_FAILED = "Couldn't open your workout. Close the app and open it again.";
 const NOTHING_LOGGED = 'Log a set first, or discard this workout.';
-const NAME_TAKEN = 'That name is already in the list.';
 
 const numberInput = (inputMode) => el('input', { type: 'text', inputMode, autocomplete: 'off' });
 
@@ -100,7 +97,7 @@ function activeView(workout, refresh) {
   });
 
   const element = el('div', {}, restChoice(), list, addForm,
-    el('div', { className: 'actions' }, finish), discardControl(workout, refresh), historyLink());
+    el('div', { className: 'actions' }, finish), discardControl(workout, refresh));
 
   function show(records, current) {
     const { exercises } = current.value;
@@ -131,51 +128,6 @@ function activeView(workout, refresh) {
   return { element, show, focusTarget: select };
 }
 
-function exerciseForm(refresh) {
-  const name = el('input', { type: 'text', maxLength: EXERCISE_NAME_LIMIT, autocomplete: 'off' });
-  const kind = el('select', {}, ...Object.entries(KINDS).map(([value, { label }]) => el('option', { value }, label)));
-  const form = el('form', { className: 'due-form', noValidate: true },
-    field('Name', name), field('Logged as', kind),
-    el('div', { className: 'actions' }, el('button', { type: 'submit' }, 'Add')));
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (isRepeatTap('add exercise')) return;
-    if (!name.value.trim()) return say('Enter a name.');
-    const added = { name: name.value, kind: kind.value };
-    const written = await change(EXERCISE, (records) =>
-      planAddExercise(records, added, crypto.randomUUID(), localDate()), refresh);
-    if (!written) return;
-    if (!written.length) return say(NAME_TAKEN);
-    form.reset();
-  };
-  return form;
-}
-
-function idleView(refresh) {
-  const start = button('Start empty workout', () => {
-    if (isRepeatTap('start')) return;
-    change(WORKOUT, (records) => planStart(records, crypto.randomUUID()), refresh);
-  });
-  const heading = el('h2', { tabIndex: -1 }, 'Exercises');
-  const list = el('ul', { className: 'due-list' });
-  const plans = plansSection(refresh);
-  const element = el('div', {}, el('div', { className: 'actions' }, start), historyLink(), plans.element, heading, list,
-    el('details', {}, el('summary', {}, 'Add an exercise'), exerciseForm(refresh)));
-
-  function show(records) {
-    plans.show(records);
-    reconcile(list, exercisesOf(records).map(({ id, name, own }) => ({
-      key: id,
-      signature: name,
-      build: () => el('li', {}, el('span', {}, name), ...(own ? [button('Remove', () => {
-        if (isRepeatTap('remove exercise')) return;
-        change(EXERCISE, (current) => planRemoveExercise(current, id), refresh);
-      }, { className: 'remove', 'aria-label': `Remove ${name}` })] : [])),
-    })), heading);
-  }
-  return { element, show, focusTarget: start };
-}
-
 export function showWorkoutPage() {
   return enqueue(async () => {
     const host = byId('workout-content');
@@ -185,12 +137,15 @@ export function showWorkoutPage() {
     const refresh = async () => {
       const records = await entriesOfTrackers([WORKOUT.id, EXERCISE.id, PLAN.id]);
       const workout = unfinishedWorkout(records);
-      if (!workout) stopRest();
-      const wanted = workout?.id ?? null;
-      const switched = view && wanted !== shown;
+      if (!workout) {
+        stopRest();
+        if (location.hash === WORKOUT_HASH) replaceHash(TRAINING_HASH);
+        return;
+      }
+      const switched = view && workout.id !== shown;
       if (!view || switched) {
-        view = workout ? activeView(workout, refresh) : idleView(refresh);
-        shown = wanted;
+        view = activeView(workout, refresh);
+        shown = workout.id;
         host.replaceChildren(view.element);
       }
       view.show(records, workout);

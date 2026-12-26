@@ -2,7 +2,7 @@ import { TRACKERS, DAY_TAG, AMOUNT_RULES, numberError, localDate, shiftDay } fro
 import { REPEATS, DUE_NAME_LIMIT, daysUntil, fullDate } from './due.js';
 import { DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES } from './decisions.js';
 import {
-  EXERCISE, WORKOUT, PLAN, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
+  EXERCISE, WORKOUT, PLAN, PROGRAM, PROGRAM_NAME_LIMIT, PROGRAM_PLAN_LIMIT, PROGRAM_WEEKS_RULES, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
   WEIGHT_RULES, areWeekdays,
 } from './workout.js';
 import { SLEEP_TIMES, isSleep } from './sleep.js';
@@ -21,7 +21,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, SLEEP_TIMES]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -112,6 +112,13 @@ function readUnique(exercises, read) {
   return clean;
 }
 
+function readTurn(program) {
+  ensure(isObject(program));
+  const { id, turn } = program;
+  ensure(isId(id) && Number.isInteger(turn) && turn >= 0 && turn < PROGRAM_PLAN_LIMIT);
+  return { id, turn };
+}
+
 const isPlanName = (name) => isText(name) && name.length <= PLAN_NAME_LIMIT;
 
 // Option names are not checked against the current lists: renaming one in trackers.js must not make older backups unrestorable.
@@ -175,13 +182,14 @@ const valueReaders = {
   },
   workout(value) {
     ensure(isObject(value));
-    const { startedAt, finishedAt, planName, exercises } = value;
+    const { startedAt, finishedAt, planName, program, exercises } = value;
     ensure(isTimestamp(startedAt) && (finishedAt === undefined || isTimestamp(finishedAt)));
     ensure(planName === undefined || isPlanName(planName));
     return {
       startedAt,
       ...(finishedAt !== undefined && { finishedAt }),
       ...(planName !== undefined && { planName }),
+      ...(program !== undefined && { program: readTurn(program) }),
       exercises: readUnique(exercises, readPerformed),
     };
   },
@@ -191,6 +199,15 @@ const valueReaders = {
     ensure(exercises.length >= 1 && exercises.length <= PLAN_EXERCISE_LIMIT);
     ensure(value.days === undefined || (areWeekdays(value.days) && value.days.length));
     return { name: value.name, exercises, ...(value.days && { days: [...value.days] }) };
+  },
+  program(value) {
+    ensure(isObject(value));
+    const { name, planIds, days, weeks, startedAt } = value;
+    ensure(isText(name) && name.length <= PROGRAM_NAME_LIMIT);
+    ensure(Array.isArray(planIds) && planIds.length >= 1 && planIds.length <= PROGRAM_PLAN_LIMIT && planIds.every(isId));
+    ensure(areWeekdays(days) && days.length && isNumberFor(weeks, PROGRAM_WEEKS_RULES));
+    ensure(startedAt === undefined || isTimestamp(startedAt));
+    return { name, planIds: [...planIds], days: [...days], weeks, ...(startedAt !== undefined && { startedAt }) };
   },
   sleepTimes(value) {
     ensure(isObject(value));
