@@ -1,18 +1,20 @@
 import { TRACKERS, localDate, shiftDay, dayLabel } from './trackers.js';
 import {
   SLEEP_TIMES, lengthText, clockTime, clockText, clockMinutes, wallMinutesBetween, sleepText, timeAxis,
+  isSleep, overlaps, wallClock, sleepFromTimes,
 } from './sleep.js';
 import {
   USUAL_TIMES_NIGHTS, MONTH_MEDIAN_DAYS, DAY_KIND_READINGS, USUAL_NAP_COUNT, readingsOf, sleepDays, usualSleepTimes,
   usualValue, monthMedians, weekdayAndWeekend, napFacts,
 } from './facts.js';
-import { el, factList, note, saveThenRefresh } from './ui.js';
+import { el, button, field, say, factList, note, reconcile, twoStep, saveThenRefresh } from './ui.js';
 import { entriesOfTrackers } from './store.js';
-import { sleepTimer } from './sleeptimer.js';
+import { sleepTimer, saveSleep, removeSleep } from './sleeptimer.js';
 
 const SLEEP = TRACKERS.find(({ id }) => id === 'sleep');
 const SAVE_FAILED = "Couldn't save that reading. Try again.";
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
+const EARLIEST_DATE = '2000-01-01';
 const NIGHTS_SHOWN = 7;
 const NOT_ENOUGH = 'Not enough readings';
 
@@ -101,6 +103,108 @@ function overview(refresh) {
   };
 }
 
+const timedSleeps = (records) => records.filter(({ trackerId }) => trackerId === SLEEP_TIMES.id);
+
+function timesProblem(sleep, others) {
+  if (Date.parse(sleep.wokeAt) > Date.now()) return 'That wake time is still to come.';
+  if (!isSleep(sleep)) return 'Enter two different times.';
+  const clash = others.find(({ value }) => overlaps(value, sleep));
+  return clash && `That overlaps another sleep, ${sleepText(clash.value)}.`;
+}
+
+function sleepForm({ entry, sleepsNow, save, cancel }) {
+  const today = localDate();
+  const woke = entry && wallClock(entry.value.wokeAt);
+  const date = el('input', { type: 'date', min: EARLIEST_DATE, max: today, defaultValue: woke?.date ?? today });
+  const asleep = el('input', { type: 'time', defaultValue: entry ? wallClock(entry.value.startedAt).time : '' });
+  const awake = el('input', { type: 'time', defaultValue: woke?.time ?? '' });
+  const form = el('form', { className: 'due-form', noValidate: true },
+    field('Day you woke up', date), field('Fell asleep', asleep), field('Woke up', awake),
+    el('div', { className: 'actions' },
+      el('button', { type: 'submit' }, entry ? 'Save' : 'Add'),
+      ...(cancel ? [button('Cancel', cancel)] : [])));
+  let saving = false;
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    if (!(date.value >= EARLIEST_DATE)) return say('Choose the day you woke up.');
+    if (!asleep.value || !awake.value) return say('Enter both times.');
+    const sleep = sleepFromTimes(date.value, asleep.value, awake.value, entry?.value);
+    const problem = timesProblem(sleep, sleepsNow().filter(({ id }) => id !== entry?.id));
+    if (problem) return say(problem);
+    saving = true;
+    if (await save(() => saveSleep(SLEEP, sleep, entry)) && !entry) form.reset();
+    saving = false;
+  };
+  return form;
+}
+
+function timedSleep(entry, isNap, { sleepsNow, save }) {
+  const text = sleepText(entry.value);
+  const element = el('div', {});
+  const showText = () => {
+    const edit = button('Edit', showForm, { 'aria-label': `Edit ${text}` });
+    element.replaceChildren(
+      el('span', { className: 'detail' }, isNap ? `Nap, ${text}` : text),
+      el('div', { className: 'actions' }, edit, twoStep({
+        action: `remove sleep ${entry.id}`, trigger: 'Remove', question: 'Remove this sleep and its hours?', confirm: 'Remove',
+        className: 'remove', 'aria-label': `Remove ${text}`,
+        run: () => save(() => removeSleep(SLEEP, entry)),
+      })));
+    return edit;
+  };
+  const showForm = () => {
+    const cancel = () => {
+      say('');
+      showText().focus();
+    };
+    element.replaceChildren(sleepForm({ entry, sleepsNow, save, cancel }));
+    element.querySelector('input').focus();
+  };
+  showText();
+  return element;
+}
+
+function historyView(refresh) {
+  const heading = el('h2', { tabIndex: -1 }, 'All days');
+  const list = el('ul', { className: 'due-items' });
+  const empty = note('No readings yet.');
+  let sleeps = [];
+  const actions = {
+    sleepsNow: () => sleeps,
+    save: (write) => saveThenRefresh(write, refresh, SAVE_FAILED, LOAD_FAILED),
+  };
+
+  function dayRow(date, today, hours, { typedMinutes, naps }, entries) {
+    const total = hours === undefined ? 'No hours' : hoursText(hours);
+    return el('li', {},
+      el('div', { className: 'latest' }, el('span', { className: 'item-name' }, dayLabel(date, today)), el('span', {}, total)),
+      ...(typedMinutes > 0 ? [el('span', { className: 'detail' }, `${lengthText(typedMinutes)} without times`)] : []),
+      ...entries.map((entry) => timedSleep(entry, naps.includes(entry.value), actions)));
+  }
+
+  return {
+    element: el('div', {},
+      el('details', {}, el('summary', {}, 'Add a sleep'), sleepForm(actions)), heading, empty, list),
+    show(records) {
+      const today = localDate();
+      const hours = readingsOf(records, SLEEP.id, today);
+      sleeps = timedSleeps(records).sort((a, b) => Date.parse(a.value.startedAt) - Date.parse(b.value.startedAt));
+      const byDate = Map.groupBy(sleeps, ({ date }) => date);
+      const days = [...sleepDays(records, today)].reverse();
+      empty.hidden = days.length > 0;
+      reconcile(list, days.map(([date, day]) => {
+        const entries = byDate.get(date) ?? [];
+        return {
+          key: date,
+          signature: JSON.stringify([today, hours.get(date), entries]),
+          build: () => dayRow(date, today, hours.get(date), day, entries),
+        };
+      }), heading);
+    },
+  };
+}
+
 function usualHoursBlock(readings, today) {
   const usual = usualValue(readings, today);
   const { thisMonth, lastMonth } = monthMedians(readings, today);
@@ -176,6 +280,7 @@ export const SLEEP_PAGES = {
   load,
   pages: [
     { path: '', label: 'Overview', view: overview },
+    { path: 'history', label: 'History', view: historyView },
     { path: 'patterns', label: 'Patterns', view: patternsView },
   ],
 };

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   SLEEP_TIMES, sleptMinutes, isTooShort, isTooLong, isSleep, hoursWith, hoursWithout, sleepText,
   splitDay, clockQuantiles, clockMinutes, wallMinutesBetween, timeAxis,
+  overlaps, wallClock, sleepFromTimes, hoursAfterSaving,
 } from '../app/sleep.js';
 import { readingsOf, sleepDays, usualSleepTimes, monthMedians, weekdayAndWeekend, napFacts } from '../app/facts.js';
 import { shiftDay } from '../app/trackers.js';
@@ -123,6 +124,47 @@ test('a DST night is measured by the wall clock for drawing and by elapsed time 
   assert.equal(sleptMinutes(night), 420);
   assert.equal(wallMinutesBetween(night.startedAt, night.wokeAt), 480);
   assert.equal(clockMinutes(night.wokeAt), 7 * 60);
+});
+
+test('typed times cross midnight only when falling asleep is the later clock time', () => {
+  assert.deepEqual(sleepFromTimes('2026-12-26', '23:00', '06:00'), longNight);
+  assert.deepEqual(sleepFromTimes('2026-12-26', '13:00', '13:20'), slept(at(13), at(13, 20)));
+  assert.ok(!isSleep(sleepFromTimes('2026-12-26', '06:00', '06:00')));
+});
+
+test('changing one time leaves the other timestamp exactly as it was', () => {
+  // 01:30 for the second time, after the clocks went back.
+  const original = slept('2026-10-25T01:30:20.000Z', '2026-10-25T07:00:40.000Z');
+  assert.deepEqual(wallClock(original.startedAt), { date: '2026-10-25', time: '01:30' });
+  assert.deepEqual(sleepFromTimes('2026-10-25', '01:30', '07:00', original), original);
+  assert.deepEqual(sleepFromTimes('2026-10-25', '01:30', '08:00', original),
+    slept(original.startedAt, '2026-10-25T08:00:00.000Z'));
+});
+
+test('sleeps that only touch do not overlap', () => {
+  assert.ok(overlaps(longNight, slept(at(5), at(7))));
+  assert.ok(overlaps(longNight, slept(at(1), at(2))));
+  assert.ok(!overlaps(longNight, slept(at(6), at(7))));
+});
+
+test('saving a sleep updates the hours of its day', () => {
+  const nap = slept(at(13), at(13, 20));
+  const later = slept(at(-1), at(7));
+  assert.equal(hoursAfterSaving(null, [], longNight), 7);
+  assert.equal(hoursAfterSaving(7, [longNight], nap), 7.33);
+  assert.equal(hoursAfterSaving(7.33, [longNight, nap], later, longNight), 8.33);
+  assert.equal(hoursAfterSaving(6.5, [longNight], later, longNight), 7.5);
+  assert.equal(hoursAfterSaving(0.5, [longNight], slept(at(0), at(6)), longNight), 6);
+});
+
+test('times for a night that was only typed replace its hours, and a nap adds to them', () => {
+  const nap = slept(at(13), at(13, 20));
+  assert.equal(hoursAfterSaving(7.5, [], longNight), 7);
+  assert.equal(hoursAfterSaving(7.5, [], nap), 7.83);
+  assert.equal(hoursAfterSaving(7.83, [nap], longNight), 7.33);
+  const firstPart = slept(at(-1), at(2));
+  const secondPart = slept(at(2, 30), at(6, 30));
+  assert.equal(hoursAfterSaving(hoursAfterSaving(7.5, [], firstPart), [firstPart], secondPart), 7);
 });
 
 const record = (trackerId, date, value, id = `${date}/${trackerId}/${JSON.stringify(value)}`) => ({ id, trackerId, date, value });

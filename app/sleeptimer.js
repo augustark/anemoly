@@ -1,16 +1,18 @@
 import { localDate } from './trackers.js';
 import {
-  SLEEP_STARTED_KEY, SLEEP_TIMES, isTooShort, isTooLong, hoursWith, hoursWithout, clockTime,
+  SLEEP_STARTED_KEY, SLEEP_TIMES, isTooShort, isTooLong, hoursWith, hoursWithout, hoursAfterSaving, clockTime,
 } from './sleep.js';
 import { el, button, isRepeatTap, twoStep } from './ui.js';
 import { changeTracker, readingId, savedValue } from './store.js';
 
 const SLEEP_TIMER_ACTION = 'sleep-timer';
 
-function sleepRecords(tracker, date, hours, times) {
+function hoursRecord(tracker, date, hours) {
   const reading = { id: readingId(tracker, date), trackerId: tracker.id, date, value: hours };
-  return [hours === null ? { ...reading, deleted: true } : reading, times];
+  return hours === null ? { ...reading, deleted: true } : reading;
 }
+
+const sleepRecords = (tracker, date, hours, times) => [hoursRecord(tracker, date, hours), times];
 
 async function finishSleep(tracker) {
   const startedAt = localStorage.getItem(SLEEP_STARTED_KEY);
@@ -31,6 +33,23 @@ async function finishSleep(tracker) {
 export async function removeSleep(tracker, entry) {
   const hours = hoursWithout(await savedValue(tracker, entry.date), entry.value);
   await changeTracker(SLEEP_TIMES.id, () => sleepRecords(tracker, entry.date, hours, { ...entry, value: null, deleted: true }));
+}
+
+export async function saveSleep(tracker, sleep, entry) {
+  const date = localDate(new Date(sleep.wokeAt));
+  const hours = await savedValue(tracker, date);
+  const leavesDay = entry && entry.date !== date;
+  const hoursLeft = leavesDay ? hoursWithout(await savedValue(tracker, entry.date), entry.value) : null;
+  await changeTracker(SLEEP_TIMES.id, (records) => {
+    const sameDay = records.filter((record) => !record.deleted && record.date === date);
+    const replaced = sameDay.find(({ id }) => id === entry?.id)?.value;
+    const newHours = hoursAfterSaving(hours, sameDay.map(({ value }) => value), sleep, replaced);
+    const times = { id: entry?.id ?? crypto.randomUUID(), trackerId: SLEEP_TIMES.id, date, value: sleep };
+    return [
+      ...sleepRecords(tracker, date, newHours, times),
+      ...(leavesDay ? [hoursRecord(tracker, entry.date, hoursLeft)] : []),
+    ];
+  });
 }
 
 export function sleepTimer(tracker, save) {

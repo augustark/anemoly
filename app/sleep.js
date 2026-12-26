@@ -1,4 +1,4 @@
-import { numberError } from './trackers.js';
+import { numberError, localDate, shiftDay } from './trackers.js';
 
 export const SLEEP_STARTED_KEY = 'anemoly.sleepStartedAt';
 
@@ -61,6 +61,44 @@ function loggedMinutes(hours, sleeps) {
   if (hours === null) return timed;
   const logged = Math.round(hours * HOUR_MINUTES);
   return Math.abs(logged - timed) <= sleeps.length ? timed : logged;
+}
+
+export const overlaps = (a, b) =>
+  Date.parse(a.startedAt) < Date.parse(b.wokeAt) && Date.parse(b.startedAt) < Date.parse(a.wokeAt);
+
+const twoDigits = (number) => String(number).padStart(2, '0');
+
+export function wallClock(timestamp) {
+  const moment = new Date(timestamp);
+  return { date: localDate(moment), time: `${twoDigits(moment.getHours())}:${twoDigits(moment.getMinutes())}` };
+}
+
+// An untouched time keeps its original timestamp: its seconds, and which 1:30 it was when the clocks go back.
+function timestampAt(date, time, original) {
+  const before = original && wallClock(original);
+  return before?.date === date && before.time === time ? original : new Date(`${date}T${time}`).toISOString();
+}
+
+export function sleepFromTimes(wakeDate, asleep, awake, original) {
+  const startDate = asleep > awake ? shiftDay(wakeDate, -1) : wakeDate;
+  return {
+    startedAt: timestampAt(startDate, asleep, original?.startedAt),
+    wokeAt: timestampAt(wakeDate, awake, original?.wokeAt),
+  };
+}
+
+// A sleep at least half as long as a night that was only typed in is taken for that night; a shorter one is a nap on top of it.
+function isTypedNight(sleep, hours, sleeps) {
+  const { night, typedMinutes } = splitDay(sleeps, hours);
+  return !night && typedMinutes > 0 && sleptMinutes(sleep) * 2 >= typedMinutes;
+}
+
+// Hours the user corrected by hand keep their difference from the timed sleeps.
+export function hoursAfterSaving(hours, sleeps, sleep, replaced) {
+  const untimed = isTypedNight(sleep, hours, sleeps) ? 0 : loggedMinutes(hours, sleeps) - totalMinutes(sleeps);
+  const timed = totalMinutes(sleeps.filter((other) => other !== replaced)) + sleptMinutes(sleep);
+  const minutes = timed + untimed;
+  return Math.min(DAY_HOURS, toHundredths((minutes > 0 ? minutes : timed) / HOUR_MINUTES));
 }
 
 export function splitDay(sleeps, hours = null) {
