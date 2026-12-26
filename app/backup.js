@@ -1,5 +1,5 @@
 import { TRACKERS, DAY_TAG, AMOUNT_RULES, numberError, localDate, shiftDay } from './trackers.js';
-import { REPEATS, DUE_NAME_LIMIT } from './due.js';
+import { REPEATS, DUE_NAME_LIMIT, daysUntil, fullDate } from './due.js';
 import { DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES } from './decisions.js';
 import {
   EXERCISE, WORKOUT, PLAN, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
@@ -10,6 +10,7 @@ export const APP = 'anemoly';
 const FORMAT = 1;
 const NOTE_LIMIT = 500;
 const NAME_LIMIT = 40;
+const REMIND_AFTER_DAYS = 7;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -26,6 +27,12 @@ export const buildBackup = ({ entries, settings }, now = new Date()) =>
 
 export const backupFileName = (now = new Date(), isPasswordProtected = false) =>
   `anemoly-backup-${localDate(now)}${isPasswordProtected ? '-protected' : ''}.json`;
+
+export const lastBackupText = (savedAt) =>
+  (savedAt ? `Last backup file: ${fullDate(localDate(new Date(savedAt)))}` : 'No backup file saved yet');
+
+export const isBackupDue = (savedAt, today) =>
+  !savedAt || daysUntil(today, localDate(new Date(savedAt))) >= REMIND_AFTER_DAYS;
 
 class Rejected extends Error {}
 

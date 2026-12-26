@@ -20,13 +20,23 @@ export function revisitBlock() {
   const element = el('section', { className: 'due', hidden: true }, el('h2', {}, 'Revisit'), list);
 
   function show(records) {
-    const items = dueForRevisit(records.filter(({ trackerId }) => trackerId === DECISION.id), localDate()).map(({ id, value }) => ({
+    const due = dueForRevisit(records.filter(({ trackerId }) => trackerId === DECISION.id), localDate());
+    const single = ({ id, value }) => ({
       key: id,
       signature: JSON.stringify([value.decision, value.regret]),
       build: () => el('li', {},
         el('span', {}, value.decision, el('span', { className: 'detail' }, `Regret accepted: ${value.regret}`)),
         el('a', { href: '#/decisions', 'aria-label': `Revisit: ${value.decision}` }, 'Revisit')),
-    }));
+    });
+    // Unanswered revisits must not pile up and push the day's readings off the screen.
+    const folded = {
+      key: 'folded',
+      signature: String(due.length),
+      build: () => el('li', {},
+        el('span', {}, `${due.length} decisions to revisit`),
+        el('a', { href: '#/decisions', 'aria-label': `Revisit ${due.length} decisions` }, 'Revisit')),
+    };
+    const items = due.length > 1 ? [folded] : due.map(single);
     reconcile(list, items, byId('day-title'));
     element.hidden = !items.length;
   }

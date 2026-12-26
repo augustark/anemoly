@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary, NOT_A_BACKUP, DAMAGED, TOO_NEW,
+  buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary, lastBackupText, isBackupDue, NOT_A_BACKUP, DAMAGED, TOO_NEW,
 } from '../app/backup.js';
 import { parseNumber, TRACKERS } from '../app/trackers.js';
 
@@ -120,4 +120,13 @@ test('restore summary', () => {
 
 test('file name uses the local day', () => {
   assert.equal(backupFileName(new Date(2026, 11, 26, 23, 59)), 'anemoly-backup-2026-12-26.json');
+});
+
+test('a backup is due after seven local days, across the new year', () => {
+  const lateEvening = new Date(2026, 11, 27, 23, 59).toISOString();
+  assert.equal(isBackupDue(lateEvening, '2027-01-02'), false);
+  assert.equal(isBackupDue(lateEvening, '2027-01-03'), true);
+  assert.equal(isBackupDue(null, '2027-01-03'), true);
+  assert.equal(lastBackupText(lateEvening), 'Last backup file: 27 Dec 2026');
+  assert.equal(lastBackupText(null), 'No backup file saved yet');
 });

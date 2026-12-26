@@ -2,7 +2,9 @@ import {
   TRACKERS, DAY_TAG, AMOUNT_RULES, localDate, shiftDay, dayLabel, parseNumber,
   sumMoney, formatAmount, stepValue, toggleOption, amountOf,
 } from './trackers.js';
-import { buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary } from './backup.js';
+import {
+  buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary, lastBackupText, isBackupDue,
+} from './backup.js';
 import {
   protect, unprotect, isProtected, canProtect, readJson, WRONG_PASSWORD, NEEDS_SECURE_CONNECTION,
 } from './protect.js';
@@ -290,6 +292,12 @@ async function workoutLink(date, underTraining) {
   return el('a', { className: 'workout-link', href: WORKOUT_HASH }, unfinished ? 'Continue workout' : 'Log a workout');
 }
 
+function backupReminder(date) {
+  const savedAt = localStorage.getItem(LAST_BACKUP_KEY);
+  if (date !== localDate() || !isBackupDue(savedAt, date)) return null;
+  return el('p', { className: 'backup-reminder' }, el('span', {}, lastBackupText(savedAt)), el('a', { href: BACKUP_HASH }, 'Back up'));
+}
+
 function renderHeader(date) {
   const today = localDate();
   dayTitle.textContent = dayLabel(date, today);
@@ -320,6 +328,8 @@ function showDay() {
         elements.unshift(el('p', { className: 'empty' }, 'All trackers are off. ', el('a', { href: TRACKERS_HASH }, 'Choose trackers')));
       }
       const view = summaries(date, shown);
+      const reminder = backupReminder(date);
+      if (reminder) elements.unshift(reminder);
       if (view.revisit) elements.unshift(view.revisit.element);
       if (view.due) elements.unshift(view.due.element);
       if (link && training < 0) elements.unshift(link);
@@ -395,9 +405,7 @@ function showTrackers() {
 }
 
 function showLastBackup() {
-  const exportedAt = localStorage.getItem(LAST_BACKUP_KEY);
-  const format = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  byId('last-backup').textContent = exportedAt ? `Last backup file: ${format.format(new Date(exportedAt))}` : '';
+  byId('last-backup').textContent = lastBackupText(localStorage.getItem(LAST_BACKUP_KEY));
 }
 
 function download(name, text) {
