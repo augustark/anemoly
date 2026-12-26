@@ -5,9 +5,9 @@ const DUE = { type: 'due', multiple: true, phrase: 'task' };
 const MONTHLY = { type: 'monthly', min: 0, maxDecimals: 2 };
 
 export const TRACKERS = [
-  { id: 'mood', domain: 'Self', label: 'Mood', type: 'choice', options: ['Low', 'Flat', 'Okay', 'Good', 'Great'], defaultOn: true },
-  { id: 'energy', domain: 'Self', label: 'Energy', type: 'choice', options: LEVELS },
-  { id: 'stress', domain: 'Self', label: 'Stress', type: 'choice', options: LEVELS },
+  { id: 'mood', domain: 'Self', label: 'Mood', type: 'choice', options: ['Low', 'Flat', 'Okay', 'Good', 'Great'], defaultOn: true, detailsId: 'mood-details' },
+  { id: 'energy', domain: 'Self', label: 'Energy', type: 'choice', options: LEVELS, detailsId: 'energy-details' },
+  { id: 'stress', domain: 'Self', label: 'Stress', type: 'choice', options: LEVELS, detailsId: 'stress-details' },
   { id: 'meditation', domain: 'Self', label: 'Meditation', type: 'done' },
   { id: 'custom-habit', domain: 'Self', label: 'Custom habit', type: 'done', renamable: true },
   { id: 'journal', domain: 'Self', label: 'Journal', type: 'note', multiple: true },

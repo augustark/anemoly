@@ -8,6 +8,8 @@ import { putEntry, changeLinked, entriesOfTrackers, getSettings } from './store.
 const SAVE_FAILED = "Couldn't save that. Try again.";
 const LOAD_FAILED = "Couldn't open your due dates. Close the app and open it again.";
 const EARLIEST_DATE = '1900-01-01';
+// Written out, not taken from trackerpage.js, which imports this module through the Money screen.
+const BILLS_HASH = '#/tracker/money/bills';
 
 const act = (write, refresh) => saveThenRefresh(write, refresh, SAVE_FAILED, LOAD_FAILED);
 
@@ -123,8 +125,8 @@ function itemRow(item, refresh) {
   return row;
 }
 
-function dueSection(tracker, refresh) {
-  const heading = el('h2', { tabIndex: -1 }, tracker.label);
+export function dueSection(tracker, refresh, title = tracker.label) {
+  const heading = el('h2', { tabIndex: -1 }, title);
   const list = el('ul', { className: 'due-items' });
   const add = dueForm(tracker, {
     save: (fields, date) => act(() =>
@@ -157,7 +159,9 @@ export function showDuePage() {
       const records = await entriesOfTrackers(trackers.map(({ id }) => id));
       for (const section of sections) section.show(records);
     };
-    sections = trackers.map((tracker) => dueSection(tracker, refresh));
+    const billsLink = (tracker) => el('a', { className: 'tracker-link', href: BILLS_HASH }, tracker.label);
+    sections = trackers.map((tracker) =>
+      dueSection(tracker, refresh, tracker.id === 'bills' ? billsLink(tracker) : tracker.label));
     await refresh();
     host.replaceChildren(...sections.map(({ element }) => element));
   }, LOAD_FAILED);

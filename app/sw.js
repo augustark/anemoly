@@ -9,7 +9,8 @@ const FILES = [
   'due.js', 'duepage.js', 'protect.js', 'store.js', 'trackers.js', 'ui.js', 'workout.js', 'workoutpage.js',
   'workoutactions.js', 'planspage.js', 'trainingpage.js', 'rest.js', 'restbar.js', 'compare.js', 'sleep.js',
   'conditions.js', 'conditionspage.js', 'facts.js', 'trackerpage.js', 'programpage.js',
-  'sleeppage.js', 'sleeptimer.js',
+  'sleeppage.js', 'sleeptimer.js', 'feelings.js', 'feelingpanel.js', 'feelingspage.js',
+  'money.js', 'moneypage.js',
 ];
 
 // No skipWaiting: a new release takes over once the app is fully closed, so old and new modules never mix.

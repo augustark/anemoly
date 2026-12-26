@@ -9,8 +9,8 @@ import {
   protect, unprotect, isProtected, canProtect, readJson, WRONG_PASSWORD, NEEDS_SECURE_CONNECTION,
 } from './protect.js';
 import {
-  putEntry, putSetting, getEntry, entriesOn, latestValueBefore, getSettings, readEverything, mergeRecords,
-  entriesOfTrackers, onUpgradeBlocked, readingId, savedValue,
+  putEntry, putSetting, entriesOn, latestValueBefore, getSettings, readEverything, mergeRecords,
+  entriesOfTrackers, changeTracker, onUpgradeBlocked, savedValue, saveValue,
 } from './store.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
 import { byId, el, button, say, enqueue, isOn, labelOf, replaceHash } from './ui.js';
@@ -21,6 +21,8 @@ import { fillLatest, showConditionsPage } from './conditionspage.js';
 import { showWorkoutPage } from './workoutpage.js';
 import { trackerName, trackerPageFor } from './trackerpage.js';
 import { DECISION } from './decisions.js';
+import { FEELINGS, planClearing, reasonChoices } from './feelings.js';
+import { addDetails } from './feelingpanel.js';
 import { SLEEP_TIMES, splitDay, sleepText } from './sleep.js';
 import { sleepTimer, removeSleep } from './sleeptimer.js';
 import { PLAN, WORKOUT, PROGRAM, plansLeftOn, unfinishedWorkout } from './workout.js';
@@ -65,14 +67,14 @@ const state = { date: localDate(), followsToday: true };
 let refreshSummaries = async () => {};
 
 async function saveReading(tracker, date, value) {
-  const id = readingId(tracker, date);
-  if (value !== null) return putEntry({ id, trackerId: tracker.id, date, value });
-  const existing = await getEntry(id);
-  if (existing && !existing.deleted) await putEntry({ ...existing, value: null, deleted: true });
+  if (value === null && tracker.detailsId) {
+    return changeTracker(tracker.detailsId, (records) => planClearing(tracker, date, records));
+  }
+  return saveValue(tracker, date, value);
 }
 
 const ownEntries = (entries, tracker) =>
-  entries.filter(({ trackerId }) => trackerId === tracker.id || trackerId === tracker.timesId);
+  entries.filter(({ trackerId }) => [tracker.id, tracker.timesId, tracker.detailsId].includes(trackerId));
 
 // The date is bound when the control is built, so a late event can never land on another day.
 function commit(control, tracker, date, write) {
@@ -364,8 +366,11 @@ function showDay() {
       const shown = TRACKERS.filter((tracker) => isOn(tracker, settings))
         .map((tracker) => ({ ...tracker, label: labelOf(tracker, settings) }));
       const logged = shown.filter(({ type }) => type in controls);
+      const reasons = new Set(reasonChoices(
+        await entriesOfTrackers(FEELINGS.flatMap(({ id, detailsId }) => [id, detailsId])), localDate()));
       const elements = logged.map((tracker) => {
         const control = (tracker.timesId ? sleepControl : controls[tracker.type])(tracker, date);
+        if (tracker.detailsId) addDetails(control, tracker, date, reasons, commit);
         control.show(ownEntries(entries, tracker));
         return control.element;
       });

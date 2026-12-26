@@ -78,7 +78,7 @@ header { padding: 0.75rem 0; border-bottom: 1px solid var(--hairline); }
 #date-picker { position: absolute; bottom: 0; left: 50%; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .intro { margin: 0.5rem 0 0; color: var(--muted); }
 .page-links { display: flex; flex-wrap: wrap; column-gap: 1.25rem; margin-bottom: -0.75rem; }
-.page-links a { border-block: 3px solid transparent; color: var(--muted); text-decoration: none; }
+.page-links a { justify-content: center; min-width: var(--target); border-block: 3px solid transparent; color: var(--muted); text-decoration: none; }
 .page-links a[aria-current="page"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 700; }
 
 .tracker { min-width: 0; margin: 0; padding: 0.4375rem 0 0.5rem; border: 0; border-bottom: 1px solid var(--hairline); }
@@ -117,6 +117,14 @@ button[aria-pressed="true"] {
 .inline > .add-form, .inline > .entries, .inline > .statement, .inline > .hint { flex-basis: 100%; min-width: 0; }
 .inline > .add-form { margin-top: 0.25rem; }
 .inline > .workout-link { flex: 1 1 8rem; justify-content: flex-end; min-width: 0; margin: 0; overflow-wrap: anywhere; text-align: right; }
+
+.reasons .add-form { margin-top: 0.375rem; }
+.reasons .field { margin-top: 0.375rem; }
+.reasons summary { overflow-wrap: anywhere; }
+.feeling > h2 { color: var(--text); font-size: 1.0625rem; }
+.feeling h3, .feeling h4 { margin: 1rem 0 0.25rem; font-size: 0.875rem; }
+.feeling h3 { color: var(--muted); }
+.counts { font-size: 0.875rem; }
 
 .day-tag { padding: 0; }
 .day-tag .options { padding-bottom: 0.5rem; }

@@ -6,6 +6,7 @@ import {
   WEIGHT_RULES, areWeekdays,
 } from './workout.js';
 import { SLEEP_TIMES, isSleep } from './sleep.js';
+import { FEELING_DETAILS, FEELING_NOTE_LIMIT, REASON_LIMIT } from './feelings.js';
 
 export const APP = 'anemoly';
 const FORMAT = 1;
@@ -21,7 +22,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -214,6 +215,17 @@ const valueReaders = {
     const { startedAt, wokeAt } = value;
     ensure(isTimestamp(startedAt) && isTimestamp(wokeAt) && isSleep(value));
     return { startedAt, wokeAt };
+  },
+  feelingDetails(value) {
+    ensure(isObject(value));
+    const { reasons, note } = value;
+    ensure(reasons !== undefined || note !== undefined);
+    if (reasons !== undefined) {
+      ensure(Array.isArray(reasons) && reasons.length && new Set(reasons).size === reasons.length);
+      ensure(reasons.every((reason) => isText(reason) && reason.length <= REASON_LIMIT));
+    }
+    ensure(note === undefined || (isText(note) && note.length <= FEELING_NOTE_LIMIT));
+    return { ...(reasons && { reasons: [...reasons] }), ...(note !== undefined && { note }) };
   },
   due(value) {
     ensure(isObject(value));

@@ -1,3 +1,5 @@
+import { addMonths, monthStart, monthName } from './due.js';
+
 export const byId = (id) => document.getElementById(id);
 
 export function el(tag, properties = {}, ...children) {
@@ -38,6 +40,28 @@ export const factList = (facts) => el('ul', { className: 'due-items' }, ...facts
   el('li', { className: 'latest' }, el('span', { className: 'item-name' }, name), el('span', {}, value))));
 
 export const note = (text) => el('p', { className: 'empty' }, text);
+
+export function table(head, rows, className = '') {
+  const row = (cell, values) => el('tr', {}, ...values.map((value) => el(cell, {}, String(value))));
+  return el('table', { className }, el('thead', {}, row('th', head)), el('tbody', {}, ...rows.map((values) => row('td', values))));
+}
+
+export function monthNav(today, onShow) {
+  const currentMonth = monthStart(today);
+  let month = currentMonth;
+  const title = el('h2', { 'aria-live': 'polite' });
+  const show = (shown) => {
+    month = shown;
+    title.textContent = monthName(month);
+    next.setAttribute('aria-disabled', String(month >= currentMonth));
+    onShow(month);
+  };
+  const previous = button('‹', () => show(addMonths(month, -1)), { 'aria-label': 'Previous month' });
+  const next = button('›', () => {
+    if (month < currentMonth) show(addMonths(month, 1));
+  }, { 'aria-label': 'Next month' });
+  return { element: el('div', { className: 'day-nav' }, previous, title, next), show };
+}
 
 export function saveThenRefresh(write, refresh, saveFailed, loadFailed) {
   return enqueue(async () => {

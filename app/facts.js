@@ -16,6 +16,7 @@ export const USUAL_TIMES_NIGHTS = 7;
 export const MONTH_MEDIAN_DAYS = 5;
 export const DAY_KIND_READINGS = 4;
 export const USUAL_NAP_COUNT = 3;
+export const REASON_LEVEL_DAYS = 3;
 const WEEKEND_FROM = 5;
 
 export const readingsOf = (records, trackerId, today) => new Map(records
@@ -178,4 +179,40 @@ export function napFacts(days, today) {
     lastMonth: napDays(addMonths(thisMonth, -1)),
     usualMinutes: naps.length < USUAL_NAP_COUNT ? null : median(naps.map(sleptMinutes)),
   };
+}
+
+const countsByLevel = (tracker, readings, dates) =>
+  tracker.options.map((option) => dates.filter((date) => readings.get(date) === option).length);
+
+export function commonLevels(tracker, readings, today) {
+  const thisMonth = monthStart(today);
+  const of = (month) => {
+    const dates = datesInMonth(readings, month);
+    const counts = countsByLevel(tracker, readings, dates);
+    const most = Math.max(...counts);
+    return dates.length < MONTH_MEDIAN_DAYS || !most ? null : tracker.options.filter((_, index) => counts[index] === most);
+  };
+  return { thisMonth: of(thisMonth), lastMonth: of(addMonths(thisMonth, -1)) };
+}
+
+export function levelsByWeekday(tracker, readings, today) {
+  const window = usualWindow(readings, today);
+  return window && byWeekday(window).map((dates) => countsByLevel(tracker, readings, dates));
+}
+
+export function levelsByTag(tracker, readings, tags) {
+  const tagged = Map.groupBy([...readings.keys()].filter((date) => tags.has(date)), (date) => tags.get(date));
+  return [...tagged].sort(([a], [b]) => a.localeCompare(b))
+    .map(([tag, dates]) => ({ tag, counts: countsByLevel(tracker, readings, dates) }));
+}
+
+export function reasonsByLevel(tracker, days) {
+  return [...tracker.options].reverse().flatMap((level) => {
+    const explained = [...days.values()].filter((day) => day.level === level && day.reasons.length);
+    if (explained.length < REASON_LEVEL_DAYS) return [];
+    const reasons = [...Map.groupBy(explained.flatMap((day) => day.reasons), (reason) => reason)]
+      .map(([reason, uses]) => ({ reason, count: uses.length }))
+      .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
+    return [{ level, days: explained.length, reasons }];
+  });
 }
