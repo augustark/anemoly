@@ -137,6 +137,22 @@ export async function entriesOfTrackers(trackerIds) {
   return found.flat().filter((entry) => !entry.deleted);
 }
 
+// Planned against every record of the tracker inside one transaction. A plan may also write other records.
+export async function changeTracker(trackerId, plan) {
+  const transaction = (await open()).transaction('entries', 'readwrite');
+  const done = committed(transaction);
+  const records = transaction.objectStore('entries');
+  const lookup = records.index('trackerId').getAll(trackerId);
+  let written = [];
+  lookup.onsuccess = () => {
+    const editedAt = new Date().toISOString();
+    written = plan(lookup.result);
+    for (const change of written) records.put({ ...change, editedAt });
+  };
+  await done;
+  return written;
+}
+
 // The record and the one it links to are read and written in one transaction, so a double tap cannot act twice.
 export async function changeLinked(id, plan) {
   const transaction = (await open()).transaction('entries', 'readwrite');

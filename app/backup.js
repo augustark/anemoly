@@ -1,6 +1,7 @@
 import { TRACKERS, DAY_TAG, AMOUNT_RULES, numberError, localDate, shiftDay } from './trackers.js';
 import { REPEATS, DUE_NAME_LIMIT } from './due.js';
 import { DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES } from './decisions.js';
+import { EXERCISE, WORKOUT, KINDS, EXERCISE_NAME_LIMIT, WEIGHT_RULES } from './workout.js';
 
 const APP = 'anemoly';
 const FORMAT = 1;
@@ -14,7 +15,8 @@ export const DAMAGED = 'That backup file is damaged. Nothing was changed.';
 export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
-const entryTrackers = new Map(settingTrackers).set(DAY_TAG.id, DAY_TAG).set(DECISION.id, DECISION);
+const entryTrackers = new Map(settingTrackers);
+for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -43,6 +45,29 @@ function readAnswer(answer) {
   ensure(isDay(on) && Object.hasOwn(CHOICES, choice));
   ensure(note === undefined || (typeof note === 'string' && note.length <= ANSWER_NOTE_LIMIT));
   return { on, choice, ...(note !== undefined && { note }) };
+}
+
+function readExerciseName({ name, kind }) {
+  ensure(isText(name) && name.length <= EXERCISE_NAME_LIMIT && Object.hasOwn(KINDS, kind));
+  return { name, kind };
+}
+
+function readSet(set, kind) {
+  ensure(isObject(set));
+  const { field, rules } = KINDS[kind];
+  const otherKinds = Object.values(KINDS).filter((other) => other.field !== field);
+  ensure(otherKinds.every((other) => set[other.field] === undefined));
+  ensure(isNumberFor(set[field], rules));
+  ensure(set.weight === undefined || isNumberFor(set.weight, WEIGHT_RULES));
+  return { ...(set.weight !== undefined && { weight: set.weight }), [field]: set[field] };
+}
+
+function readPerformed(exercise) {
+  ensure(isObject(exercise));
+  const { exerciseId, sets } = exercise;
+  const { name, kind } = readExerciseName(exercise);
+  ensure(isId(exerciseId) && Array.isArray(sets));
+  return { exerciseId, name, kind, sets: sets.map((set) => readSet(set, kind)) };
 }
 
 // Option names are not checked against the current lists: renaming one in trackers.js must not make older backups unrestorable.
@@ -99,6 +124,18 @@ const valueReaders = {
       ...(answers && { answers: answers.map(readAnswer) }),
       ...(previousId && { previousId }),
     };
+  },
+  exercise(value) {
+    ensure(isObject(value));
+    return readExerciseName(value);
+  },
+  workout(value) {
+    ensure(isObject(value));
+    const { startedAt, finishedAt, exercises } = value;
+    ensure(isTimestamp(startedAt) && (finishedAt === undefined || isTimestamp(finishedAt)) && Array.isArray(exercises));
+    const clean = exercises.map(readPerformed);
+    ensure(new Set(clean.map(({ exerciseId }) => exerciseId)).size === clean.length);
+    return { startedAt, ...(finishedAt !== undefined && { finishedAt }), exercises: clean };
   },
   due(value) {
     ensure(isObject(value));

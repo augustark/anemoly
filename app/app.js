@@ -12,7 +12,9 @@ import { byId, el, button, say, enqueue, isOn, labelOf } from './ui.js';
 import { dueBlock, showDuePage } from './duepage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
+import { showWorkoutPage } from './workoutpage.js';
 import { DECISION } from './decisions.js';
+import { WORKOUT, unfinishedWorkout } from './workout.js';
 
 const SAVE_FAILED = "Couldn't save that reading. Try again.";
 const SETTING_FAILED = "Couldn't save that setting. Try again.";
@@ -24,6 +26,7 @@ const BACKUP_HASH = '#/backup';
 const DUE_HASH = '#/due';
 const DECISIONS_HASH = '#/decisions';
 const CHARTS_HASH = '#/charts';
+const WORKOUT_HASH = '#/workout';
 const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
@@ -272,6 +275,13 @@ function rememberCameFromDaily() {
   state.cameFromDaily = true;
 }
 
+async function workoutLink(date) {
+  const unfinished = unfinishedWorkout(await entriesOfTrackers([WORKOUT.id]));
+  if (!unfinished && date !== localDate()) return null;
+  return el('a', { className: 'workout-link', href: WORKOUT_HASH, onclick: rememberCameFromDaily },
+    unfinished ? 'Continue workout' : 'Log a workout');
+}
+
 function renderHeader(date) {
   const today = localDate();
   dayTitle.textContent = dayLabel(date, today);
@@ -295,6 +305,9 @@ function showDay() {
         control.show(ownEntries(entries, tracker));
         return control.element;
       });
+      const training = logged.findIndex(({ id }) => id === 'training');
+      const link = training >= 0 && await workoutLink(date);
+      if (link) elements[training].append(link);
       if (!shown.length) {
         elements.unshift(el('p', { className: 'empty' }, 'All trackers are off. ', el('a', { href: TRACKERS_HASH }, 'Choose trackers')));
       }
@@ -410,6 +423,7 @@ const pages = {
   [DUE_HASH]: { id: 'due', show: showDuePage },
   [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
   [CHARTS_HASH]: { id: 'charts', show: showChartsPage },
+  [WORKOUT_HASH]: { id: 'workout', show: showWorkoutPage },
 };
 
 function route() {
