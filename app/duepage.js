@@ -26,7 +26,7 @@ const doneButton = (item, refresh) => {
 };
 
 export function dueBlock(trackers) {
-  const heading = el('h2', { tabIndex: -1 }, 'Due');
+  const heading = el('h2', { tabIndex: -1, className: 'visually-hidden' }, 'Due');
   const list = el('ul', { className: 'due-list' });
   const element = el('section', { className: 'due', hidden: true }, heading, list);
 

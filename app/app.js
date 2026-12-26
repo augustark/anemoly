@@ -1,5 +1,5 @@
 import {
-  TRACKERS, DAY_TAG, AMOUNT_RULES, localDate, shiftDay, dayLabel, parseNumber,
+  TRACKERS, DAY_TAG, AMOUNT_RULES, localDate, shiftDay, dayHeading, parseNumber,
   sumMoney, formatAmount, stepValue, toggleOption, amountOf,
 } from './trackers.js';
 import {
@@ -39,8 +39,11 @@ const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
 const DAY_CHECK_MS = 20_000;
 const PASSWORD_MIN_LENGTH = 8;
+const PAGES_WITHOUT_BAR = ['workout', 'history'];
 
-const dayTitle = byId('day-title');
+const dayName = byId('day-name');
+const bar = byId('bar');
+const moreMenu = byId('more');
 const datePicker = byId('date-picker');
 const nextDay = byId('next-day');
 const restoreFile = byId('restore-file');
@@ -106,10 +109,8 @@ function toggles(tracker, date, labels, isPressed, nextValue) {
   const buttons = labels.map((label) =>
     button(label, () => commit(control, tracker, date, async () =>
       saveReading(tracker, date, nextValue(await savedValue(tracker, date), label))), { 'aria-pressed': 'false' }));
-  const longestLabel = Math.max(...labels.map((label) => label.length));
-  const row = el('div', { className: 'options' }, ...buttons);
-  row.style.setProperty('--option-width', `${longestLabel}ch`);
-  control.element = group(tracker.label, row);
+  control.element = group(tracker.label, el('div', { className: 'options' }, ...buttons));
+  if (tracker.type === 'done') control.element.classList.add('inline');
   return control;
 }
 
@@ -144,6 +145,7 @@ function numberControl(tracker, date) {
   }
   if (tracker.unit) row.append(el('span', { className: 'unit' }, tracker.unit));
   control.element = group(tracker.label, row);
+  control.element.classList.add('inline');
   return control;
 }
 
@@ -227,7 +229,8 @@ function listControl(tracker, date) {
     if (saved) fields.clear();
     adding = false;
   };
-  control.element = group(tracker.label, form, list, total);
+  control.element = group(tracker.label, total, form, list);
+  control.element.classList.add('inline');
   return control;
 }
 
@@ -286,6 +289,17 @@ function summaries(date, shown) {
   return { due, revisit, month, monthly, refresh };
 }
 
+function foldedDayTag(date, entries) {
+  const control = controls[DAY_TAG.type](DAY_TAG, date);
+  const tagged = ownEntries(entries, DAY_TAG);
+  control.show(tagged);
+  const options = control.element.querySelector('.options');
+  options.setAttribute('role', 'group');
+  options.setAttribute('aria-label', DAY_TAG.label);
+  return el('details', { className: 'tracker day-tag', open: tagged.length > 0 },
+    el('summary', {}, 'Tag an unusual day'), options);
+}
+
 async function workoutLink(date, underTraining) {
   const records = await entriesOfTrackers([WORKOUT.id, PLAN.id]);
   const link = (text) => el('a', { className: 'workout-link', href: WORKOUT_HASH }, text);
@@ -303,7 +317,7 @@ function backupReminder(date) {
 
 function renderHeader(date) {
   const today = localDate();
-  dayTitle.textContent = dayLabel(date, today);
+  dayName.textContent = dayHeading(date, today);
   datePicker.max = today;
   datePicker.value = date;
   nextDay.setAttribute('aria-disabled', String(date >= today));
@@ -319,14 +333,15 @@ function showDay() {
       const shown = TRACKERS.filter((tracker) => isOn(tracker, settings))
         .map((tracker) => ({ ...tracker, label: labelOf(tracker, settings) }));
       const logged = shown.filter(({ type }) => type in controls);
-      const elements = [...logged, DAY_TAG].map((tracker) => {
+      const elements = logged.map((tracker) => {
         const control = controls[tracker.type](tracker, date);
         control.show(ownEntries(entries, tracker));
         return control.element;
       });
       const training = logged.findIndex(({ id }) => id === 'training');
       const link = await workoutLink(date, training >= 0);
-      if (link && training >= 0) elements[training].append(link);
+      if (link && training >= 0) elements[training].querySelector('.options').before(link);
+      elements.push(foldedDayTag(date, entries));
       if (!shown.length) {
         elements.unshift(el('p', { className: 'empty' }, 'All trackers are off. ', el('a', { href: TRACKERS_HASH }, 'Choose trackers')));
       }
@@ -544,7 +559,14 @@ function route() {
   const page = pages[location.hash];
   clearNewPasswords();
   dropPendingRestore();
+  const current = page?.id ?? 'daily';
   byId('daily').hidden = Boolean(page);
+  bar.hidden = PAGES_WITHOUT_BAR.includes(current);
+  moreMenu.togglePopover(false);
+  for (const item of bar.children) {
+    if (item.dataset.pages.split(' ').includes(current)) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
   for (const { id } of Object.values(pages)) byId(id).hidden = id !== page?.id;
   say('');
   window.scrollTo(0, 0);
@@ -556,6 +578,16 @@ function showRoutedPage() {
   document.querySelector('main:not([hidden]) h1').focus({ preventScroll: true });
 }
 
+byId('choose-day').onclick = () => datePicker.showPicker();
+// A tap on the page already shown raises no hashchange, which would leave the menu open.
+moreMenu.onclick = () => {
+  // Not returned: a false result would cancel the tapped link.
+  moreMenu.togglePopover(false);
+};
+// From an empty hash, "#/" would add a history entry that shows the same page.
+bar.querySelector('[data-pages="daily"]').onclick = (event) => {
+  if (!location.hash) event.preventDefault();
+};
 byId('previous-day').onclick = () => goToDay(shiftDay(state.date, -1));
 nextDay.onclick = () => goToDay(shiftDay(state.date, 1));
 datePicker.onchange = () => {

@@ -21,22 +21,13 @@
   <p id="rest-announcement" class="visually-hidden" role="status"></p>
 
   <main id="daily">
-    <header>
-      <div class="day-nav">
-        <button type="button" id="previous-day" aria-label="Previous day">‹</button>
-        <h1 id="day-title" tabindex="-1">Today</h1>
-        <button type="button" id="next-day" aria-label="Next day">›</button>
+    <header class="day-nav">
+      <button type="button" id="previous-day" aria-label="Previous day">‹</button>
+      <div class="day-heading">
+        <h1 id="day-title" tabindex="-1"><button type="button" id="choose-day"><span id="day-name">Today</span><span class="visually-hidden">, choose a date</span></button></h1>
+        <input type="date" id="date-picker" min="2000-01-01" tabindex="-1" aria-hidden="true">
       </div>
-      <div class="day-tools">
-        <input type="date" id="date-picker" min="2000-01-01" aria-label="Go to date">
-        <nav>
-          <a href="#/due">Due</a>
-          <a href="#/decisions">Decisions</a>
-          <a href="#/charts">Charts</a>
-          <a href="#/trackers">Trackers</a>
-          <a href="#/backup">Backup</a>
-        </nav>
-      </div>
+      <button type="button" id="next-day" aria-label="Next day">›</button>
     </header>
     <div id="readings"></div>
   </main>
@@ -117,6 +108,18 @@
     </header>
     <div id="history-content"></div>
   </main>
+
+  <nav id="bar" aria-label="Pages">
+    <a href="#/" data-pages="daily">Log</a>
+    <a href="#/due" data-pages="due">Due</a>
+    <a href="#/decisions" data-pages="decisions">Decisions</a>
+    <a href="#/charts" data-pages="charts">Charts</a>
+    <button type="button" popovertarget="more" data-pages="trackers backup">More</button>
+  </nav>
+  <div id="more" popover>
+    <a href="#/trackers">Trackers</a>
+    <a href="#/backup">Backup</a>
+  </div>
 
   <p id="message" role="status" aria-live="polite"></p>
 </body>

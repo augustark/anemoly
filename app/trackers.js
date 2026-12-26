@@ -56,13 +56,22 @@ const atNoon = (date, dayOffset = 0) => {
 
 export const shiftDay = (date, days) => localDate(atNoon(date, days));
 
+const weekdayDate = (date) => {
+  const format = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  const parts = Object.fromEntries(format.formatToParts(atNoon(date)).map(({ type, value }) => [type, value]));
+  return `${parts.weekday} ${parts.day} ${parts.month}`;
+};
+
 export function dayLabel(date, today) {
   if (date === today) return 'Today';
   if (date === shiftDay(today, -1)) return 'Yesterday';
-  const format = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
-  const parts = Object.fromEntries(format.formatToParts(atNoon(date)).map(({ type, value }) => [type, value]));
   const year = date.slice(0, 4) === today.slice(0, 4) ? '' : ` ${date.slice(0, 4)}`;
-  return `${parts.weekday} ${parts.day} ${parts.month}${year}`;
+  return `${weekdayDate(date)}${year}`;
+}
+
+export function dayHeading(date, today) {
+  const label = dayLabel(date, today);
+  return ['Today', 'Yesterday'].includes(label) ? `${label}, ${weekdayDate(date)}` : label;
 }
 
 const DECIMAL_COMMA = /^(\d*),(\d{1,2})$/;

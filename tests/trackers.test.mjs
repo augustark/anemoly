@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TRACKERS, AMOUNT_RULES, localDate, shiftDay, dayLabel, parseNumber, sumMoney, stepValue, toggleOption,
+  TRACKERS, AMOUNT_RULES, localDate, shiftDay, dayLabel, dayHeading, parseNumber, sumMoney, stepValue, toggleOption,
 } from '../app/trackers.js';
 
 process.env.TZ = 'Europe/London';
@@ -29,6 +29,12 @@ test('day label', () => {
   assert.equal(dayLabel('2026-12-31', '2027-01-01'), 'Yesterday');
   assert.equal(dayLabel('2026-12-24', '2026-12-26'), 'Thu 24 Dec');
   assert.equal(dayLabel('2026-12-24', '2027-01-05'), 'Thu 24 Dec 2026');
+});
+
+test('day heading dates today and yesterday', () => {
+  assert.equal(dayHeading('2027-01-01', '2027-01-01'), 'Today, Fri 1 Jan');
+  assert.equal(dayHeading('2026-12-31', '2027-01-01'), 'Yesterday, Thu 31 Dec');
+  assert.equal(dayHeading('2026-12-24', '2027-01-01'), 'Thu 24 Dec 2026');
 });
 
 test('number parsing', () => {
