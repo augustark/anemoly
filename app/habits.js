@@ -1,4 +1,4 @@
-import { TRACKERS, localDate, shiftDay } from './trackers.js';
+import { TRACKERS, DAY_DETAILS, localDate, shiftDay } from './trackers.js';
 import { weekdayOf } from './workout.js';
 import { PAST_WEEKS, readingsOf } from './facts.js';
 
@@ -7,7 +7,7 @@ export const HABITS = TRACKERS.find(({ id }) => id === 'custom-habit');
 export const FIRST_HABIT_ID = HABITS.id;
 export const HABIT = { id: 'habit', label: 'Habit', type: 'habit', multiple: true };
 export const HABIT_DONE = { id: 'habit-done', label: 'Habit day', type: 'habitDone', multiple: true };
-export const HABIT_SOURCES = [HABIT.id, HABIT_DONE.id, FIRST_HABIT_ID];
+export const HABIT_SOURCES = [HABIT.id, HABIT_DONE.id, FIRST_HABIT_ID, DAY_DETAILS.id];
 export const HABIT_NAME_LIMIT = 40;
 export const REMOVED_HABIT = 'Removed habit';
 
@@ -28,6 +28,8 @@ export const isHabitWatch = (id) => id.startsWith(WATCH_PREFIX) && isHabitId(id.
 const liveOf = (records, trackerId) => records.filter((record) => record.trackerId === trackerId && !record.deleted);
 
 const removed = (record) => ({ ...record, value: null, deleted: true });
+
+const detailsOf = (records, habitId) => liveOf(records, DAY_DETAILS.id).filter(({ value }) => value.of === habitId);
 
 // Until it is renamed, put away or removed, the first habit has no record of its own.
 function unrecordedFirst(records, settings, watched, today) {
@@ -112,7 +114,7 @@ export function planRemoveHabit(records, settings, id, today) {
   const days = id === FIRST_HABIT_ID
     ? liveOf(records, FIRST_HABIT_ID)
     : liveOf(records, HABIT_DONE.id).filter(({ value }) => value.habit === id);
-  return { writes: [habitRecord(habit), ...days].map(removed) };
+  return { writes: [habitRecord(habit), ...days, ...detailsOf(records, id)].map(removed) };
 }
 
 export function planTapHabit(records, settings, id, date, today) {
@@ -121,5 +123,6 @@ export function planTapHabit(records, settings, id, date, today) {
     ? { id: `${date}/${id}`, trackerId: id, date, value: true }
     : { id: habitDoneId(date, id), trackerId: HABIT_DONE.id, date, value: { habit: id } };
   const tapped = records.find((record) => record.id === day.id && !record.deleted);
-  return { writes: [tapped ? removed(tapped) : day] };
+  const details = detailsOf(records, id).filter((record) => record.date === date);
+  return { writes: [tapped ? removed(tapped) : day, ...details.map(removed)] };
 }

@@ -1,5 +1,5 @@
-import { TRACKERS, DAY_TAG, AMOUNT_RULES, numberError, localDate, shiftDay } from './trackers.js';
-import { REPEATS, DUE_NAME_LIMIT, daysUntil, fullDate } from './due.js';
+import { TRACKERS, DAY_TAG, DAY_DETAILS, AMOUNT_RULES, numberError, localDate, shiftDay } from './trackers.js';
+import { REPEATS, DUE_NAME_LIMIT, DUE_NOTE_LIMIT, daysUntil, fullDate } from './due.js';
 import { DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES } from './decisions.js';
 import {
   EXERCISE, WORKOUT, PLAN, PROGRAM, PROGRAM_NAME_LIMIT, PROGRAM_PLAN_LIMIT, PROGRAM_WEEKS_RULES, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
@@ -24,6 +24,7 @@ import {
 import {
   ROUTINE, ROUTINE_DAY, ROUTINE_NAME_LIMIT, STEP_LIMIT, STEP_TEXT_LIMIT, STEP_KINDS, STEP_TRACKERS, routineDayId,
 } from './routines.js';
+import { TIMED, DAY_NOTE_LIMIT, MINUTE_RULES, isDetailTarget, dayDetailsId } from './daydetails.js';
 import { MEASUREMENT, MEASURED_PARTS, PART_KEYS, measurementId, lengthRules } from './measurements.js';
 
 export const APP = 'anemoly';
@@ -40,7 +41,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -341,6 +342,15 @@ const valueReaders = {
     ensure(note === undefined || (isText(note) && note.length <= FEELING_NOTE_LIMIT));
     return { ...(reasons && { reasons: [...reasons] }), ...(note !== undefined && { note }) };
   },
+  dayDetails(value, tracker, { id, date }) {
+    ensure(isObject(value));
+    const { of, minutes, note } = value;
+    ensure(isDetailTarget(of) && id === dayDetailsId(date, of));
+    ensure(minutes !== undefined || note !== undefined);
+    ensure(minutes === undefined || (TIMED.includes(of) && isNumberFor(minutes, MINUTE_RULES)));
+    ensure(note === undefined || isTrimmed(note, DAY_NOTE_LIMIT));
+    return { of, ...(minutes !== undefined && { minutes }), ...(note !== undefined && { note }) };
+  },
   category(value, tracker, { id }) {
     ensure(isObject(value));
     const { key, name } = value;
@@ -415,7 +425,7 @@ const valueReaders = {
   },
   due(value, tracker) {
     ensure(isObject(value));
-    const { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, people } = value;
+    const { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, people, note, cost } = value;
     ensure(isText(name) && name.length <= DUE_NAME_LIMIT);
     ensure(repeat === undefined || Object.hasOwn(REPEATS, repeat));
     ensure(repeatDay === undefined || (Number.isInteger(repeatDay) && repeatDay >= 1 && repeatDay <= 31));
@@ -425,7 +435,12 @@ const valueReaders = {
     ensure(paid === undefined || (doneOn !== undefined && isNumberFor(paid, AMOUNT_RULES)));
     ensure(skipped === undefined || (skipped === true && doneOn !== undefined && paid === undefined));
     ensure(people === undefined || tracker.hasPeople);
-    const known = { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, people: people === undefined ? undefined : readPeople(people) };
+    ensure(note === undefined || (tracker.hasNote && isTrimmed(note, DUE_NOTE_LIMIT)));
+    ensure(cost === undefined || (tracker.hasCost && doneOn !== undefined && isNumberFor(cost, AMOUNT_RULES)));
+    const known = {
+      name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, note, cost,
+      people: people === undefined ? undefined : readPeople(people),
+    };
     return Object.fromEntries(Object.entries(known).filter(([, field]) => field !== undefined));
   },
 };

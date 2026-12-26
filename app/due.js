@@ -9,6 +9,7 @@ export const REPEATS = {
   year: { months: 12 },
 };
 export const DUE_NAME_LIMIT = 80;
+export const DUE_NOTE_LIMIT = 500;
 
 const dayOfMonth = (date) => Number(date.slice(8));
 
@@ -41,12 +42,13 @@ export const isClose = (days, lead) => days <= lead;
 
 export const isOpen = (record) => Boolean(record && !record.deleted && !record.value.doneOn);
 
-export function dueValue({ name, repeat, amount, people }, date, previous) {
+export function dueValue({ name, repeat, amount, people, note }, date, previous) {
   const value = { name };
   if (repeat) value.repeat = repeat;
   if (REPEATS[repeat]?.months) value.repeatDay = (previous?.date === date && previous.value.repeatDay) || dayOfMonth(date);
   if (amount != null) value.amount = amount;
   if (people?.length) value.people = people;
+  if (note) value.note = note;
   return value;
 }
 
@@ -54,34 +56,64 @@ export const paidAmount = ({ paid, amount }) => paid ?? amount;
 
 export const isPayment = ({ doneOn, skipped }) => Boolean(doneOn) && !skipped;
 
-export function planDone(record, tracker, today, nextId, { paid, skipped } = {}) {
+// The fixed id is the only link between a done record and what it added to Spending.
+export const costId = (id) => `cost-${id}`;
+
+// An entry still there keeps the category it has.
+function planCost(id, tracker, date, cost, spend, entry) {
+  const live = entry && !entry.deleted;
+  if (spend && cost != null) {
+    const category = live ? entry.value.category : tracker.costCategory;
+    return [{ id: costId(id), trackerId: 'spending', date, value: { amount: cost, category } }];
+  }
+  return live ? [{ ...entry, value: null, deleted: true }] : [];
+}
+
+export function planCorrection(record, tracker, { note, cost, spend }, entry) {
+  if (!record || record.deleted || !record.value.doneOn) return [];
+  const { note: oldNote, cost: oldCost, ...value } = record.value;
+  return [
+    { ...record, value: { ...value, ...(note && { note }), ...(cost != null && { cost }) } },
+    ...planCost(record.id, tracker, value.doneOn, cost, spend, entry),
+  ];
+}
+
+// A note left undefined, as by one tap, keeps the open one.
+export function planDone(record, tracker, today, nextId, { paid, skipped, note, cost, spend } = {}, entry) {
   if (!isOpen(record) || tracker.yearly) return [];
   const { name, amount } = record.value;
   const repeat = tracker.noRepeat ? undefined : record.value.repeat;
   if (skipped && !repeat) return [];
+  const { note: openNote, ...open } = record.value;
+  const keptNote = note ?? openNote;
   const done = {
-    ...record.value,
+    ...open,
+    ...(keptNote && { note: keptNote }),
+    ...(cost != null && { cost }),
     doneOn: today,
     ...(skipped && { skipped }),
     ...(paid != null && paid !== amount && { paid }),
   };
-  if (!repeat) return [{ ...record, value: done }];
+  const spent = spend ? planCost(record.id, tracker, today, cost, spend, entry) : [];
+  if (!repeat) return [{ ...record, value: done }, ...spent];
   const { date, repeatDay } = nextOccurrence(record, tracker, today);
   const value = { name, repeat, ...(repeatDay && { repeatDay }), ...(amount != null && { amount }) };
   return [
     { ...record, value: { ...done, nextId } },
     { id: nextId, trackerId: record.trackerId, date, value },
+    ...spent,
   ];
 }
 
 export const canUndo = (record, next, today) =>
   Boolean(record && !record.deleted && record.value.doneOn === today && !next?.value?.doneOn);
 
-export function planUndo(record, next, today) {
+export function planUndo(record, next, today, entry) {
   if (!canUndo(record, next, today)) return [];
-  const { doneOn, nextId, paid, skipped, ...value } = record.value;
+  const { doneOn, nextId, paid, skipped, cost, ...value } = record.value;
   const writes = [{ ...record, value }];
   if (next && !next.deleted && next.trackerId === record.trackerId) writes.push({ ...next, value: null, deleted: true });
+  if (entry && !entry.deleted) writes.push({ ...entry, value: null, deleted: true });
   return writes;
 }
 
@@ -138,6 +170,17 @@ export function pastStatement(value) {
   const amount = paidAmount(value);
   const outcome = value.skipped ? 'skipped' : amount == null ? 'no amount' : formatAmount(amount);
   return `${fullDate(value.doneOn)}, ${outcome}`;
+}
+
+// One per item, a repeat chain counting as one: its latest done time, and the ones before it.
+export function lastDone(records, tracker) {
+  const own = records.filter((record) => record.trackerId === tracker.id && !record.deleted);
+  const byId = new Map(own.map((record) => [record.id, record]));
+  return own
+    .filter(({ value }) => value.doneOn && !byId.get(value.nextId)?.value.doneOn)
+    .map((record) => ({ record, earlier: pastOccurrences(own, record) }))
+    .sort((a, b) => b.record.value.doneOn.localeCompare(a.record.value.doneOn)
+      || a.record.value.name.localeCompare(b.record.value.name));
 }
 
 export function openItems(records, tracker, today) {

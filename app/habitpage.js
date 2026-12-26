@@ -3,6 +3,7 @@ import { WEEKDAYS } from './workout.js';
 import {
   HABITS, HABIT_NAME_LIMIT, habitList, habitDays, doneOn, dayHabits, fourWeeks,
 } from './habits.js';
+import { habitNotes, saveDayDetails } from './daypanel.js';
 import { habitRecords, saveHabit, putHabitAway, removeHabit, tapHabit } from './habitactions.js';
 import { ROUTINE_SOURCES, routineList, routineDays, runHash } from './routines.js';
 import { routinesView, runView, editView } from './routinepage.js';
@@ -159,7 +160,10 @@ function historyView(refresh, monthCalendar) {
     saveChange(() => tapHabit(id, date), refresh);
   });
   const routines = el('div', {});
-  const day = el('div', {}, title, tapsBlock(taps), routines);
+  const notesHost = el('div', {});
+  let notes;
+  let notesDate;
+  const day = el('div', {}, title, tapsBlock(taps), notesHost, routines);
   const element = el('div', {});
 
   function showDay(date) {
@@ -167,7 +171,14 @@ function historyView(refresh, monthCalendar) {
     day.hidden = !date;
     if (!date) return;
     title.textContent = dayLabel(date, localDate());
-    taps.show(data.habits, doneOn(data.records, date));
+    const done = doneOn(data.records, date);
+    taps.show(data.habits, done);
+    if (date !== notesDate) {
+      notesDate = date;
+      notes = habitNotes(date, (of, patch) => saveChange(() => saveDayDetails(of, date, patch), refresh));
+      notesHost.replaceChildren(notes.element);
+    }
+    notes.show(data.habits.filter(({ id }) => done.has(id)), data.records);
     const today = localDate();
     routines.replaceChildren(
       ...(routineDays(data.routineRecords, today).get(date) ?? []).flatMap(({ name, texts }) => [

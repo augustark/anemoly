@@ -1,5 +1,6 @@
 import { BALANCE, BALANCE_AMOUNT, withTotals } from './balances.js';
 import { UNITS, inShownUnit, restoredUnits } from './units.js';
+import { costId } from './due.js';
 
 const DATABASE = 'anemoly';
 const VERSION = 2;
@@ -181,17 +182,19 @@ export async function changeTrackers(trackerIds, plan) {
 
 export const changeTracker = (trackerId, plan) => changeTrackers([trackerId], plan);
 
-// The record and the one it links to are read and written in one transaction, so a double tap cannot act twice.
+// The record, the one it links to and its cost in Spending are read and written in one transaction, so a double tap cannot act twice.
 export async function changeLinked(id, plan) {
   const transaction = (await open()).transaction('entries', 'readwrite');
   const done = committed(transaction);
   const records = transaction.objectStore('entries');
   const lookup = records.get(id);
-  lookup.onsuccess = () => {
+  const cost = records.get(costId(id));
+  // Requests succeed in the order made, so the record is here too.
+  cost.onsuccess = () => {
     const record = lookup.result;
     const write = (linked) => {
       const editedAt = new Date().toISOString();
-      for (const change of plan(record, linked)) records.put({ ...change, editedAt });
+      for (const change of plan(record, linked, cost.result)) records.put({ ...change, editedAt });
     };
     const linkedId = record?.value?.nextId;
     if (!linkedId) return write();

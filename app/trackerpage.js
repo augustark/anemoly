@@ -1,4 +1,4 @@
-import { TRACKERS, localDate, dayLabel } from './trackers.js';
+import { TRACKERS, DAY_DETAILS, localDate, dayLabel } from './trackers.js';
 import { monthStart } from './due.js';
 import { WEEKDAYS, weekdaysText } from './workout.js';
 import { readingsByDate } from './conditions.js';
@@ -7,6 +7,10 @@ import {
   readingsOf, monthCounts, optionCounts, lastDate, usualWeekdays, usualValue, usualByWeekday, weekTotals,
   recentDates,
 } from './facts.js';
+import { NOTED, detailsOn, minuteSums } from './daydetails.js';
+import { detailFields, saveDayDetails } from './daypanel.js';
+import { JOURNAL_PAGES } from './journalpage.js';
+import { saveChange } from './fastingpage.js';
 import { byId, el, button, enqueue, factList, note, replaceHash, table, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
 import { entriesOfTrackers } from './store.js';
 import { TRAINING_PAGES } from './trainingpage.js';
@@ -20,6 +24,7 @@ import { FEELINGS } from './feelings.js';
 import { MONEY_PAGES } from './moneypage.js';
 import { peoplePages } from './peoplepage.js';
 import { habitPages } from './habitpage.js';
+import { DUE_PAGE_IDS, dueTrackerPages } from './duepage.js';
 import { HABITS } from './habits.js';
 import { PEOPLE_TRACKERS } from './people.js';
 
@@ -47,7 +52,10 @@ const NAMED_PAGES = {
     trackerIds: PEOPLE_TRACKERS.map(({ id }) => id),
     ...peoplePages({ monthCalendar: calendar, optionTable }),
   },
+  journal: { title: 'Journal', trackerIds: ['journal'], ...JOURNAL_PAGES },
   habits: { title: 'Habits', trackerIds: [HABITS.id], ...habitPages({ monthCalendar: calendar, dateFacts }) },
+  ...Object.fromEntries(TRACKERS.filter(({ id }) => DUE_PAGE_IDS.includes(id))
+    .map((tracker) => [tracker.id, { title: tracker.label, trackerIds: [tracker.id], ...dueTrackerPages(tracker) }])),
 };
 // Page links that depend on switches start as they were last seen, so moving between pages does not move them.
 const linksInUse = new Set();
@@ -137,6 +145,55 @@ function simplePage(tracker, readings, today) {
   ];
 }
 
+// A simple page whose picked day also shows, and takes, its minutes and note.
+async function notedPage(tracker, host) {
+  const load = () => entriesOfTrackers([tracker.id, DAY_DETAILS.id]);
+  let records = await load();
+  const today = localDate();
+  const readings = readingsOf(records, tracker.id, today);
+  const editor = el('div', {});
+  const facts = el('div', {});
+  let shown = null;
+  let editorDate;
+  let fields;
+
+  function showDay() {
+    if (!shown || !readings.has(shown)) {
+      editorDate = undefined;
+      return editor.replaceChildren();
+    }
+    if (shown !== editorDate) {
+      const date = shown;
+      editorDate = date;
+      fields = detailFields({ of: tracker.id, name: tracker.label },
+        (patch) => saveChange(() => saveDayDetails(tracker.id, date, patch), refresh));
+      editor.replaceChildren(fields.element);
+    }
+    fields.show(detailsOn(records, shown, tracker.id) ?? {});
+  }
+
+  function showFacts() {
+    const sums = minuteSums(records, tracker.id, readings, today);
+    facts.replaceChildren(factList([
+      ...dateFacts(tracker, readings, today),
+      ...(sums ? [['Minutes this month', `${sums.thisMonth} min`], ['Minutes last month', `${sums.lastMonth} min`]] : []),
+    ]));
+  }
+
+  async function refresh() {
+    records = await load();
+    showDay();
+    showFacts();
+  }
+
+  const days = calendar(tracker, readings, today, undefined, (date) => {
+    shown = date;
+    showDay();
+  });
+  showFacts();
+  host.replaceChildren(...days, editor, facts);
+}
+
 function hoursPage(tracker, readings, today) {
   const { thisWeek, lastWeek } = weekTotals(readings, today);
   const hours = (total) => (total === null ? 'No readings' : measured(total, tracker.unit));
@@ -187,10 +244,11 @@ function frame(tracker, backHash, links = []) {
 function showTrackerPage(tracker) {
   const host = frame(tracker, '#/');
   return enqueue(async () => {
+    byId('tracker-title').textContent = tracker.label;
+    if (NOTED.includes(tracker.id)) return notedPage(tracker, host);
     const records = await entriesOfTrackers([tracker.id]);
     const today = localDate();
     const page = tracker.id === HOURS_PAGE ? hoursPage : simplePage;
-    byId('tracker-title').textContent = tracker.label;
     host.replaceChildren(...page(tracker, readingsOf(records, tracker.id, today), today));
   }, LOAD_FAILED);
 }
@@ -198,7 +256,7 @@ function showTrackerPage(tracker) {
 // An item page has no page links: switching from it would leave its list behind it in the history.
 function showNamedPage(tracker, { pages, load }, page, itemId) {
   const tabs = pages.filter(({ view }) => view);
-  const links = itemId === undefined ? tabs.map((other) => pageLink(tracker, other, page.path)) : [];
+  const links = itemId === undefined && tabs.length > 1 ? tabs.map((other) => pageLink(tracker, other, page.path)) : [];
   const host = frame(tracker, itemId === undefined ? '#/' : pageHash(tracker, page.backPath ?? page.path), links);
   const showLinksInUse = (data) => links.forEach((link, index) => {
     const { inUse } = tabs[index];

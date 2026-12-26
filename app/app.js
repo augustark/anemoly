@@ -1,5 +1,5 @@
 import {
-  TRACKERS, DAY_TAG, AMOUNT_RULES, localDate, shiftDay, dayHeading, parseNumber,
+  TRACKERS, DAY_TAG, DAY_DETAILS, AMOUNT_RULES, localDate, shiftDay, dayHeading, parseNumber,
   sumMoney, formatAmount, stepValue, toggleOption, amountOf,
 } from './trackers.js';
 import {
@@ -16,7 +16,7 @@ import { UNITS, preferenceOf, shownWeight, savedWeight } from './units.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
 import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalComparison } from './balances.js';
 import { byId, el, button, say, enqueue, isOn, replaceHash, isRepeatTap } from './ui.js';
-import { dueBlock } from './duepage.js';
+import { dueBlock, DUE_PAGE_IDS } from './duepage.js';
 import { showCalendarPage } from './calendarpage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
@@ -26,6 +26,8 @@ import { trackerName, trackerPageFor } from './trackerpage.js';
 import { DECISION } from './decisions.js';
 import { FEELINGS, planClearing, reasonChoices } from './feelings.js';
 import { addDetails } from './feelingpanel.js';
+import { NOTED, planDayReading, isDetailOf } from './daydetails.js';
+import { addDayDetails, habitNotesFold, saveDayDetails } from './daypanel.js';
 import { PERSON, PEOPLE_DETAILS, planClearingGroups } from './people.js';
 import { setPeople } from './peoplepicker.js';
 import { addNames } from './namespanel.js';
@@ -89,11 +91,15 @@ async function saveReading(tracker, date, value) {
   if (value === null && tracker.namesId) {
     return changeTracker(PEOPLE_DETAILS.id, (records) => planClearingGroups(tracker, date, records));
   }
+  if (NOTED.includes(tracker.id)) {
+    return changeTracker(DAY_DETAILS.id, (records) => planDayReading(tracker, date, value, records));
+  }
   return saveValue(tracker, date, value);
 }
 
 const ownEntries = (entries, tracker) =>
-  entries.filter(({ trackerId }) => [tracker.id, tracker.timesId, tracker.detailsId, tracker.namesId].includes(trackerId));
+  entries.filter((entry) => [tracker.id, tracker.timesId, tracker.detailsId, tracker.namesId].includes(entry.trackerId)
+    || isDetailOf(entry, tracker));
 
 // The date is bound when the control is built, so a late event can never land on another day.
 function commit(control, tracker, date, write) {
@@ -123,7 +129,7 @@ function group(tracker, ...children) {
 function toggles(tracker, date, labels, isPressed, nextValue) {
   const control = {
     show(entries) {
-      const value = entries[0]?.value;
+      const value = entries.find(({ trackerId }) => trackerId === tracker.id)?.value;
       for (const node of buttons) node.setAttribute('aria-pressed', String(isPressed(value, node.textContent)));
     },
   };
@@ -302,15 +308,17 @@ function sessionControl(tracker, date, projects) {
 function habitControl(tracker, date, habits, routines) {
   let offered;
   const taps = habitTaps((id) => commit(control, tracker, date, () => tapHabit(id, date)));
+  const notes = habitNotesFold(date, (of, patch) => commit(control, tracker, date, () => saveDayDetails(of, date, patch)));
   const control = {
     element: group(tracker, ...routinesOn(routines, date).map(({ id, name }) => el('a', {
       className: 'workout-link routine-link', href: runHash(id, date), 'aria-label': `Routine: ${name}`,
-    }, name)), taps.element),
+    }, name)), taps.element, notes.element),
     show(entries) {
       const done = doneOn(entries, date);
       // Chosen once, so a put away habit can be tapped back on without its button moving.
       offered ??= dayHabits(habits, done);
       taps.show(offered, done);
+      notes.show(habits.filter(({ id }) => done.has(id)), entries);
     },
   };
   return control;
@@ -478,7 +486,7 @@ function monthlyControl(tracker, month) {
   };
 }
 
-function summaries(date, shown) {
+function summaries(date, shown, redrawSpending) {
   const month = monthStart(date);
   const dueTrackers = date === localDate() ? shown.filter(({ type }) => type === 'due') : [];
   const due = dueTrackers.length ? dueBlock(dueTrackers) : null;
@@ -492,6 +500,8 @@ function summaries(date, shown) {
   async function refresh() {
     const records = await entriesOfTrackers([...new Set(needed)]);
     due?.show(records, refresh);
+    // Undoing a done mark can take its cost out of the day's Spending list.
+    if (dueTrackers.some(({ hasCost }) => hasCost)) await redrawSpending?.();
     revisit?.show(records);
     for (const control of monthly) control.summarise(records);
   }
@@ -555,6 +565,7 @@ function showDay() {
       setPeople(await entriesOfTrackers([PERSON.id]));
       const habits = habitList(await habitRecords(), settings);
       const routines = routineList(await entriesOfTrackers([ROUTINE.id]));
+      let redrawSpending;
       const elements = logged.map((tracker) => {
         const build = timedControls[tracker.id] ?? controls[tracker.type];
         let control;
@@ -563,7 +574,11 @@ function showDay() {
         else control = build(tracker, date, projects);
         if (tracker.detailsId) addDetails(control, tracker, date, reasons, commit);
         if (tracker.namesId) addNames(control, tracker, date, commit);
+        if (NOTED.includes(tracker.id)) addDayDetails(control, tracker, date, commit);
         control.show(ownEntries(entries, tracker));
+        if (tracker.id === 'spending') {
+          redrawSpending = async () => control.show(ownEntries(await entriesOn(date), tracker));
+        }
         return control.element;
       });
       const training = logged.findIndex(({ id }) => id === 'training');
@@ -573,7 +588,7 @@ function showDay() {
       if (!shown.length) {
         elements.unshift(el('p', { className: 'empty' }, 'All trackers are off. ', el('a', { href: TRACKERS_HASH }, 'Choose trackers')));
       }
-      const view = summaries(date, shown);
+      const view = summaries(date, shown, redrawSpending);
       const reminder = backupReminder(date);
       if (reminder) elements.unshift(reminder);
       if (view.revisit) elements.unshift(view.revisit.element);
@@ -631,7 +646,9 @@ function trackerRow(tracker, settings) {
     }, SETTING_FAILED);
   };
   const row = el('li', {}, el('label', { className: 'switch-row' }, name, toggle));
-  if (tracker.id === HABITS.id) row.append(el('a', { href: '#/tracker/habits' }, 'Habits page'));
+  if (tracker.id === HABITS.id || DUE_PAGE_IDS.includes(tracker.id)) {
+    row.append(el('a', { href: `#/tracker/${tracker.id === HABITS.id ? 'habits' : tracker.id}` }, `${tracker.label} page`));
+  }
   return row;
 }
 

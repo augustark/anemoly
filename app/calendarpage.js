@@ -14,6 +14,7 @@ import {
   EVENT, EVENT_NAME_LIMIT, EARLIEST_EVENT_DATE, eventValue, eventProblem, eventDetail,
 } from './events.js';
 import { PERSON, PEOPLE_DETAILS, personList, withText } from './people.js';
+import { CATEGORY } from './categories.js';
 import { peopleFold, showPeople } from './peoplepicker.js';
 
 const LOAD_FAILED = "Couldn't open your calendar. Close the app and open it again.";
@@ -221,7 +222,8 @@ function calendarView(trackers, settings) {
 
   async function refresh() {
     records = await entriesOfTrackers(
-      [...trackers.map(({ id }) => id), WORKOUT.id, PLAN.id, PROGRAM.id, DECISION.id, EVENT.id, PERSON.id, PEOPLE_DETAILS.id]);
+      [...trackers.map(({ id }) => id), WORKOUT.id, PLAN.id, PROGRAM.id, DECISION.id, EVENT.id, PERSON.id, PEOPLE_DETAILS.id,
+        CATEGORY.id, 'spending']);
     showPeople(element, records);
     render();
     for (const section of sections) section.show(records);

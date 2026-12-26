@@ -136,8 +136,10 @@ export const isOn = (tracker, settings) => settings.get(tracker.id)?.on ?? Boole
 
 // Rows whose signature is unchanged are left in place, so focus and half-made edits survive.
 export function reconcile(list, items, fallback) {
-  const focusedRow = [...list.children].find((row) => row.contains(document.activeElement));
-  const focusedIndex = [...list.children].indexOf(focusedRow);
+  // Month headings hold nothing to focus, so they are not counted.
+  const focusable = () => [...list.children].filter((row) => !row.classList.contains('month-head'));
+  const focusedRow = focusable().find((row) => row.contains(document.activeElement));
+  const focusedIndex = focusable().indexOf(focusedRow);
   const wanted = new Map(items.map((item) => [item.key, item]));
   for (const row of [...list.children]) {
     if (wanted.get(row.dataset.key)?.signature !== row.dataset.signature) row.remove();
@@ -152,8 +154,8 @@ export function reconcile(list, items, fallback) {
     if (list.children[index] !== row) list.insertBefore(row, list.children[index] ?? null);
   });
   if (!focusedRow || list.contains(document.activeElement)) return;
-  const successor = [...list.children].find((row) => row.dataset.key === focusedRow.dataset.key)
-    ?? list.children[Math.min(focusedIndex, list.children.length - 1)];
+  const successor = focusable().find((row) => row.dataset.key === focusedRow.dataset.key)
+    ?? focusable()[Math.min(focusedIndex, focusable().length - 1)];
   (successor?.querySelector('button') ?? fallback).focus({ preventScroll: true });
 }
 

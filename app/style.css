@@ -118,6 +118,9 @@ button[aria-pressed="true"] {
 .inline > .add-form { margin-top: 0.25rem; }
 .inline > .workout-link { flex: 1 1 8rem; justify-content: flex-end; min-width: 0; margin: 0; overflow-wrap: anywhere; text-align: right; }
 
+.inline > .reasons { flex-basis: 100%; min-width: 0; }
+.search-row { display: flex; align-items: end; gap: 0.5rem; margin-top: 0.875rem; }
+.search-row .field { flex: 1; min-width: 0; }
 .reasons .add-form { margin-top: 0.375rem; }
 .reasons .field { margin-top: 0.375rem; }
 .reasons summary { overflow-wrap: anywhere; }
@@ -216,6 +219,8 @@ h2:focus:not(:focus-visible) { outline: none; }
 .due-items .past li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; min-height: var(--target); padding: 0; border: 0; }
 .past span { min-width: 0; }
 .past button { padding: 0 1rem; }
+.past li > .actions { flex: none; margin-top: 0; }
+.past .due-form { flex: 1; min-width: 0; }
 .latest { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 0.75rem; }
 .latest > * { min-width: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }

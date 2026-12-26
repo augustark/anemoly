@@ -19,7 +19,7 @@ export const TRACKERS = [
   { id: 'fasting', domain: 'Body', label: 'Fasting', type: 'done', timesId: 'fast-times' },
   { id: 'symptoms', domain: 'Body', label: 'Symptoms', type: 'multi', options: ['Headache', 'Fatigue', 'Pain', 'Stomach', 'Cold or flu', 'Allergy', 'Other'] },
   { id: 'medication', domain: 'Body', label: 'Medication', type: 'done', doneLabel: 'Taken' },
-  { id: 'checkups', domain: 'Body', label: 'Checkups', ...DUE, lead: 14 },
+  { id: 'checkups', domain: 'Body', label: 'Checkups', ...DUE, lead: 14, hasNote: true, hasCost: true, costCategory: 'Health' },
   { id: 'people', domain: 'People', label: 'Time with people', type: 'multi', options: ['Family', 'Friends', 'Partner', 'Community'], defaultOn: true, namesId: 'people-details' },
   { id: 'catch-ups', domain: 'People', label: 'Catch-ups', ...DUE, lead: 3, phrase: 'catchUp', hasPeople: true, noRepeat: true },
   { id: 'important-dates', domain: 'People', label: 'Important dates', ...DUE, lead: 7, phrase: 'anniversary', yearly: true, hasPeople: true },
@@ -32,7 +32,7 @@ export const TRACKERS = [
   { id: 'savings', domain: 'Work and Money', label: 'Savings', ...MONTHLY },
   { id: 'investments', domain: 'Work and Money', label: 'Investments', ...MONTHLY },
   { id: 'cleaning', domain: 'Environment', label: 'Cleaning', ...DUE, lead: 1 },
-  { id: 'home-maintenance', domain: 'Environment', label: 'Home maintenance', ...DUE, lead: 7 },
+  { id: 'home-maintenance', domain: 'Environment', label: 'Home maintenance', ...DUE, lead: 7, hasNote: true, hasCost: true, costCategory: 'Home' },
   { id: 'expirations', domain: 'Environment', label: 'Expirations', ...DUE, lead: 14, phrase: 'expiry' },
   { id: 'spiritual', domain: 'Meaning', label: 'Spiritual practice', type: 'done' },
   { id: 'helping', domain: 'Meaning', label: 'Helping others', type: 'done' },
@@ -40,6 +40,8 @@ export const TRACKERS = [
   { id: 'learning', domain: 'Experience', label: 'Learning', unit: 'minutes', type: 'number', min: 0, integer: true, timesId: 'session' },
   { id: 'leisure', domain: 'Experience', label: 'Leisure', type: 'multi', options: ['Reading', 'Watching', 'Games', 'Music', 'Outdoors', 'Rest'] },
 ];
+
+export const DAY_DETAILS = { id: 'day-details', label: 'Day details', type: 'dayDetails', multiple: true };
 
 export const DAY_TAG = { id: 'day-tag', label: 'Day tag', type: 'choice', options: ['Travel', 'Sick', 'Deadline', 'Event'] };
 
