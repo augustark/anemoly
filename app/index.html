@@ -54,15 +54,26 @@
     <header>
       <a class="back" href="#/">Back</a>
       <h1 tabindex="-1">Backup</h1>
-      <p class="intro">The backup file holds all your readings, health and money included, and is not password protected. Keep it somewhere private, with a copy off the phone.</p>
+      <p class="intro">The backup file holds all your readings, health and money included. Without a password, anyone who has the file can read it. Keep it somewhere private, with a copy off the phone.</p>
     </header>
-    <div class="backup-action">
-      <button type="button" id="save-backup">Save backup file</button>
+    <form class="backup-action" id="save-form">
+      <label class="field">Password (optional)<input type="password" id="new-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <label class="field">Repeat password<input type="password" id="repeat-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <p>Without the password, a protected file can't be opened. Nobody can recover it, so keep the password somewhere safe.</p>
+      <label class="check"><input type="checkbox" id="show-passwords">Show passwords</label>
+      <button type="submit">Save backup file</button>
       <p id="last-backup"></p>
-    </div>
+    </form>
     <div class="backup-action">
       <button type="button" id="choose-restore">Restore from file</button>
       <input type="file" id="restore-file" accept=".json,application/json" hidden>
+      <form id="unlock-form" hidden>
+        <label class="field">Password for this file<input type="password" id="file-password" autocomplete="current-password" autocapitalize="off" spellcheck="false"></label>
+        <div class="actions">
+          <button type="submit">Restore</button>
+          <button type="button" id="cancel-restore">Cancel</button>
+        </div>
+      </form>
       <p>Restoring adds what is in the file. Where both have a reading, the most recently edited one is kept.</p>
     </div>
   </main>

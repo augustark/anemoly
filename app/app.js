@@ -4,6 +4,9 @@ import {
 } from './trackers.js';
 import { buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary } from './backup.js';
 import {
+  protect, unprotect, isProtected, canProtect, readJson, WRONG_PASSWORD, NEEDS_SECURE_CONNECTION,
+} from './protect.js';
+import {
   putEntry, putSetting, getEntry, entriesOn, latestValueBefore, getSettings, readEverything, mergeRecords,
   entriesOfTrackers, onUpgradeBlocked,
 } from './store.js';
@@ -33,11 +36,18 @@ const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
 const DAY_CHECK_MS = 20_000;
+const PASSWORD_MIN_LENGTH = 8;
 
 const dayTitle = byId('day-title');
 const datePicker = byId('date-picker');
 const nextDay = byId('next-day');
 const restoreFile = byId('restore-file');
+const saveForm = byId('save-form');
+const newPassword = byId('new-password');
+const repeatPassword = byId('repeat-password');
+const showPasswords = byId('show-passwords');
+const unlockForm = byId('unlock-form');
+const filePassword = byId('file-password');
 
 const state = { date: localDate(), followsToday: true };
 
@@ -396,24 +406,117 @@ function download(name, text) {
   setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
 }
 
-function saveBackup() {
-  say('');
-  enqueue(async () => {
-    const now = new Date();
-    download(backupFileName(now), JSON.stringify(buildBackup(await readEverything(), now)));
-    localStorage.setItem(LAST_BACKUP_KEY, now.toISOString());
-    showLastBackup();
-    say('Backup file sent to your downloads.');
-  }, EXPORT_FAILED);
+function revealNewPasswords() {
+  for (const input of [newPassword, repeatPassword]) input.type = showPasswords.checked ? 'text' : 'password';
 }
 
-function restore(file) {
+function clearNewPasswords() {
+  saveForm.reset();
+  revealNewPasswords();
+}
+
+function passwordProblem(password, repeated) {
+  if (!password && !repeated) return '';
+  if (password.length < PASSWORD_MIN_LENGTH) return `Use at least ${PASSWORD_MIN_LENGTH} characters.`;
+  if (password !== repeated) return "The passwords don't match.";
+  return canProtect() ? '' : NEEDS_SECURE_CONNECTION;
+}
+
+let savingBackup = false;
+
+async function saveBackup(event) {
+  event.preventDefault();
+  if (savingBackup) return;
+  const password = newPassword.value;
+  const problem = passwordProblem(password, repeatPassword.value);
+  if (problem) return say(problem);
+  savingBackup = true;
+  say(password ? 'Protecting the file…' : '');
+  try {
+    const now = new Date();
+    let text;
+    await enqueue(async () => {
+      text = JSON.stringify(buildBackup(await readEverything(), now));
+    }, EXPORT_FAILED);
+    if (text === undefined) return;
+    // Outside the queue: deriving the key is slow and must not hold up saving readings.
+    if (password) text = JSON.stringify(await protect(text, password));
+    download(backupFileName(now, Boolean(password)), text);
+    localStorage.setItem(LAST_BACKUP_KEY, now.toISOString());
+    showLastBackup();
+    clearNewPasswords();
+    say(password ? 'Protected backup file sent to your downloads.' : 'Backup file sent to your downloads.');
+  } catch (error) {
+    console.error(error);
+    say(EXPORT_FAILED);
+  } finally {
+    savingBackup = false;
+  }
+}
+
+const mergeBackup = (text) => enqueue(async () => {
+  const backup = parseBackup(text);
+  if (backup.error) return say(backup.error);
+  say(restoreSummary(await mergeRecords(backup, shouldRestore)));
+}, RESTORE_FAILED);
+
+let pendingRestore = null;
+
+function dropPendingRestore() {
+  pendingRestore = null;
+  unlockForm.reset();
+  unlockForm.hidden = true;
+}
+
+function closeUnlockForm() {
+  dropPendingRestore();
+  byId('choose-restore').focus();
+}
+
+async function restore(file) {
   say('');
-  enqueue(async () => {
-    const backup = parseBackup(await file.text());
-    if (backup.error) return say(backup.error);
-    say(restoreSummary(await mergeRecords(backup, shouldRestore)));
-  }, RESTORE_FAILED);
+  dropPendingRestore();
+  try {
+    const text = await file.text();
+    const parsed = readJson(text);
+    if (!isProtected(parsed)) return mergeBackup(text);
+    if (!canProtect()) return say(NEEDS_SECURE_CONNECTION);
+    if (location.hash !== BACKUP_HASH) return;
+    pendingRestore = { file: parsed, opening: false };
+    unlockForm.hidden = false;
+    filePassword.focus();
+  } catch (error) {
+    console.error(error);
+    say(RESTORE_FAILED);
+  }
+}
+
+async function unlock(event) {
+  event.preventDefault();
+  const pending = pendingRestore;
+  if (!pending || pending.opening) return;
+  pending.opening = true;
+  say('Opening the file…');
+  try {
+    const { text, error } = await unprotect(pending.file, filePassword.value);
+    // Cancelled, replaced or left while the key was being derived.
+    if (pending !== pendingRestore) return;
+    if (error === WRONG_PASSWORD) {
+      say(error);
+      filePassword.focus();
+      filePassword.select();
+      return;
+    }
+    closeUnlockForm();
+    if (error) return say(error);
+    say('');
+    mergeBackup(text);
+  } catch (error) {
+    console.error(error);
+    if (pending === pendingRestore) say(RESTORE_FAILED);
+  } finally {
+    pending.opening = false;
+  }
 }
 
 const pages = {
@@ -428,6 +531,8 @@ const pages = {
 
 function route() {
   const page = pages[location.hash];
+  clearNewPasswords();
+  dropPendingRestore();
   byId('daily').hidden = Boolean(page);
   for (const { id } of Object.values(pages)) byId(id).hidden = id !== page?.id;
   say('');
@@ -455,7 +560,13 @@ for (const link of document.querySelectorAll('.back')) {
     showRoutedPage();
   };
 }
-byId('save-backup').onclick = saveBackup;
+saveForm.onsubmit = saveBackup;
+showPasswords.onchange = revealNewPasswords;
+unlockForm.onsubmit = unlock;
+byId('cancel-restore').onclick = () => {
+  say('');
+  closeUnlockForm();
+};
 byId('choose-restore').onclick = () => restoreFile.click();
 restoreFile.onchange = () => {
   const [file] = restoreFile.files;

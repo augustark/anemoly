@@ -129,6 +129,8 @@ input[role="switch"]:checked::after { left: 1.875rem; background: var(--on-accen
 .backup-action button { padding: 0 1rem; }
 .backup-action p { margin: 0.5rem 0 0; color: var(--muted); }
 .backup-action p:empty { display: none; }
+.backup-action .field { margin-bottom: 0.5rem; }
+#unlock-form { margin-top: 0.75rem; }
 
 h2:focus:not(:focus-visible) { outline: none; }
 .due { border-bottom: 1px solid var(--hairline); padding-bottom: 0.5rem; }
@@ -166,8 +168,8 @@ summary { min-height: var(--target); padding: 0.625rem 0; cursor: pointer; }
 .answers li { padding: 0; border: 0; margin-top: 0.25rem; }
 .watch-picker { min-width: 0; margin: 0; padding: 0; border: 0; color: var(--muted); }
 .watch-picker legend { padding: 0; }
-.watch-picker label { display: flex; align-items: center; gap: 0.625rem; min-height: var(--target); color: var(--text); cursor: pointer; }
-.watch-picker input { flex: none; width: 1.25rem; height: 1.25rem; min-height: 0; margin: 0; accent-color: var(--accent); }
+.watch-picker label, .check { display: flex; align-items: center; gap: 0.625rem; min-height: var(--target); color: var(--text); cursor: pointer; }
+.watch-picker input, .check input { flex: none; width: 1.25rem; height: 1.25rem; min-height: 0; margin: 0; accent-color: var(--accent); }
 .watch-picker label:has(:disabled) { color: var(--muted); cursor: default; }
 
 .workout-link { margin-top: 0.375rem; color: var(--accent); }

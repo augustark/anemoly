@@ -6,7 +6,7 @@ import {
   WEIGHT_RULES,
 } from './workout.js';
 
-const APP = 'anemoly';
+export const APP = 'anemoly';
 const FORMAT = 1;
 const NOTE_LIMIT = 500;
 const NAME_LIMIT = 40;
@@ -24,7 +24,8 @@ for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN]) entryTracker
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
 
-export const backupFileName = (now = new Date()) => `anemoly-backup-${localDate(now)}.json`;
+export const backupFileName = (now = new Date(), isPasswordProtected = false) =>
+  `anemoly-backup-${localDate(now)}${isPasswordProtected ? '-protected' : ''}.json`;
 
 class Rejected extends Error {}
 
