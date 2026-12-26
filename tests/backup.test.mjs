@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary, NOT_A_BACKUP, DAMAGED, TOO_NEW,
+} from '../app/backup.js';
+import { parseNumber, TRACKERS } from '../app/trackers.js';
+
+const AT = '2026-12-26T10:00:00.000Z';
+const LATER = '2026-12-26T11:00:00.000Z';
+
+const reading = (trackerId, value, extra = {}) =>
+  ({ id: `2026-12-26/${trackerId}`, trackerId, date: '2026-12-26', value, editedAt: AT, ...extra });
+const file = (entries = [], settings = [], extra = {}) =>
+  JSON.stringify({ ...buildBackup({ entries, settings }), ...extra });
+const rejects = (text, message) => assert.deepEqual(parseBackup(text), { error: message }, text);
+
+test('round trip keeps every record, tombstones and timestamps included', () => {
+  const entries = [
+    reading('mood', 'Good'),
+    reading('people', ['Family', 'Friends']),
+    reading('training', true),
+    reading('sleep', 7.5),
+    reading('weight', null, { deleted: true }),
+    reading('day-tag', 'Travel'),
+    reading('spending', { amount: 12.5, category: 'Food' }, { id: 'a' }),
+    reading('income', 100, { id: 'b' }),
+    reading('journal', 'Quiet day', { id: 'c' }),
+  ];
+  const settings = [{ id: 'custom-habit', on: true, name: 'Stretch', editedAt: AT }, { id: 'mood', on: false, editedAt: AT }];
+  assert.deepEqual(parseBackup(file(entries, settings)), { entries, settings });
+});
+
+test('anything the number fields accept survives a restore', () => {
+  const weight = TRACKERS.find(({ id }) => id === 'weight');
+  for (const text of ['0.0000001', '1000000000000000000000', '72.35']) {
+    const { value } = parseNumber(text, weight);
+    assert.equal(parseBackup(file([reading('weight', value)])).error, undefined, text);
+  }
+});
+
+test('readings with an option that has since been renamed still restore', () => {
+  const entries = [
+    reading('mood', 'Ecstatic'),
+    reading('people', ['Neighbours']),
+    reading('spending', { amount: 5, category: 'Groceries' }, { id: 'a' }),
+  ];
+  assert.deepEqual(parseBackup(file(entries)).entries, entries);
+});
+
+test('unknown fields are dropped', () => {
+  const [entry] = parseBackup(file([reading('mood', 'Good', { extra: 1 })])).entries;
+  assert.deepEqual(entry, reading('mood', 'Good'));
+});
+
+test('files that are not ours, or newer', () => {
+  rejects('not json', NOT_A_BACKUP);
+  rejects('null', NOT_A_BACKUP);
+  rejects('[]', NOT_A_BACKUP);
+  rejects(file([], [], { app: 'other' }), NOT_A_BACKUP);
+  rejects(file([], [], { format: 2 }), TOO_NEW);
+  rejects(file([], [], { format: '1' }), DAMAGED);
+  rejects(file([reading('no-such-tracker', 1)]), TOO_NEW);
+  rejects(file([], [{ id: 'no-such-tracker', on: true, editedAt: AT }]), TOO_NEW);
+});
+
+test('damaged files', () => {
+  const damaged = [
+    reading('mood', 'Good', { id: '2026-02-30/mood', date: '2026-02-30' }),
+    reading('mood', 'Good', { id: '2026-12-25/mood' }),
+    reading('mood', 'Good', { editedAt: 'yesterday' }),
+    reading('mood', 3),
+    reading('people', []),
+    reading('people', ['Family', 'Family']),
+    reading('training', 'yes'),
+    reading('sleep', '7'),
+    reading('sleep', 25),
+    reading('water', 1.5),
+    reading('weight', 0),
+    reading('mood', null),
+    reading('mood', 'Good', { deleted: true }),
+    reading('mood', null, { deleted: 'yes' }),
+    reading('spending', 5, { id: 'a' }),
+    reading('spending', { amount: 1.005, category: 'Food' }, { id: 'a' }),
+    reading('income', -1, { id: 'a' }),
+    reading('journal', '  ', { id: 'a' }),
+    reading('journal', 'x'.repeat(501), { id: 'a' }),
+    reading('journal', 'x', { id: '2026-12-26/mood' }),
+    reading('mood', 'Good', { id: '' }),
+  ];
+  for (const entry of damaged) rejects(file([entry]), DAMAGED);
+  rejects(file([reading('mood', 'Good'), reading('mood', 'Low')]), DAMAGED);
+  rejects(file([null]), DAMAGED);
+  rejects(file([], [], { entries: {} }), DAMAGED);
+  rejects(file([], [{ id: 'mood', on: 1, editedAt: AT }]), DAMAGED);
+  rejects(file([], [{ id: 'custom-habit', name: 'x'.repeat(41), editedAt: AT }]), DAMAGED);
+  rejects(file([], [{ id: 'mood', editedAt: AT }, { id: 'mood', editedAt: AT }]), DAMAGED);
+});
+
+test('merge writes only absent or strictly later records', () => {
+  const incoming = { editedAt: AT };
+  assert.equal(shouldRestore(undefined, incoming), true);
+  assert.equal(shouldRestore({ editedAt: '2026-12-26T09:00:00.000Z' }, incoming), true);
+  assert.equal(shouldRestore({ editedAt: AT }, incoming), false);
+  assert.equal(shouldRestore({ editedAt: '2026-12-26T12:00:00+02:00' }, incoming), false);
+  assert.equal(shouldRestore({ editedAt: LATER }, incoming), false);
+});
+
+test('restore summary', () => {
+  const outcome = (store, incoming, local) => ({ store, incoming, local, written: shouldRestore(local, incoming) });
+  const live = { editedAt: AT };
+  const tombstone = { editedAt: LATER, deleted: true };
+  assert.equal(restoreSummary([]), 'Nothing new to restore.');
+  assert.equal(restoreSummary([outcome('entries', live, live)]), 'Nothing new to restore.');
+  assert.equal(restoreSummary([outcome('entries', live), outcome('entries', tombstone)]), 'Restored 1 reading.');
+  assert.equal(
+    restoreSummary([outcome('entries', live), outcome('entries', live), outcome('settings', live), outcome('entries', live, { editedAt: LATER })]),
+    'Restored 2 readings and 1 setting. 1 newer one on this device was kept.');
+  assert.equal(restoreSummary([outcome('entries', tombstone, live)]), 'Removed 1 reading deleted more recently in the backup.');
+});
+
+test('file name uses the local day', () => {
+  assert.equal(backupFileName(new Date(2026, 11, 26, 23, 59)), 'anemoly-backup-2026-12-26.json');
+});

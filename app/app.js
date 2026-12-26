@@ -1,0 +1,465 @@
+import {
+  TRACKERS, DAY_TAG, AMOUNT_RULES, localDate, shiftDay, dayLabel, parseNumber,
+  sumMoney, formatAmount, stepValue, toggleOption, amountOf,
+} from './trackers.js';
+import { buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary } from './backup.js';
+import {
+  putEntry, putSetting, getEntry, entriesOn, latestValueBefore, getSettings, readEverything, mergeRecords,
+  entriesOfTrackers, onUpgradeBlocked,
+} from './store.js';
+import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
+import { byId, el, button, say, enqueue, isOn, labelOf } from './ui.js';
+import { dueBlock, showDuePage } from './duepage.js';
+import { revisitBlock, showDecisionsPage } from './decisionspage.js';
+import { showChartsPage } from './chartspage.js';
+import { DECISION } from './decisions.js';
+
+const SAVE_FAILED = "Couldn't save that reading. Try again.";
+const SETTING_FAILED = "Couldn't save that setting. Try again.";
+const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
+const EXPORT_FAILED = "Couldn't make the backup file. Try again.";
+const RESTORE_FAILED = "Couldn't restore that file. Nothing was changed.";
+const TRACKERS_HASH = '#/trackers';
+const BACKUP_HASH = '#/backup';
+const DUE_HASH = '#/due';
+const DECISIONS_HASH = '#/decisions';
+const CHARTS_HASH = '#/charts';
+const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
+const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
+const DOWNLOAD_URL_LIFETIME_MS = 60_000;
+
+const dayTitle = byId('day-title');
+const datePicker = byId('date-picker');
+const nextDay = byId('next-day');
+const restoreFile = byId('restore-file');
+
+const state = { date: localDate(), followsToday: true, cameFromDaily: false };
+
+let refreshSummaries = async () => {};
+
+const readingId = (tracker, date) => `${date}/${tracker.id}`;
+
+async function saveReading(tracker, date, value) {
+  const id = readingId(tracker, date);
+  if (value !== null) return putEntry({ id, trackerId: tracker.id, date, value });
+  const existing = await getEntry(id);
+  if (existing && !existing.deleted) await putEntry({ ...existing, value: null, deleted: true });
+}
+
+const savedValue = async (tracker, date) => {
+  const entry = await getEntry(readingId(tracker, date));
+  return entry && !entry.deleted ? entry.value : null;
+};
+
+const ownEntries = (entries, tracker) => entries.filter((entry) => entry.trackerId === tracker.id);
+
+// The date is bound when the control is built, so a late event can never land on another day.
+function commit(control, tracker, date, write) {
+  return enqueue(async () => {
+    let failed = false;
+    try {
+      await write();
+      say('');
+    } catch (error) {
+      console.error(error);
+      say(SAVE_FAILED);
+      failed = true;
+    }
+    control.show(ownEntries(await entriesOn(date), tracker));
+    await refreshSummaries().catch((error) => {
+      console.error(error);
+      say(LOAD_FAILED);
+    });
+    return !failed;
+  }, SAVE_FAILED);
+}
+
+function group(label, ...children) {
+  return el('fieldset', { className: 'tracker' }, el('legend', {}, label), ...children);
+}
+
+function toggles(tracker, date, labels, isPressed, nextValue) {
+  const control = {
+    show(entries) {
+      const value = entries[0]?.value;
+      for (const node of buttons) node.setAttribute('aria-pressed', String(isPressed(value, node.textContent)));
+    },
+  };
+  const buttons = labels.map((label) =>
+    button(label, () => commit(control, tracker, date, async () =>
+      saveReading(tracker, date, nextValue(await savedValue(tracker, date), label))), { 'aria-pressed': 'false' }));
+  const longestLabel = Math.max(...labels.map((label) => label.length));
+  const row = el('div', { className: 'options' }, ...buttons);
+  row.style.setProperty('--option-width', `${longestLabel}ch`);
+  control.element = group(tracker.label, row);
+  return control;
+}
+
+function numberControl(tracker, date) {
+  const input = el('input', {
+    type: 'text',
+    inputMode: tracker.integer ? 'numeric' : 'decimal',
+    autocomplete: 'off',
+    'aria-label': tracker.unit ? `${tracker.label}, ${tracker.unit}` : tracker.label,
+  });
+  const control = {
+    show(entries) {
+      input.value = entries[0]?.value ?? '';
+    },
+  };
+  input.onchange = () => {
+    const { value, error } = parseNumber(input.value, tracker);
+    if (error) return say(`${tracker.label}: ${error}`);
+    commit(control, tracker, date, () => saveReading(tracker, date, value));
+  };
+  const stepper = (sign, direction, verb) =>
+    button(sign, () => commit(control, tracker, date, async () => {
+      const current = await savedValue(tracker, date);
+      const previous = current === null && tracker.usePrevious ? await latestValueBefore(tracker.id, date) : undefined;
+      await saveReading(tracker, date, stepValue(tracker, current, direction, previous));
+    }), { className: 'step', 'aria-label': `${verb} ${tracker.label.toLowerCase()}` });
+
+  const row = el('div', { className: 'number-row' }, input);
+  if (tracker.step) {
+    row.prepend(stepper('−', -1, 'Less'));
+    row.append(stepper('+', 1, 'More'));
+  }
+  if (tracker.unit) row.append(el('span', { className: 'unit' }, tracker.unit));
+  control.element = group(tracker.label, row);
+  return control;
+}
+
+function amountFields(tracker) {
+  const amount = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', placeholder: 'Amount', 'aria-label': `${tracker.label} amount` });
+  const category = tracker.categories && el('select', { 'aria-label': `${tracker.label} category` },
+    el('option', { value: '' }, 'Category'),
+    ...tracker.categories.map((name) => el('option', { value: name }, name)));
+  return {
+    nodes: category ? [amount, category] : [amount],
+    read() {
+      const { value, error } = parseNumber(amount.value, AMOUNT_RULES);
+      if (error || value === null) return { error: error ?? 'Enter an amount.' };
+      if (category && !category.value) return { error: 'Choose a category.' };
+      return { value: category ? { amount: value, category: category.value } : value };
+    },
+    clear() {
+      amount.value = '';
+      if (category) category.value = '';
+    },
+  };
+}
+
+function noteFields(tracker) {
+  const note = el('input', { type: 'text', maxLength: 500, autocomplete: 'off', placeholder: 'A line or two', 'aria-label': `${tracker.label} note` });
+  return {
+    nodes: [note],
+    read: () => (note.value.trim() ? { value: note.value.trim() } : { error: 'Write something first.' }),
+    clear() {
+      note.value = '';
+    },
+  };
+}
+
+const describe = (tracker, value) => {
+  if (tracker.type === 'note') return value;
+  return value.category ? `${formatAmount(value.amount)}, ${value.category}` : formatAmount(value);
+};
+
+function listControl(tracker, date) {
+  const fields = tracker.type === 'note' ? noteFields(tracker) : amountFields(tracker);
+  const add = el('button', { type: 'submit' }, 'Add');
+  const list = el('ul', { className: 'entries' });
+  const total = el('p', { className: 'total', hidden: true });
+  const rows = new Map();
+  let adding = false;
+
+  const control = {
+    show(entries) {
+      const ids = new Set(entries.map((entry) => entry.id));
+      for (const [id, row] of rows) {
+        if (ids.has(id)) continue;
+        const neighbour = row.nextElementSibling ?? row.previousElementSibling;
+        const hadFocus = row.contains(document.activeElement);
+        row.remove();
+        rows.delete(id);
+        if (hadFocus) (neighbour?.querySelector('button') ?? add).focus({ preventScroll: true });
+      }
+      for (const entry of entries.filter(({ id }) => !rows.has(id))) {
+        const text = describe(tracker, entry.value);
+        const remove = button('Remove', () => commit(control, tracker, date, () =>
+          putEntry({ ...entry, value: null, deleted: true })), { className: 'remove', 'aria-label': `Remove ${text}` });
+        const row = el('li', {}, el('span', {}, text), remove);
+        rows.set(entry.id, row);
+        list.append(row);
+      }
+      total.hidden = tracker.type !== 'amount' || !entries.length;
+      if (!total.hidden) total.textContent = `Total ${formatAmount(sumMoney(entries.map(({ value }) => amountOf(value))))}`;
+    },
+  };
+
+  const form = el('form', { className: 'add-form', noValidate: true }, ...fields.nodes, add);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (adding) return;
+    const { value, error } = fields.read();
+    if (error) return say(`${tracker.label}: ${error}`);
+    adding = true;
+    const saved = await commit(control, tracker, date, () =>
+      putEntry({ id: crypto.randomUUID(), trackerId: tracker.id, date, value }));
+    if (saved) fields.clear();
+    adding = false;
+  };
+  control.element = group(tracker.label, form, list, total);
+  return control;
+}
+
+const controls = {
+  choice: (tracker, date) => toggles(tracker, date, tracker.options,
+    (value, option) => value === option,
+    (value, option) => (value === option ? null : option)),
+  multi: (tracker, date) => toggles(tracker, date, tracker.options,
+    (value, option) => Boolean(value?.includes(option)),
+    (value, option) => toggleOption(value ?? [], option, tracker.options)),
+  done: (tracker, date) => toggles(tracker, date, [tracker.doneLabel ?? 'Done'],
+    (value) => value === true,
+    (value) => (value ? null : true)),
+  number: numberControl,
+  amount: listControl,
+  note: listControl,
+};
+
+function monthlyControl(tracker, month) {
+  const control = numberControl(tracker, month);
+  const statement = el('p', { className: 'statement' });
+  control.element.append(statement);
+  if (tracker.limit) control.element.append(el('p', { className: 'hint' }, 'Spending and paid bills are counted.'));
+  return {
+    ...control,
+    tracker,
+    summarise(records) {
+      const of = (id) => records.filter((record) => record.trackerId === id);
+      if (!tracker.limit) {
+        statement.textContent = comparisonStatement(of(tracker.id), month);
+        return;
+      }
+      const { carried, text } = budgetStatement({ limits: of(tracker.id), spending: of('spending'), bills: of('bills') }, month);
+      control.element.querySelector('input').placeholder = carried ?? '';
+      statement.textContent = text;
+    },
+  };
+}
+
+function summaries(date, shown) {
+  const month = monthStart(date);
+  const dueTrackers = date === localDate() ? shown.filter(({ type }) => type === 'due') : [];
+  const due = dueTrackers.length ? dueBlock(dueTrackers) : null;
+  const monthly = shown.filter(({ type }) => type === 'monthly').map((tracker) => monthlyControl(tracker, month));
+  const revisit = date === localDate() ? revisitBlock(rememberCameFromDaily) : null;
+  const needed = [...dueTrackers, ...monthly.map(({ tracker }) => tracker)].map(({ id }) => id);
+  if (revisit) needed.push(DECISION.id);
+  if (monthly.some(({ tracker }) => tracker.limit)) needed.push('spending', 'bills');
+
+  async function refresh() {
+    const records = await entriesOfTrackers([...new Set(needed)]);
+    due?.show(records, refresh);
+    revisit?.show(records);
+    for (const control of monthly) control.summarise(records);
+  }
+  return { due, revisit, month, monthly, refresh };
+}
+
+function rememberCameFromDaily() {
+  state.cameFromDaily = true;
+}
+
+function renderHeader(date) {
+  const today = localDate();
+  dayTitle.textContent = dayLabel(date, today);
+  datePicker.max = today;
+  datePicker.value = date;
+  nextDay.setAttribute('aria-disabled', String(date >= today));
+}
+
+function showDay() {
+  const { date } = state;
+  return enqueue(async () => {
+    if (date !== state.date) return;
+    const host = byId('readings');
+    try {
+      const [settings, entries] = await Promise.all([getSettings(), entriesOn(date)]);
+      const shown = TRACKERS.filter((tracker) => isOn(tracker, settings))
+        .map((tracker) => ({ ...tracker, label: labelOf(tracker, settings) }));
+      const logged = shown.filter(({ type }) => type in controls);
+      const elements = [...logged, DAY_TAG].map((tracker) => {
+        const control = controls[tracker.type](tracker, date);
+        control.show(ownEntries(entries, tracker));
+        return control.element;
+      });
+      if (!shown.length) {
+        elements.unshift(el('p', { className: 'empty' }, 'All trackers are off. ', el('a', { href: TRACKERS_HASH }, 'Choose trackers')));
+      }
+      const view = summaries(date, shown);
+      if (view.revisit) elements.unshift(view.revisit.element);
+      if (view.due) elements.unshift(view.due.element);
+      if (view.monthly.length) {
+        const monthEntries = await entriesOn(view.month);
+        for (const control of view.monthly) control.show(ownEntries(monthEntries, control.tracker));
+        elements.push(el('h2', {}, monthName(view.month)), ...view.monthly.map(({ element }) => element));
+      }
+      await view.refresh();
+      refreshSummaries = view.refresh;
+      renderHeader(date);
+      host.replaceChildren(...elements);
+    } catch (error) {
+      refreshSummaries = async () => {};
+      renderHeader(date);
+      host.replaceChildren();
+      throw error;
+    }
+  }, LOAD_FAILED);
+}
+
+function goToDay(date) {
+  const today = localDate();
+  const target = date > today ? today : date;
+  state.followsToday = target === today;
+  if (target === state.date) return renderHeader(target);
+  state.date = target;
+  say('');
+  showDay();
+}
+
+async function changeSetting(id, change) {
+  const settings = await getSettings();
+  await putSetting({ ...settings.get(id), id, ...change });
+}
+
+function trackerRow(tracker, settings) {
+  const name = el('span', {}, labelOf(tracker, settings));
+  const toggle = el('input', { type: 'checkbox', role: 'switch', checked: isOn(tracker, settings) });
+  toggle.onchange = () => {
+    const on = toggle.checked;
+    enqueue(async () => {
+      try {
+        await changeSetting(tracker.id, { on });
+        say('');
+      } catch (error) {
+        toggle.checked = !on;
+        throw error;
+      }
+    }, SETTING_FAILED);
+  };
+  const row = el('li', {}, el('label', { className: 'switch-row' }, name, toggle));
+  if (tracker.renamable) {
+    const rename = el('input', { type: 'text', maxLength: 40, autocomplete: 'off', value: settings.get(tracker.id)?.name ?? '', placeholder: tracker.label });
+    rename.onchange = () => enqueue(async () => {
+      const custom = rename.value.trim();
+      await changeSetting(tracker.id, { name: custom });
+      name.textContent = custom || tracker.label;
+      say('');
+    }, SETTING_FAILED);
+    row.append(el('label', { className: 'rename' }, 'Habit name', rename));
+  }
+  return row;
+}
+
+function showTrackers() {
+  return enqueue(async () => {
+    const settings = await getSettings();
+    const domains = Map.groupBy(TRACKERS, (tracker) => tracker.domain);
+    byId('tracker-list').replaceChildren(...[...domains].map(([domain, trackers]) =>
+      el('section', {}, el('h2', {}, domain), el('ul', {}, ...trackers.map((tracker) => trackerRow(tracker, settings))))));
+  }, LOAD_FAILED);
+}
+
+function showLastBackup() {
+  const exportedAt = localStorage.getItem(LAST_BACKUP_KEY);
+  const format = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  byId('last-backup').textContent = exportedAt ? `Last backup file: ${format.format(new Date(exportedAt))}` : '';
+}
+
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
+}
+
+function saveBackup() {
+  say('');
+  enqueue(async () => {
+    const now = new Date();
+    download(backupFileName(now), JSON.stringify(buildBackup(await readEverything(), now)));
+    localStorage.setItem(LAST_BACKUP_KEY, now.toISOString());
+    showLastBackup();
+    say('Backup file sent to your downloads.');
+  }, EXPORT_FAILED);
+}
+
+function restore(file) {
+  say('');
+  enqueue(async () => {
+    const backup = parseBackup(await file.text());
+    if (backup.error) return say(backup.error);
+    say(restoreSummary(await mergeRecords(backup, shouldRestore)));
+  }, RESTORE_FAILED);
+}
+
+const pages = {
+  [TRACKERS_HASH]: { id: 'trackers', show: showTrackers },
+  [BACKUP_HASH]: { id: 'backup', show: showLastBackup },
+  [DUE_HASH]: { id: 'due', show: showDuePage },
+  [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
+  [CHARTS_HASH]: { id: 'charts', show: showChartsPage },
+};
+
+function route() {
+  const page = pages[location.hash];
+  byId('daily').hidden = Boolean(page);
+  for (const { id } of Object.values(pages)) byId(id).hidden = id !== page?.id;
+  say('');
+  window.scrollTo(0, 0);
+  return (page?.show ?? showDay)();
+}
+
+byId('previous-day').onclick = () => goToDay(shiftDay(state.date, -1));
+nextDay.onclick = () => goToDay(shiftDay(state.date, 1));
+datePicker.onchange = () => {
+  // Typing a year by hand passes through values such as 0002; wait for a plausible one.
+  if (datePicker.value >= datePicker.min) goToDay(datePicker.value);
+};
+for (const link of document.querySelectorAll('.open-page')) {
+  link.onclick = rememberCameFromDaily;
+}
+for (const link of document.querySelectorAll('.back')) {
+  link.onclick = (event) => {
+    if (!state.cameFromDaily) return;
+    event.preventDefault();
+    history.back();
+  };
+}
+byId('save-backup').onclick = saveBackup;
+byId('choose-restore').onclick = () => restoreFile.click();
+restoreFile.onchange = () => {
+  const [file] = restoreFile.files;
+  // Cleared so that choosing the same file again still raises a change.
+  restoreFile.value = '';
+  if (file) restore(file);
+};
+
+window.addEventListener('hashchange', () => {
+  route();
+  document.querySelector('main:not([hidden]) h1').focus({ preventScroll: true });
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (state.followsToday) goToDay(localDate());
+  else renderHeader(state.date);
+});
+
+onUpgradeBlocked((blocked) => say(blocked ? UPGRADE_BLOCKED : ''));
+navigator.storage?.persist?.().catch(console.error);
+// While developing on localhost a cached copy would hide edits.
+if (location.hostname !== 'localhost') navigator.serviceWorker?.register('sw.js').catch(console.error);
+renderHeader(state.date);
+route();

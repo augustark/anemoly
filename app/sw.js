@@ -1,0 +1,29 @@
+// The deploy workflow replaces "dev" with the commit id, so every release gets its own complete cache.
+const RELEASE = 'dev';
+const CACHE_PREFIX = 'anemoly-';
+const CACHE = CACHE_PREFIX + RELEASE;
+
+const FILES = [
+  './', 'style.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  'app.js', 'backup.js', 'charts.js', 'chartspage.js', 'decisions.js', 'decisionspage.js',
+  'due.js', 'duepage.js', 'store.js', 'trackers.js', 'ui.js',
+];
+
+// No skipWaiting: a new release takes over once the app is fully closed, so old and new modules never mix.
+self.addEventListener('install', (event) => {
+  const fresh = FILES.map((file) => new Request(file, { cache: 'reload' }));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(fresh)));
+});
+
+// Other sites on the same github.io address share this cache storage, so only our own caches are cleared.
+self.addEventListener('activate', (event) => {
+  event.waitUntil(caches.keys().then((names) => Promise.all(
+    names.filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE).map((name) => caches.delete(name)))));
+});
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+  event.respondWith(caches.open(CACHE)
+    .then((cache) => cache.match(event.request, { ignoreSearch: true }))
+    .then((cached) => cached ?? fetch(event.request)));
+});

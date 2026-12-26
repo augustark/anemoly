@@ -1,0 +1,158 @@
+const DATABASE = 'anemoly';
+const VERSION = 2;
+
+let connection;
+let reportBlocked = () => {};
+
+export const onUpgradeBlocked = (report) => {
+  reportBlocked = report;
+};
+
+function upgrade(database, transaction, oldVersion) {
+  if (oldVersion < 1) {
+    database.createObjectStore('entries', { keyPath: 'id' }).createIndex('date', 'date');
+    database.createObjectStore('settings', { keyPath: 'id' });
+  }
+  if (oldVersion < 2) transaction.objectStore('entries').createIndex('trackerId', 'trackerId');
+}
+
+const forget = () => {
+  connection = undefined;
+};
+
+const finished = (request) =>
+  new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
+function open() {
+  connection ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open(DATABASE, VERSION);
+    request.onupgradeneeded = ({ oldVersion }) => upgrade(request.result, request.transaction, oldVersion);
+    request.onblocked = () => reportBlocked(true);
+    request.onsuccess = () => {
+      const database = request.result;
+      // Another tab is upgrading: let go now and reopen on the next read or write.
+      database.onversionchange = () => {
+        database.close();
+        forget();
+      };
+      database.onclose = forget;
+      reportBlocked(false);
+      resolve(database);
+    };
+    request.onerror = () => reject(request.error);
+  }).catch((error) => {
+    forget();
+    throw error;
+  });
+  return connection;
+}
+
+const objectStore = async (name) => (await open()).transaction(name).objectStore(name);
+
+// A write is only safe once the transaction commits, not when the request succeeds.
+const committed = (transaction) =>
+  new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+  });
+
+async function put(name, record) {
+  const transaction = (await open()).transaction(name, 'readwrite');
+  transaction.objectStore(name).put({ ...record, editedAt: new Date().toISOString() });
+  await committed(transaction);
+}
+
+export const putEntry = (entry) => put('entries', entry);
+
+export const putSetting = (setting) => put('settings', setting);
+
+export const getEntry = async (id) => finished((await objectStore('entries')).get(id));
+
+export async function entriesOn(date) {
+  const all = await finished((await objectStore('entries')).index('date').getAll(date));
+  return all.filter((entry) => !entry.deleted).sort((a, b) => a.editedAt.localeCompare(b.editedAt));
+}
+
+export async function latestValueBefore(trackerId, date) {
+  const request = (await objectStore('entries')).index('date').openCursor(IDBKeyRange.upperBound(date, true), 'prev');
+  return new Promise((resolve, reject) => {
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return resolve(undefined);
+      const { trackerId: found, deleted, value } = cursor.value;
+      if (found === trackerId && !deleted) return resolve(value);
+      cursor.continue();
+    };
+  });
+}
+
+export async function getSettings() {
+  const all = await finished((await objectStore('settings')).getAll());
+  return new Map(all.map((setting) => [setting.id, setting]));
+}
+
+const BOTH_STORES = ['entries', 'settings'];
+
+export async function readEverything() {
+  const transaction = (await open()).transaction(BOTH_STORES);
+  const [entries, settings] = await Promise.all(BOTH_STORES.map((name) => finished(transaction.objectStore(name).getAll())));
+  return { entries, settings };
+}
+
+// Records keep their own editedAt, so this must not go through put().
+export async function mergeRecords(incoming, shouldWrite) {
+  const transaction = (await open()).transaction(BOTH_STORES, 'readwrite');
+  const done = committed(transaction);
+  const outcomes = [];
+  try {
+    for (const name of BOTH_STORES) {
+      const records = transaction.objectStore(name);
+      for (const record of incoming[name]) {
+        const lookup = records.get(record.id);
+        lookup.onsuccess = () => {
+          const local = lookup.result;
+          const written = shouldWrite(local, record);
+          if (written) records.put(record);
+          outcomes.push({ store: name, local, incoming: record, written });
+        };
+      }
+    }
+  } catch (error) {
+    // Without this the requests already queued would still commit.
+    done.catch(() => {});
+    transaction.abort();
+    throw error;
+  }
+  await done;
+  return outcomes;
+}
+
+export async function entriesOfTrackers(trackerIds) {
+  const index = (await objectStore('entries')).index('trackerId');
+  const found = await Promise.all(trackerIds.map((id) => finished(index.getAll(id))));
+  return found.flat().filter((entry) => !entry.deleted);
+}
+
+// The record and the one it links to are read and written in one transaction, so a double tap cannot act twice.
+export async function changeLinked(id, plan) {
+  const transaction = (await open()).transaction('entries', 'readwrite');
+  const done = committed(transaction);
+  const records = transaction.objectStore('entries');
+  const lookup = records.get(id);
+  lookup.onsuccess = () => {
+    const record = lookup.result;
+    const write = (linked) => {
+      const editedAt = new Date().toISOString();
+      for (const change of plan(record, linked)) records.put({ ...change, editedAt });
+    };
+    const linkedId = record?.value?.nextId;
+    if (!linkedId) return write();
+    const linked = records.get(linkedId);
+    linked.onsuccess = () => write(linked.result);
+  };
+  await done;
+}

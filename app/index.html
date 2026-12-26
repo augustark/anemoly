@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f8f9f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#14181a" media="(prefers-color-scheme: dark)">
+  <title>Anemoly</title>
+  <link rel="icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="daily">
+    <header>
+      <div class="day-nav">
+        <button type="button" id="previous-day" aria-label="Previous day">‹</button>
+        <h1 id="day-title" tabindex="-1">Today</h1>
+        <button type="button" id="next-day" aria-label="Next day">›</button>
+      </div>
+      <div class="day-tools">
+        <input type="date" id="date-picker" min="2000-01-01" aria-label="Go to date">
+        <nav>
+          <a class="open-page" href="#/due">Due</a>
+          <a class="open-page" href="#/decisions">Decisions</a>
+          <a class="open-page" href="#/charts">Charts</a>
+          <a class="open-page" href="#/trackers">Trackers</a>
+          <a class="open-page" href="#/backup">Backup</a>
+        </nav>
+      </div>
+    </header>
+    <div id="readings"></div>
+  </main>
+
+  <main id="trackers" hidden>
+    <header>
+      <a class="back" href="#/">Back</a>
+      <h1 tabindex="-1">Trackers</h1>
+      <p class="intro">Switch on what you want to log. Switching a tracker off only hides it; its readings stay.</p>
+    </header>
+    <div id="tracker-list"></div>
+  </main>
+
+  <main id="backup" hidden>
+    <header>
+      <a class="back" href="#/">Back</a>
+      <h1 tabindex="-1">Backup</h1>
+      <p class="intro">The backup file holds all your readings, health and money included, and is not password protected. Keep it somewhere private, with a copy off the phone.</p>
+    </header>
+    <div class="backup-action">
+      <button type="button" id="save-backup">Save backup file</button>
+      <p id="last-backup"></p>
+    </div>
+    <div class="backup-action">
+      <button type="button" id="choose-restore">Restore from file</button>
+      <input type="file" id="restore-file" accept=".json,application/json" hidden>
+      <p>Restoring adds what is in the file. Where both have a reading, the most recently edited one is kept.</p>
+    </div>
+  </main>
+
+  <main id="due" hidden>
+    <header>
+      <a class="back" href="#/">Back</a>
+      <h1 tabindex="-1">Due dates</h1>
+    </header>
+    <div id="due-content"></div>
+  </main>
+
+  <main id="decisions" hidden>
+    <header>
+      <a class="back" href="#/">Back</a>
+      <h1 tabindex="-1">Decisions</h1>
+    </header>
+    <div id="decisions-content"></div>
+  </main>
+
+  <main id="charts" hidden>
+    <header>
+      <a class="back" href="#/">Back</a>
+      <h1 tabindex="-1">Charts</h1>
+    </header>
+    <div id="charts-content"></div>
+  </main>
+
+  <p id="message" role="status" aria-live="polite"></p>
+</body>
+</html>

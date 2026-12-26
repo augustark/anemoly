@@ -1,0 +1,189 @@
+import { TRACKERS, DAY_TAG, AMOUNT_RULES, numberError, localDate, shiftDay } from './trackers.js';
+import { REPEATS, DUE_NAME_LIMIT } from './due.js';
+import { DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES } from './decisions.js';
+
+const APP = 'anemoly';
+const FORMAT = 1;
+const NOTE_LIMIT = 500;
+const NAME_LIMIT = 40;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+export const NOT_A_BACKUP = "That isn't an Anemoly backup file.";
+export const DAMAGED = 'That backup file is damaged. Nothing was changed.';
+export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
+
+const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
+const entryTrackers = new Map(settingTrackers).set(DAY_TAG.id, DAY_TAG).set(DECISION.id, DECISION);
+
+export const buildBackup = ({ entries, settings }, now = new Date()) =>
+  ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
+
+export const backupFileName = (now = new Date()) => `anemoly-backup-${localDate(now)}.json`;
+
+class Rejected extends Error {}
+
+function ensure(condition, message = DAMAGED) {
+  if (!condition) throw new Rejected(message);
+}
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isId = (value) => typeof value === 'string' && value !== '';
+const isDay = (value) => typeof value === 'string' && DATE.test(value) && shiftDay(value, 0) === value;
+const isTimestamp = (value) => typeof value === 'string' && TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value));
+const isNumberFor = (value, rules) => typeof value === 'number' && !numberError(value, rules);
+
+const isText = (value) => typeof value === 'string' && value.trim() !== '';
+
+const isShortText = (value) => isText(value) && value.length <= TEXT_LIMIT;
+
+function readAnswer(answer) {
+  ensure(isObject(answer));
+  const { on, choice, note } = answer;
+  ensure(isDay(on) && Object.hasOwn(CHOICES, choice));
+  ensure(note === undefined || (typeof note === 'string' && note.length <= ANSWER_NOTE_LIMIT));
+  return { on, choice, ...(note !== undefined && { note }) };
+}
+
+// Option names are not checked against the current lists: renaming one in trackers.js must not make older backups unrestorable.
+const valueReaders = {
+  choice(value) {
+    ensure(isText(value));
+    return value;
+  },
+  multi(value) {
+    ensure(Array.isArray(value) && value.length && new Set(value).size === value.length);
+    ensure(value.every(isText));
+    return [...value];
+  },
+  done(value) {
+    ensure(value === true);
+    return value;
+  },
+  number(value, tracker) {
+    ensure(isNumberFor(value, tracker));
+    return value;
+  },
+  amount(value, { categories }) {
+    if (!categories) {
+      ensure(isNumberFor(value, AMOUNT_RULES));
+      return value;
+    }
+    ensure(isObject(value) && isNumberFor(value.amount, AMOUNT_RULES) && isText(value.category));
+    return { amount: value.amount, category: value.category };
+  },
+  note(value) {
+    ensure(isText(value) && value.length <= NOTE_LIMIT);
+    return value;
+  },
+  monthly(value, tracker) {
+    ensure(isNumberFor(value, tracker));
+    return value;
+  },
+  decision(value) {
+    ensure(isObject(value));
+    const { decision, regret, revisit, trackers, answers, previousId } = value;
+    ensure(isShortText(decision) && isShortText(regret) && isDay(revisit));
+    if (trackers !== undefined) {
+      ensure(Array.isArray(trackers) && trackers.length <= WATCH_LIMIT && new Set(trackers).size === trackers.length);
+      ensure(trackers.every(isId));
+      ensure(trackers.every((id) => settingTrackers.has(id)), TOO_NEW);
+    }
+    ensure(answers === undefined || Array.isArray(answers));
+    ensure(previousId === undefined || isId(previousId));
+    return {
+      decision,
+      regret,
+      revisit,
+      ...(trackers && { trackers: [...trackers] }),
+      ...(answers && { answers: answers.map(readAnswer) }),
+      ...(previousId && { previousId }),
+    };
+  },
+  due(value) {
+    ensure(isObject(value));
+    const { name, repeat, repeatDay, amount, doneOn, nextId } = value;
+    ensure(isText(name) && name.length <= DUE_NAME_LIMIT);
+    ensure(repeat === undefined || Object.hasOwn(REPEATS, repeat));
+    ensure(repeatDay === undefined || (Number.isInteger(repeatDay) && repeatDay >= 1 && repeatDay <= 31));
+    ensure(amount === undefined || isNumberFor(amount, AMOUNT_RULES));
+    ensure(doneOn === undefined || isDay(doneOn));
+    ensure(nextId === undefined || isId(nextId));
+    const known = { name, repeat, repeatDay, amount, doneOn, nextId };
+    return Object.fromEntries(Object.entries(known).filter(([, field]) => field !== undefined));
+  },
+};
+
+function readEntry({ id, trackerId, date, value, editedAt, deleted }) {
+  ensure(isId(id) && isId(trackerId));
+  const tracker = entryTrackers.get(trackerId);
+  ensure(tracker, TOO_NEW);
+  ensure(isDay(date) && isTimestamp(editedAt));
+  ensure(tracker.type !== 'monthly' || date.endsWith('-01'));
+  // A several-a-day id with a slash could overwrite a one-a-day reading of another tracker.
+  ensure(tracker.multiple ? !id.includes('/') : id === `${date}/${trackerId}`);
+  if (deleted !== undefined) {
+    ensure(deleted === true && value === null);
+    return { id, trackerId, date, value, editedAt, deleted };
+  }
+  return { id, trackerId, date, value: valueReaders[tracker.type](value, tracker), editedAt };
+}
+
+function readSetting({ id, on, name, editedAt }) {
+  ensure(isId(id));
+  ensure(settingTrackers.has(id), TOO_NEW);
+  ensure(isTimestamp(editedAt));
+  ensure(on === undefined || typeof on === 'boolean');
+  ensure(name === undefined || (typeof name === 'string' && name.length <= NAME_LIMIT));
+  return { id, ...(on !== undefined && { on }), ...(name !== undefined && { name }), editedAt };
+}
+
+function readRecords(records, read) {
+  ensure(Array.isArray(records) && records.every(isObject));
+  const clean = records.map(read);
+  ensure(new Set(clean.map(({ id }) => id)).size === clean.length);
+  return clean;
+}
+
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Rejected(NOT_A_BACKUP);
+  }
+}
+
+export function parseBackup(text) {
+  try {
+    const file = parseJson(text);
+    ensure(isObject(file) && file.app === APP, NOT_A_BACKUP);
+    ensure(!(file.format > FORMAT), TOO_NEW);
+    ensure(file.format === FORMAT);
+    return { entries: readRecords(file.entries, readEntry), settings: readRecords(file.settings, readSetting) };
+  } catch (error) {
+    if (error instanceof Rejected) return { error: error.message };
+    throw error;
+  }
+}
+
+const isLater = (record, other) => Date.parse(record.editedAt) > Date.parse(other.editedAt);
+
+export const shouldRestore = (local, incoming) => !local || isLater(incoming, local);
+
+const counted = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+export function restoreSummary(outcomes) {
+  const written = outcomes.filter((outcome) => outcome.written);
+  const readings = written.filter(({ store, incoming }) => store === 'entries' && !incoming.deleted).length;
+  const settings = written.filter(({ store }) => store === 'settings').length;
+  const removed = written.filter(({ local, incoming }) => incoming.deleted && local && !local.deleted).length;
+  const kept = outcomes.filter(({ local, incoming }) => local && isLater(local, incoming)).length;
+
+  const restored = [readings && counted(readings, 'reading'), settings && counted(settings, 'setting')].filter(Boolean);
+  const sentences = [];
+  if (restored.length) sentences.push(`Restored ${restored.join(' and ')}.`);
+  if (removed) sentences.push(`Removed ${counted(removed, 'reading')} deleted more recently in the backup.`);
+  if (!sentences.length) sentences.push('Nothing new to restore.');
+  if (kept) sentences.push(`${counted(kept, 'newer one')} on this device ${kept === 1 ? 'was' : 'were'} kept.`);
+  return sentences.join(' ');
+}
