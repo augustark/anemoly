@@ -7,7 +7,7 @@ const FILES = [
   './', 'style.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'app.js', 'backup.js', 'charts.js', 'chartspage.js', 'decisions.js', 'decisionspage.js',
   'due.js', 'duepage.js', 'protect.js', 'store.js', 'trackers.js', 'ui.js', 'workout.js', 'workoutpage.js',
-  'workoutactions.js', 'planspage.js', 'historypage.js', 'rest.js', 'restbar.js', 'compare.js',
+  'workoutactions.js', 'planspage.js', 'historypage.js', 'rest.js', 'restbar.js', 'compare.js', 'sleep.js',
 ];
 
 // No skipWaiting: a new release takes over once the app is fully closed, so old and new modules never mix.

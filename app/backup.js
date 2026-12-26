@@ -5,6 +5,7 @@ import {
   EXERCISE, WORKOUT, PLAN, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
   WEIGHT_RULES, areWeekdays,
 } from './workout.js';
+import { SLEEP_TIMES, isSleep } from './sleep.js';
 
 export const APP = 'anemoly';
 const FORMAT = 1;
@@ -20,7 +21,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, SLEEP_TIMES]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -190,6 +191,12 @@ const valueReaders = {
     ensure(exercises.length >= 1 && exercises.length <= PLAN_EXERCISE_LIMIT);
     ensure(value.days === undefined || (areWeekdays(value.days) && value.days.length));
     return { name: value.name, exercises, ...(value.days && { days: [...value.days] }) };
+  },
+  sleepTimes(value) {
+    ensure(isObject(value));
+    const { startedAt, wokeAt } = value;
+    ensure(isTimestamp(startedAt) && isTimestamp(wokeAt) && isSleep(value));
+    return { startedAt, wokeAt };
   },
   due(value) {
     ensure(isObject(value));

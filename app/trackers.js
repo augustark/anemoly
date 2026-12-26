@@ -11,7 +11,7 @@ export const TRACKERS = [
   { id: 'meditation', domain: 'Self', label: 'Meditation', type: 'done' },
   { id: 'custom-habit', domain: 'Self', label: 'Custom habit', type: 'done', renamable: true },
   { id: 'journal', domain: 'Self', label: 'Journal', type: 'note', multiple: true },
-  { id: 'sleep', domain: 'Body', label: 'Sleep', unit: 'hours', ...HOURS, start: 7, defaultOn: true },
+  { id: 'sleep', domain: 'Body', label: 'Sleep', unit: 'hours', ...HOURS, start: 7, timesId: 'sleep-times', defaultOn: true },
   { id: 'weight', domain: 'Body', label: 'Weight', type: 'number', min: 0, aboveMin: true },
   { id: 'training', domain: 'Body', label: 'Training', type: 'done', doneLabel: 'Trained', defaultOn: true },
   { id: 'food', domain: 'Body', label: 'Food', type: 'choice', options: ['Home-cooked', 'Ate out', 'Mixed'] },

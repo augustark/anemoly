@@ -10,16 +10,19 @@ import {
 } from './protect.js';
 import {
   putEntry, putSetting, getEntry, entriesOn, latestValueBefore, getSettings, readEverything, mergeRecords,
-  entriesOfTrackers, onUpgradeBlocked,
+  entriesOfTrackers, changeTracker, onUpgradeBlocked,
 } from './store.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
-import { byId, el, button, say, enqueue, isOn, labelOf } from './ui.js';
+import { byId, el, button, say, enqueue, isOn, labelOf, isRepeatTap, twoStep } from './ui.js';
 import { dueBlock, showDuePage } from './duepage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
 import { showWorkoutPage } from './workoutpage.js';
 import { showHistoryPage } from './historypage.js';
 import { DECISION } from './decisions.js';
+import {
+  SLEEP_TIMES, isTooShort, isTooLong, hoursWith, hoursWithout, clockTime, sleepText,
+} from './sleep.js';
 import { PLAN, WORKOUT, plansLeftOn, unfinishedWorkout } from './workout.js';
 
 const SAVE_FAILED = "Couldn't save that reading. Try again.";
@@ -36,6 +39,8 @@ const WORKOUT_HASH = '#/workout';
 const HISTORY_HASH = '#/history';
 const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
+const SLEEP_STARTED_KEY = 'anemoly.sleepStartedAt';
+const SLEEP_TIMER_ACTION = 'sleep-timer';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
 const DAY_CHECK_MS = 20_000;
 const PASSWORD_MIN_LENGTH = 8;
@@ -72,7 +77,8 @@ const savedValue = async (tracker, date) => {
   return entry && !entry.deleted ? entry.value : null;
 };
 
-const ownEntries = (entries, tracker) => entries.filter((entry) => entry.trackerId === tracker.id);
+const ownEntries = (entries, tracker) =>
+  entries.filter(({ trackerId }) => trackerId === tracker.id || trackerId === tracker.timesId);
 
 // The date is bound when the control is built, so a late event can never land on another day.
 function commit(control, tracker, date, write) {
@@ -146,6 +152,77 @@ function numberControl(tracker, date) {
   if (tracker.unit) row.append(el('span', { className: 'unit' }, tracker.unit));
   control.element = group(tracker.label, row);
   control.element.classList.add('inline');
+  return control;
+}
+
+function sleepRecords(tracker, date, hours, times) {
+  const reading = { id: readingId(tracker, date), trackerId: tracker.id, date, value: hours };
+  return [hours === null ? { ...reading, deleted: true } : reading, times];
+}
+
+async function finishSleep(tracker) {
+  const startedAt = localStorage.getItem(SLEEP_STARTED_KEY);
+  if (!startedAt) return;
+  const now = new Date();
+  const sleep = { startedAt, wokeAt: now.toISOString() };
+  // The timer can pass 24 hours while Done is still on screen; the refresh then explains it.
+  if (isTooLong(sleep)) return;
+  if (!isTooShort(sleep)) {
+    const wakeDate = localDate(now);
+    const hours = hoursWith(await savedValue(tracker, wakeDate), sleep);
+    const times = { id: crypto.randomUUID(), trackerId: SLEEP_TIMES.id, date: wakeDate, value: sleep };
+    await changeTracker(SLEEP_TIMES.id, () => sleepRecords(tracker, wakeDate, hours, times));
+  }
+  localStorage.removeItem(SLEEP_STARTED_KEY);
+}
+
+async function removeSleep(tracker, entry) {
+  const hours = hoursWithout(await savedValue(tracker, entry.date), entry.value);
+  await changeTracker(SLEEP_TIMES.id, () => sleepRecords(tracker, entry.date, hours, { ...entry, value: null, deleted: true }));
+}
+
+function sleepControl(tracker, date) {
+  const control = numberControl(tracker, date);
+  const showHours = control.show;
+  const list = el('ul', { className: 'entries' });
+  const timer = el('div', { className: 'sleep-timer' });
+  const save = (write) => commit(control, tracker, date, write);
+  const onTap = (write) => async () => {
+    if (isRepeatTap(SLEEP_TIMER_ACTION)) return;
+    await save(write);
+    if (date !== localDate()) goToDay(localDate());
+    timer.querySelector('button')?.focus({ preventScroll: true });
+  };
+
+  function timerNodes() {
+    const startedAt = localStorage.getItem(SLEEP_STARTED_KEY);
+    if (!startedAt) {
+      return [button('Start sleep', onTap(() => localStorage.setItem(SLEEP_STARTED_KEY, new Date().toISOString())))];
+    }
+    const cancel = twoStep({
+      action: 'cancel-sleep',
+      trigger: 'Cancel',
+      question: 'Stop without saving this sleep?',
+      confirm: 'Stop',
+      run: onTap(() => localStorage.removeItem(SLEEP_STARTED_KEY)),
+    });
+    if (isTooLong({ startedAt, wokeAt: new Date().toISOString() })) {
+      return [el('p', { className: 'sleep-note' }, 'The sleep timer has run for over 24 hours. Cancel it and enter the hours yourself.'), cancel];
+    }
+    const done = button('Done', onTap(() => finishSleep(tracker)), { className: 'wake', 'aria-label': 'Done sleeping' });
+    return [el('p', {}, `Since ${clockTime(startedAt)}`), done, cancel];
+  }
+
+  control.show = (entries) => {
+    showHours(entries.filter(({ trackerId }) => trackerId === tracker.id));
+    list.replaceChildren(...entries.filter(({ trackerId }) => trackerId === SLEEP_TIMES.id).map((entry) => {
+      const text = sleepText(entry.value);
+      return el('li', {}, el('span', {}, text),
+        button('Remove', () => save(() => removeSleep(tracker, entry)), { className: 'remove', 'aria-label': `Remove sleep ${text}` }));
+    }));
+    if (date === localDate()) timer.replaceChildren(...timerNodes());
+  };
+  control.element.append(list, timer);
   return control;
 }
 
@@ -334,7 +411,7 @@ function showDay() {
         .map((tracker) => ({ ...tracker, label: labelOf(tracker, settings) }));
       const logged = shown.filter(({ type }) => type in controls);
       const elements = logged.map((tracker) => {
-        const control = controls[tracker.type](tracker, date);
+        const control = (tracker.timesId ? sleepControl : controls[tracker.type])(tracker, date);
         control.show(ownEntries(entries, tracker));
         return control.element;
       });
