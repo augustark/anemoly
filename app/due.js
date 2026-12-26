@@ -41,11 +41,12 @@ export const isClose = (days, lead) => days <= lead;
 
 export const isOpen = (record) => Boolean(record && !record.deleted && !record.value.doneOn);
 
-export function dueValue({ name, repeat, amount }, date, previous) {
+export function dueValue({ name, repeat, amount, people }, date, previous) {
   const value = { name };
   if (repeat) value.repeat = repeat;
   if (REPEATS[repeat]?.months) value.repeatDay = (previous?.date === date && previous.value.repeatDay) || dayOfMonth(date);
   if (amount != null) value.amount = amount;
+  if (people?.length) value.people = people;
   return value;
 }
 
@@ -55,7 +56,8 @@ export const isPayment = ({ doneOn, skipped }) => Boolean(doneOn) && !skipped;
 
 export function planDone(record, tracker, today, nextId, { paid, skipped } = {}) {
   if (!isOpen(record) || tracker.yearly) return [];
-  const { name, repeat, amount } = record.value;
+  const { name, amount } = record.value;
+  const repeat = tracker.noRepeat ? undefined : record.value.repeat;
   if (skipped && !repeat) return [];
   const done = {
     ...record.value,

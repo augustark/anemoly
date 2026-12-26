@@ -73,12 +73,12 @@
     </div>
   </main>
 
-  <main id="due" hidden>
+  <main id="calendar" hidden>
     <header>
       <a class="back" href="#/">Back</a>
-      <h1 tabindex="-1">Due dates</h1>
+      <h1 tabindex="-1">Calendar</h1>
     </header>
-    <div id="due-content"></div>
+    <div id="calendar-content"></div>
   </main>
 
   <main id="decisions" hidden>
@@ -126,17 +126,19 @@
   <nav id="bar" aria-label="Pages">
     <a href="#/" data-pages="daily">Log</a>
     <a href="#/conditions" data-pages="conditions" class="wide-only">Conditions</a>
-    <a href="#/due" data-pages="due">Due</a>
+    <a href="#/calendar" data-pages="calendar">Calendar</a>
     <a href="#/decisions" data-pages="decisions">Decisions</a>
     <a href="#/charts" data-pages="charts">Charts</a>
     <a href="#/tracker/training" data-pages="training workout" class="wide-only">Training</a>
+    <a href="#/tracker/people" data-pages="people" class="wide-only">People</a>
     <a href="#/trackers" data-pages="trackers" class="wide-only">Trackers</a>
     <a href="#/backup" data-pages="backup" class="wide-only">Backup</a>
-    <button type="button" popovertarget="more" data-pages="conditions training workout trackers backup">More</button>
+    <button type="button" popovertarget="more" data-pages="conditions training workout people trackers backup">More</button>
   </nav>
   <div id="more" popover>
     <a href="#/conditions">Conditions</a>
     <a href="#/tracker/training">Training</a>
+    <a href="#/tracker/people">People</a>
     <a href="#/trackers">Trackers</a>
     <a href="#/backup">Backup</a>
   </div>

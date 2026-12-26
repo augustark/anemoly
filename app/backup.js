@@ -13,6 +13,8 @@ import {
 } from './balances.js';
 import { SLEEP_TIMES, isSleep } from './sleep.js';
 import { FEELING_DETAILS, FEELING_NOTE_LIMIT, REASON_LIMIT } from './feelings.js';
+import { EVENT, eventProblem } from './events.js';
+import { PERSON, PEOPLE_DETAILS, PERSON_NAME_LIMIT } from './people.js';
 
 export const APP = 'anemoly';
 const FORMAT = 1;
@@ -28,7 +30,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -130,6 +132,12 @@ function readTurn(program) {
 const isCategoryKey = (key) => isText(key) && key.length <= CATEGORY_KEY_LIMIT && key.isWellFormed();
 
 const isPlanName = (name) => isText(name) && name.length <= PLAN_NAME_LIMIT;
+
+// Whether each person exists is not checked, since restoring merges files.
+function readPeople(people) {
+  ensure(Array.isArray(people) && people.length && new Set(people).size === people.length && people.every(isId));
+  return [...people];
+}
 
 // Option names are not checked against the current lists: renaming one in trackers.js must not make older backups unrestorable.
 const valueReaders = {
@@ -264,9 +272,30 @@ const valueReaders = {
     ensure(isNumberFor(amount, settingTrackers.get('debt')));
     return { balance, amount };
   },
-  due(value) {
+  person(value) {
     ensure(isObject(value));
-    const { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId } = value;
+    const { name } = value;
+    ensure(isText(name) && name === name.trim() && name.length <= PERSON_NAME_LIMIT);
+    return { name };
+  },
+  peopleDetails(value) {
+    ensure(isObject(value));
+    return { people: readPeople(value.people) };
+  },
+  event(value, tracker, { date }) {
+    ensure(isObject(value));
+    const { name, endDate, time, repeat, until, people } = value;
+    ensure(isText(name) && name === name.trim());
+    ensure([endDate, until].every((day) => day === undefined || isDay(day)));
+    ensure([time, repeat].every((text) => text === undefined || typeof text === 'string'));
+    const known = Object.entries({ name, endDate, time, repeat, until }).filter(([, field]) => field !== undefined);
+    const clean = Object.fromEntries(known);
+    ensure(!eventProblem(clean, date));
+    return { ...clean, ...(people !== undefined && { people: readPeople(people) }) };
+  },
+  due(value, tracker) {
+    ensure(isObject(value));
+    const { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, people } = value;
     ensure(isText(name) && name.length <= DUE_NAME_LIMIT);
     ensure(repeat === undefined || Object.hasOwn(REPEATS, repeat));
     ensure(repeatDay === undefined || (Number.isInteger(repeatDay) && repeatDay >= 1 && repeatDay <= 31));
@@ -275,7 +304,8 @@ const valueReaders = {
     ensure(nextId === undefined || isId(nextId));
     ensure(paid === undefined || (doneOn !== undefined && isNumberFor(paid, AMOUNT_RULES)));
     ensure(skipped === undefined || (skipped === true && doneOn !== undefined && paid === undefined));
-    const known = { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId };
+    ensure(people === undefined || tracker.hasPeople);
+    const known = { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, people: people === undefined ? undefined : readPeople(people) };
     return Object.fromEntries(Object.entries(known).filter(([, field]) => field !== undefined));
   },
 };

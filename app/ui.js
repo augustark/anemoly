@@ -1,5 +1,7 @@
 import { addMonths, monthStart, monthName } from './due.js';
 import { parseNumber } from './trackers.js';
+import { monthDates } from './facts.js';
+import { WEEKDAYS, weekdayOf } from './workout.js';
 
 export const byId = (id) => document.getElementById(id);
 
@@ -47,19 +49,38 @@ export function table(head, rows, className = '') {
   return el('table', { className }, el('thead', {}, row('th', head)), el('tbody', {}, ...rows.map((values) => row('td', values))));
 }
 
-export function monthNav(today, onShow) {
+export function dayButton(date, today, mark, onclick, properties) {
+  const node = button('', onclick, { value: date, ...properties });
+  if (date === today) node.setAttribute('aria-current', 'date');
+  node.append(el('span', {}, String(Number(date.slice(8)))), el('span', { className: 'day-mark' }, mark));
+  return node;
+}
+
+export function fillMonth(grid, month, buildDay) {
+  const dates = monthDates(month);
+  grid.replaceChildren(
+    ...WEEKDAYS.map((name) => el('span', { className: 'weekday', 'aria-hidden': 'true' }, name)),
+    ...Array.from({ length: weekdayOf(dates[0]) }, () => el('span', {})),
+    ...dates.map(buildDay));
+}
+
+export function pressDay(grid, date) {
+  for (const node of grid.querySelectorAll('button:enabled')) node.setAttribute('aria-pressed', String(node.value === date));
+}
+
+export function monthNav(today, onShow, { future = false } = {}) {
   const currentMonth = monthStart(today);
   let month = currentMonth;
   const title = el('h2', { 'aria-live': 'polite' });
   const show = (shown) => {
     month = shown;
     title.textContent = monthName(month);
-    next.setAttribute('aria-disabled', String(month >= currentMonth));
+    next.setAttribute('aria-disabled', String(!future && month >= currentMonth));
     onShow(month);
   };
   const previous = button('‹', () => show(addMonths(month, -1)), { 'aria-label': 'Previous month' });
   const next = button('›', () => {
-    if (month < currentMonth) show(addMonths(month, 1));
+    if (future || month < currentMonth) show(addMonths(month, 1));
   }, { 'aria-label': 'Next month' });
   return { element: el('div', { className: 'day-nav' }, previous, title, next), show };
 }

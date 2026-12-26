@@ -15,7 +15,8 @@ import {
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
 import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalComparison } from './balances.js';
 import { byId, el, button, say, enqueue, isOn, labelOf, replaceHash } from './ui.js';
-import { dueBlock, showDuePage } from './duepage.js';
+import { dueBlock } from './duepage.js';
+import { showCalendarPage } from './calendarpage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
 import { fillLatest, showConditionsPage } from './conditionspage.js';
@@ -24,6 +25,9 @@ import { trackerName, trackerPageFor } from './trackerpage.js';
 import { DECISION } from './decisions.js';
 import { FEELINGS, planClearing, reasonChoices } from './feelings.js';
 import { addDetails } from './feelingpanel.js';
+import { PERSON, PEOPLE_DETAILS, planClearingGroups } from './people.js';
+import { setPeople } from './peoplepicker.js';
+import { addNames } from './namespanel.js';
 import { CATEGORY, categoryList, categoryName } from './categories.js';
 import { SLEEP_TIMES, splitDay, sleepText } from './sleep.js';
 import { sleepTimer, removeSleep } from './sleeptimer.js';
@@ -37,7 +41,7 @@ const EXPORT_FAILED = "Couldn't make the backup file. Try again.";
 const RESTORE_FAILED = "Couldn't restore that file. Nothing was changed.";
 const TRACKERS_HASH = '#/trackers';
 const BACKUP_HASH = '#/backup';
-const DUE_HASH = '#/due';
+const CALENDAR_HASH = '#/calendar';
 const DECISIONS_HASH = '#/decisions';
 const CHARTS_HASH = '#/charts';
 const CONDITIONS_HASH = '#/conditions';
@@ -72,11 +76,14 @@ async function saveReading(tracker, date, value) {
   if (value === null && tracker.detailsId) {
     return changeTracker(tracker.detailsId, (records) => planClearing(tracker, date, records));
   }
+  if (value === null && tracker.namesId) {
+    return changeTracker(PEOPLE_DETAILS.id, (records) => planClearingGroups(tracker, date, records));
+  }
   return saveValue(tracker, date, value);
 }
 
 const ownEntries = (entries, tracker) =>
-  entries.filter(({ trackerId }) => [tracker.id, tracker.timesId, tracker.detailsId].includes(trackerId));
+  entries.filter(({ trackerId }) => [tracker.id, tracker.timesId, tracker.detailsId, tracker.namesId].includes(trackerId));
 
 // The date is bound when the control is built, so a late event can never land on another day.
 function commit(control, tracker, date, write) {
@@ -398,9 +405,11 @@ function showDay() {
       const logged = shown.filter(({ type }) => type in controls);
       const reasons = new Set(reasonChoices(
         await entriesOfTrackers(FEELINGS.flatMap(({ id, detailsId }) => [id, detailsId])), localDate()));
+      setPeople(await entriesOfTrackers([PERSON.id]));
       const elements = logged.map((tracker) => {
         const control = (tracker.timesId ? sleepControl : controls[tracker.type])(tracker, date);
         if (tracker.detailsId) addDetails(control, tracker, date, reasons, commit);
+        if (tracker.namesId) addNames(control, tracker, date, commit);
         control.show(ownEntries(entries, tracker));
         return control.element;
       });
@@ -617,7 +626,7 @@ async function unlock(event) {
 const pages = {
   [TRACKERS_HASH]: { id: 'trackers', show: showTrackers },
   [BACKUP_HASH]: { id: 'backup', show: showLastBackup },
-  [DUE_HASH]: { id: 'due', show: showDuePage },
+  [CALENDAR_HASH]: { id: 'calendar', show: showCalendarPage },
   [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
   [CHARTS_HASH]: { id: 'charts', show: showChartsPage },
   [CONDITIONS_HASH]: { id: 'conditions', show: showConditionsPage },

@@ -57,10 +57,10 @@ function usualWindow(readings, today) {
 
 const byWeekday = (dates) => WEEKDAYS.map((_, day) => dates.filter((date) => weekdayOf(date) === day));
 
-export function usualWeekdays(readings, today) {
+export function usualWeekdays(readings, today, isLogged = (date) => readings.has(date)) {
   const window = usualWindow(readings, today);
   return window && byWeekday(window).flatMap((dates, day) => {
-    const logged = dates.filter((date) => readings.has(date)).length;
+    const logged = dates.filter(isLogged).length;
     return logged && logged * 2 >= dates.length ? [day] : [];
   });
 }

@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { calendarItems, hiddenKinds } from '../app/calendar.js';
+import { STARTERS, planSavePlan, planSaveProgram, comingWorkouts } from '../app/workout.js';
+import { TRACKERS } from '../app/trackers.js';
+
+const AT = '2026-12-26T10:00:00.000Z';
+// A Saturday; 2026-12-28 is a Monday.
+const TODAY = '2026-12-26';
+const trackers = TRACKERS.filter(({ type, id }) => type === 'due' || ['people', 'training'].includes(id));
+const record = (trackerId, date, value, id = 'r') => ({ id, trackerId, date, value, editedAt: AT });
+const on = (records, month, options) => calendarItems(records, { trackers, month, today: TODAY, ...options });
+const dates = (byDate) => [...byDate.keys()].sort();
+
+test('a repeating bill is projected from its open date, clamping day 31', () => {
+  const rent = [record('bills', '2027-01-31', { name: 'Rent', repeat: 'month', repeatDay: 31 })];
+  assert.deepEqual(dates(on(rent, '2026-12-01')), []);
+  assert.ok(on(rent, '2027-01-01').get('2027-01-31')[0].open);
+  assert.equal(on(rent, '2027-01-01').get('2027-01-31').length, 1);
+  assert.deepEqual(dates(on(rent, '2027-02-01')), ['2027-02-28']);
+  assert.deepEqual(dates(on(rent, '2027-03-01')), ['2027-03-31']);
+});
+
+test('an overdue item sits on its due date, and other repeats are not projected', () => {
+  const records = [record('cleaning', '2026-12-10', { name: 'Windows', repeat: 'week' })];
+  assert.deepEqual(dates(on(records, '2026-12-01')), ['2026-12-10']);
+  assert.deepEqual(dates(on(records, '2027-01-01')), []);
+});
+
+test('done and skipped items are on the day they were done, and deleted records are ignored', () => {
+  const records = [
+    record('cleaning', '2026-12-01', { name: 'Oven', doneOn: '2026-12-03' }, 'a'),
+    record('bills', '2026-12-05', { name: 'Gym', doneOn: '2026-12-04', skipped: true }, 'b'),
+    { ...record('bills', '2026-12-06', null, 'c'), deleted: true },
+    { ...record('people', '2026-12-07', null, 'd'), deleted: true },
+  ];
+  const byDate = on(records, '2026-12-01');
+  assert.deepEqual(dates(byDate), ['2026-12-03', '2026-12-04']);
+  assert.equal(byDate.get('2026-12-04')[0].text, 'Gym, skipped');
+});
+
+test('an important date comes round every year from its own, 29 February included', () => {
+  const records = [record('important-dates', '2024-02-29', { name: 'Ann' })];
+  assert.deepEqual(dates(on(records, '2023-02-01')), []);
+  assert.deepEqual(dates(on(records, '2024-02-01')), ['2024-02-29']);
+  assert.equal(on(records, '2026-02-01').get('2026-02-28')[0].text, 'Ann');
+  assert.ok(on(records, '2027-02-01').get('2027-02-28')[0].open);
+  assert.equal(on(records, '2028-02-01').get('2028-02-29')[0].text, 'Ann');
+});
+
+test('time with people, open decisions only, and hidden kinds left out', () => {
+  const decision = { decision: 'Move', regret: 'x', revisit: '2026-12-09' };
+  const records = [
+    record('people', '2026-12-07', ['Family', 'Friends'], 'p'),
+    record('decision', '2026-12-01', decision, 'open'),
+    record('decision', '2026-12-01', { ...decision, answers: [{ on: TODAY, choice: 'drop' }] }, 'closed'),
+    record('cleaning', '2026-12-09', { name: 'Oven' }, 'c'),
+  ];
+  const byDate = on(records, '2026-12-01');
+  assert.equal(byDate.get('2026-12-07')[0].text, 'With Family, Friends');
+  assert.deepEqual(byDate.get('2026-12-09').map(({ id }) => id), ['c', 'open']);
+  assert.deepEqual(dates(on(records, '2026-12-01', { hidden: new Set(['people', 'decision']) })), ['2026-12-09']);
+});
+
+const [squat] = STARTERS;
+const exercises = [{ exerciseId: squat.id, name: squat.name, kind: squat.kind, sets: 3 }];
+const stamped = ([saved]) => ({ ...saved, editedAt: AT });
+const plan = (name, days) => stamped(planSavePlan([], name, { name, exercises, days }, TODAY));
+const named = (days) => days.map(({ date, plans }) => [date, plans.map(({ value }) => value.name).join()]);
+
+test('planned workouts follow plan weekdays, or the running program turn by turn, never in the past', () => {
+  const plans = [plan('A', [5]), plan('B', [])];
+  assert.deepEqual(named(comingWorkouts(plans, TODAY, '2027-01-02')), [[TODAY, 'A'], ['2027-01-02', 'A']]);
+  assert.deepEqual(comingWorkouts(plans, TODAY, '2026-12-25'), []);
+  const program = stamped(planSaveProgram([], 'p', { name: 'P', planIds: ['A', 'B'], days: [0, 2], weeks: 8 }, TODAY));
+  const running = { ...program, value: { ...program.value, startedAt: AT } };
+  assert.deepEqual(named(comingWorkouts([...plans, running], TODAY, '2027-01-04')),
+    [['2026-12-28', 'A'], ['2026-12-30', 'B'], ['2027-01-04', 'A']]);
+  assert.deepEqual(dates(on([...plans, running], '2026-11-01')), []);
+});
+
+test('a damaged hidden value hides nothing', () => {
+  for (const saved of [null, '', '{', '3', '{"a":1}']) assert.equal(hiddenKinds(saved).size, 0);
+  assert.deepEqual([...hiddenKinds('["people"]')], ['people']);
+});
+
+const event = (id, date, value) => record('event', date, { name: id, ...value }, id);
+const ids = (byDate, date) => byDate.get(date).map(({ id }) => id);
+
+test('a range shows on every day it covers, in both months it touches', () => {
+  const records = [event('trip', '2026-12-30', { endDate: '2027-01-02' })];
+  assert.deepEqual(dates(on(records, '2026-12-01')), ['2026-12-30', '2026-12-31']);
+  assert.deepEqual(dates(on(records, '2027-01-01')), ['2027-01-01', '2027-01-02']);
+  assert.equal(on(records, '2027-01-01').get('2027-01-01')[0].event.start, '2026-12-30');
+});
+
+test('events follow open due items, all-day first then by time and name, before other lines', () => {
+  const records = [
+    record('people', '2026-12-09', ['Family'], 'p'),
+    event('b', '2026-12-09', { time: '09:00' }),
+    event('z', '2026-12-09'),
+    event('a', '2026-12-09', { time: '09:00' }),
+    event('c', '2026-12-09', { time: '08:00' }),
+    record('cleaning', '2026-12-09', { name: 'Oven' }, 'due'),
+    { ...record('event', '2026-12-09', null, 'gone'), deleted: true },
+  ];
+  assert.deepEqual(ids(on(records, '2026-12-01'), '2026-12-09'), ['due', 'z', 'c', 'a', 'b', undefined]);
+  assert.deepEqual(ids(on(records, '2026-12-01', { hidden: new Set(['event']) }), '2026-12-09'), ['due', undefined]);
+});
+
+test('time with people gives the names, leaving out removed people', () => {
+  const records = [
+    record('people', '2026-12-07', ['Family', 'Friends'], 'p'),
+    record('people-details', '2026-12-07', { people: ['s', 'gone', 'a'] }, 'n'),
+    record('person', TODAY, { name: 'Sam' }, 's'),
+    record('person', TODAY, { name: 'Ana' }, 'a'),
+  ];
+  assert.equal(on(records, '2026-12-01').get('2026-12-07')[0].text, 'With Family, Friends: Ana, Sam');
+});

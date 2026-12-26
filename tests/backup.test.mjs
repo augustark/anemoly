@@ -130,3 +130,27 @@ test('a backup is due after seven local days, across the new year', () => {
   assert.equal(lastBackupText(lateEvening), 'Last backup file: 27 Dec 2026');
   assert.equal(lastBackupText(null), 'No backup file saved yet');
 });
+
+const occasion = (value, extra = {}) =>
+  ({ id: 'e1', trackerId: 'event', date: '2026-12-26', value, editedAt: AT, ...extra });
+
+test('events survive a backup, deleted ones included', () => {
+  const entries = [
+    occasion({ name: 'Trip', endDate: '2026-12-30', time: '00:00', repeat: 'month', until: '2026-12-26' }),
+    occasion({ name: 'Call' }, { id: 'e2' }),
+    occasion(null, { id: 'e3', deleted: true }),
+  ];
+  assert.deepEqual(parseBackup(file(entries)).entries, entries);
+});
+
+test('damaged events are refused', () => {
+  const bad = [
+    {}, { name: ' ' }, { name: ' A' }, { name: 'x'.repeat(81) }, { name: 'A', endDate: '2026-12-26' },
+    { name: 'A', endDate: '2026-12-25' }, { name: 'A', endDate: '2027-02-30' }, { name: 'A', time: '24:00' },
+    { name: 'A', time: '9:00' }, { name: 'A', time: 900 }, { name: 'A', repeat: 'day' }, { name: 'A', repeat: ['week'] },
+    { name: 'A', until: '2027-01-01' }, { name: 'A', repeat: 'week', until: '2026-12-25' },
+    { name: 'A', repeat: 'week', until: 'soon' }, { name: 'A', repeat: 'week', endDate: '2027-01-02' }, null,
+  ];
+  for (const value of bad) rejects(file([occasion(value)]), DAMAGED);
+  rejects(file([occasion({ name: 'A' }, { id: 'a/b' })]), DAMAGED);
+});

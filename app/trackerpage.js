@@ -1,19 +1,21 @@
 import { TRACKERS, localDate, dayLabel } from './trackers.js';
 import { monthStart } from './due.js';
-import { WEEKDAYS, weekdayOf, weekdaysText } from './workout.js';
+import { WEEKDAYS, weekdaysText } from './workout.js';
 import { readingsByDate } from './conditions.js';
 import { measured } from './compare.js';
 import {
-  readingsOf, monthDates, monthCounts, optionCounts, lastDate, usualWeekdays, usualValue, usualByWeekday, weekTotals,
+  readingsOf, monthCounts, optionCounts, lastDate, usualWeekdays, usualValue, usualByWeekday, weekTotals,
   recentDates,
 } from './facts.js';
-import { byId, el, button, enqueue, labelOf, factList, note, replaceHash, table, monthNav } from './ui.js';
+import { byId, el, button, enqueue, labelOf, factList, note, replaceHash, table, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 import { TRAINING_PAGES } from './trainingpage.js';
 import { SLEEP_PAGES } from './sleeppage.js';
 import { FEELING_PAGES } from './feelingspage.js';
 import { FEELINGS } from './feelings.js';
 import { MONEY_PAGES } from './moneypage.js';
+import { peoplePages } from './peoplepage.js';
+import { PEOPLE_TRACKERS } from './people.js';
 
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
 const HOURS_PAGE = 'work';
@@ -29,6 +31,11 @@ const NAMED_PAGES = {
     trackerIds: ['spending', 'income', 'budget', 'bills', 'debt', 'savings', 'investments'],
     trackerPaths: { budget: 'budget', bills: 'bills', debt: 'balances', savings: 'balances', investments: 'balances' },
     ...MONEY_PAGES,
+  },
+  people: {
+    title: 'People',
+    trackerIds: PEOPLE_TRACKERS.map(({ id }) => id),
+    ...peoplePages({ monthCalendar: calendar, optionTable }),
   },
 };
 // Page links that depend on switches start as they were last seen, so moving between pages does not move them.
@@ -47,9 +54,9 @@ export function trackerName({ id, label }) {
 
 const days = (count) => `${count} ${count === 1 ? 'day' : 'days'}`;
 
-function calendar(tracker, readings, today) {
+function calendar(tracker, readings, today, detailOn = () => '') {
   const texts = new Map(readingsByDate(tracker, [...readings].map(([date, value]) => ({ date, value })))
-    .map(({ date, text }) => [date, text]));
+    .map(({ date, text }) => [date, [text, detailOn(date)].filter(Boolean).join(': ')]));
   let month = monthStart(today);
   let selected = today;
 
@@ -58,31 +65,23 @@ function calendar(tracker, readings, today) {
 
   const select = (date) => {
     selected = date;
-    for (const node of grid.querySelectorAll('button:enabled')) node.setAttribute('aria-pressed', String(node.value === date));
+    pressDay(grid, date);
     reading.textContent = date.startsWith(month.slice(0, 7))
       ? `${dayLabel(date, today)}: ${texts.get(date) ?? 'no reading'}`
       : '';
   };
 
-  const dayButton = (date) => {
+  const buildDay = (date) => {
     const mark = !readings.has(date) ? '' : tracker.type === 'number' ? String(readings.get(date)) : MARK;
-    const node = button('', () => select(date), {
-      value: date,
+    return dayButton(date, today, mark, () => select(date), {
       disabled: date > today,
       'aria-label': `${dayLabel(date, today)}, ${texts.get(date) ?? 'no reading'}`,
     });
-    if (date === today) node.setAttribute('aria-current', 'date');
-    node.append(el('span', {}, String(Number(date.slice(8)))), el('span', { className: 'day-mark' }, mark));
-    return node;
   };
 
   const nav = monthNav(today, (shown) => {
     month = shown;
-    const dates = monthDates(month);
-    grid.replaceChildren(
-      ...WEEKDAYS.map((name) => el('span', { className: 'weekday', 'aria-hidden': 'true' }, name)),
-      ...Array.from({ length: weekdayOf(dates[0]) }, () => el('span', {})),
-      ...dates.map(dayButton));
+    fillMonth(grid, month, buildDay);
     select(selected);
   });
   nav.show(month);
@@ -178,10 +177,11 @@ function showTrackerPage(tracker) {
 
 // An item page has no page links: switching from it would leave its list behind it in the history.
 function showNamedPage(tracker, { pages, load }, page, itemId) {
-  const links = itemId === undefined ? pages.map((other) => pageLink(tracker, other, page.path)) : [];
-  const host = frame(tracker, itemId === undefined ? '#/' : pageHash(tracker, page.path), links);
+  const tabs = pages.filter(({ view }) => view);
+  const links = itemId === undefined ? tabs.map((other) => pageLink(tracker, other, page.path)) : [];
+  const host = frame(tracker, itemId === undefined ? '#/' : pageHash(tracker, page.backPath ?? page.path), links);
   const showLinksInUse = (data) => links.forEach((link, index) => {
-    const { inUse } = pages[index];
+    const { inUse } = tabs[index];
     if (!inUse) return;
     link.hidden = !inUse(data.settings);
     linksInUse[link.hidden ? 'delete' : 'add'](link.getAttribute('href'));
@@ -192,7 +192,7 @@ function showNamedPage(tracker, { pages, load }, page, itemId) {
       showLinksInUse(data);
       await view.show(data);
     };
-    const view = itemId === undefined ? page.view(refresh) : page.itemView(itemId);
+    const view = itemId === undefined ? page.view(refresh) : page.itemView(itemId, refresh);
     await refresh();
     host.replaceChildren(view.element);
   }, LOAD_FAILED);
@@ -208,6 +208,6 @@ export function trackerPageFor(hash) {
   }
   const screen = { id, label: named.title };
   const page = named.pages.find((candidate) => candidate.path === path);
-  if (!page || rest.length || (itemId !== undefined && !page.itemView)) return undefined;
+  if (rest.length || !(itemId === undefined ? page?.view : page?.itemView)) return undefined;
   return { id: 'tracker', nav: id, show: () => showNamedPage(screen, named, page, itemId) };
 }

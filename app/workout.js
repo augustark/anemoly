@@ -205,11 +205,7 @@ const latestStartedFirst = (a, b) => startOf(b) - startOf(a);
 export const runningProgram = (records) =>
   liveOf(records, PROGRAM).filter(({ value }) => value.startedAt).sort(latestStartedFirst)[0];
 
-export function nextInProgram(records, program) {
-  const { id, value } = program;
-  const latest = finishedNewestFirst(records)
-    .find((workout) => workout.value.program?.id === id && startOf(workout) >= startOf(program));
-  const from = latest ? latest.value.program.turn + 1 : 0;
+function turnFrom(records, { value }, from) {
   const plans = new Map(plansOf(records).map((plan) => [plan.id, plan]));
   for (let skipped = 0; skipped < value.planIds.length; skipped += 1) {
     const turn = (from + skipped) % value.planIds.length;
@@ -219,6 +215,13 @@ export function nextInProgram(records, program) {
   return null;
 }
 
+export function nextInProgram(records, program) {
+  const { id } = program;
+  const latest = finishedNewestFirst(records)
+    .find((workout) => workout.value.program?.id === id && startOf(workout) >= startOf(program));
+  return turnFrom(records, program, latest ? latest.value.program.turn + 1 : 0);
+}
+
 export function turnFor(records, planId) {
   const program = runningProgram(records);
   const next = program && nextInProgram(records, program);
@@ -226,7 +229,7 @@ export function turnFor(records, planId) {
 }
 
 // The running program's plans come only from its turn order, and its plan goes first.
-export function plansLeftOn(records, date) {
+export function plansLeftOn(records, date, upNext) {
   const finished = finishedNewestFirst(records).filter((workout) => workout.date === date);
   const done = new Set(finished.map(({ value }) => value.planName));
   const program = runningProgram(records);
@@ -234,8 +237,22 @@ export function plansLeftOn(records, date) {
   const weekly = plansOf(records)
     .filter((plan) => !inProgram.has(plan.id) && isPlannedOn(plan, date) && !done.has(plan.value.name));
   if (!program || !isPlannedOn(program, date) || finished.some(({ value }) => value.program?.id === program.id)) return weekly;
-  const next = nextInProgram(records, program);
+  const next = upNext ?? nextInProgram(records, program);
   return next ? [next.plan, ...weekly] : weekly;
+}
+
+// Each later training day takes the turn after the one before it, as if every planned workout gets done.
+// ponytail: walks day by day from today and rereads the records each day; precompute if far months feel slow.
+export function comingWorkouts(records, today, until) {
+  const program = runningProgram(records);
+  let next = program && nextInProgram(records, program);
+  const days = [];
+  for (let date = today; date <= until; date = shiftDay(date, 1)) {
+    const plans = plansLeftOn(records, date, next);
+    if (plans.length) days.push({ date, plans });
+    if (next && plans[0] === next.plan) next = turnFrom(records, program, next.turn + 1);
+  }
+  return days;
 }
 
 export function nextWorkout(records, today) {

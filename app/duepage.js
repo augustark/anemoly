@@ -1,10 +1,12 @@
-import { TRACKERS, AMOUNT_RULES, localDate, parseNumber, formatAmount } from './trackers.js';
+import { AMOUNT_RULES, localDate, parseNumber, formatAmount } from './trackers.js';
 import {
   REPEATS, DUE_NAME_LIMIT, dueItems, openItems, dueValue, planDone, planUndo, canUndo, isOpen, fullDate,
   pastOccurrences, pastStatement,
 } from './due.js';
-import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, reconcile, twoStep, isRepeatTap } from './ui.js';
-import { putEntry, changeLinked, entriesOfTrackers, getSettings } from './store.js';
+import { byId, el, button, field, say, saveThenRefresh, reconcile, twoStep, isRepeatTap } from './ui.js';
+import { personList, withText } from './people.js';
+import { peopleFold, showPeople } from './peoplepicker.js';
+import { putEntry, changeLinked } from './store.js';
 
 const SAVE_FAILED = "Couldn't save that. Try again.";
 const LOAD_FAILED = "Couldn't open your due dates. Close the app and open it again.";
@@ -57,19 +59,27 @@ export function dueBlock(trackers) {
   return { element, show };
 }
 
-function dueForm(tracker, { record, save, cancel }) {
+export function dueForm(tracker, { record, save, cancel }) {
   const name = el('input', { type: 'text', maxLength: DUE_NAME_LIMIT, autocomplete: 'off', value: record?.value.name ?? '' });
-  const date = el('input', { type: 'date', min: EARLIEST_DATE, value: record?.date ?? '' });
-  const repeat = !tracker.yearly && el('select', {},
+  // No value unless editing, so that a defaultValue set later still shows.
+  const date = el('input', { type: 'date', min: EARLIEST_DATE, max: '9999-12-31', ...(record && { value: record.date }) });
+  const repeat = !tracker.yearly && !tracker.noRepeat && el('select', {},
     el('option', { value: '' }, "Doesn't repeat"),
     ...Object.keys(REPEATS).map((key) => el('option', { value: key }, `Every ${key}`)));
   if (repeat) repeat.value = record?.value.repeat ?? '';
   const amount = tracker.hasAmount && el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', value: record?.value.amount ?? '' });
 
+  const people = tracker.hasPeople
+    && peopleFold('People', record ? `People for ${record.value.name}` : `People for a new item in ${tracker.label}`);
+
   const form = el('form', { className: 'due-form', noValidate: true },
     field('Name', name), field(tracker.yearly ? 'Date' : 'Due date', date));
   if (repeat) form.append(field('Repeat', repeat));
   if (amount) form.append(field('Amount (optional)', amount));
+  if (people) {
+    people.show(record?.value.people);
+    form.append(people.element);
+  }
   const submit = el('button', { type: 'submit' }, record ? 'Save' : 'Add');
   form.append(el('div', { className: 'actions' }, submit, ...(cancel ? [button('Cancel', cancel)] : [])));
 
@@ -78,13 +88,20 @@ function dueForm(tracker, { record, save, cancel }) {
     event.preventDefault();
     if (saving) return;
     const parsed = amount ? parseNumber(amount.value, AMOUNT_RULES) : { value: null };
-    const problem = (!name.value.trim() && 'Enter a name.')
+    const named = tracker.phrase === 'catchUp' ? people.chosenNames().join(', ') : '';
+    const chosenName = name.value.trim() || (named.length <= DUE_NAME_LIMIT ? named : '');
+    const problem = (!chosenName && 'Enter a name.')
       || (!(date.value >= EARLIEST_DATE) && 'Choose a date.')
       || parsed.error;
     if (problem) return say(`${tracker.label}: ${problem}`);
     saving = true;
-    const fields = { name: name.value.trim(), repeat: repeat ? repeat.value : '', amount: parsed.value };
-    if (await save(fields, date.value) && !record) form.reset();
+    const fields = {
+      name: chosenName, repeat: repeat ? repeat.value : '', amount: parsed.value, people: people ? people.chosen() : [],
+    };
+    if (await save(fields, date.value) && !record) {
+      form.reset();
+      if (people) people.show([]);
+    }
     saving = false;
   };
   return form;
@@ -124,9 +141,12 @@ function pastFold({ record, past, undoable }, unfolded, undoPast) {
   return fold;
 }
 
-const describe = ({ record: { value }, tracker, date }) => {
-  const repeat = tracker.yearly ? 'year' : value.repeat;
-  return [value.amount != null && formatAmount(value.amount), fullDate(date), repeat && `every ${repeat}`]
+const repeatOf = ({ record: { value }, tracker }) => (tracker.noRepeat ? undefined : value.repeat);
+
+const describe = (item) => {
+  const { record: { value }, tracker, date, names } = item;
+  const repeat = tracker.yearly ? 'year' : repeatOf(item);
+  return [value.amount != null && formatAmount(value.amount), fullDate(date), repeat && `every ${repeat}`, names]
     .filter(Boolean).join(', ');
 };
 
@@ -147,7 +167,7 @@ function itemRow(item, refresh, unfolded, undoPast) {
       edit,
       twoStep({
         action: `remove due ${record.id}`, trigger: 'Remove', confirm: 'Remove', className: 'remove', 'aria-label': `Remove ${name}`,
-        question: record.value.repeat ? 'Remove this and stop it repeating?' : 'Remove this?',
+        question: repeatOf(item) ? 'Remove this and stop it repeating?' : 'Remove this?',
         run: () => act(remove(item), refresh),
       }));
     row.replaceChildren(el('span', { className: 'item-name' }, name), el('span', { className: 'detail' }, describe(item)), actions);
@@ -176,54 +196,47 @@ function itemRow(item, refresh, unfolded, undoPast) {
   return row;
 }
 
-export function dueSection(tracker, refresh, title = tracker.label) {
-  const heading = el('h2', { tabIndex: -1 }, title);
-  const list = el('ul', { className: 'due-items' });
-  const add = dueForm(tracker, {
-    save: (fields, date) => act(() =>
-      putEntry({ id: crypto.randomUUID(), trackerId: tracker.id, date, value: dueValue(fields, date) }), refresh),
-  });
+export const addDue = (tracker, id, fields, date, refresh) => act(() =>
+  putEntry({ id, trackerId: tracker.id, date, value: dueValue(fields, date) }), refresh);
+
+// The rows of open items in one list, for reconcile.
+export function dueRows(list, refresh) {
   const unfolded = new Set();
   const undoPast = async (record) => {
     await act(undo({ record }), refresh);
     [...list.children].find((row) => row.dataset.key === record.id)?.querySelector('button').focus();
   };
+  return (records, item) => {
+    const past = item.tracker.hasAmount ? pastOccurrences(records, item.record) : [];
+    const undoable = canUndo(past[0], item.record, localDate());
+    const names = withText(item.record.value.people, personList(records));
+    return {
+      key: item.record.id,
+      signature: JSON.stringify([item.record.editedAt, item.date, names, undoable, past.map(({ id, editedAt }) => [id, editedAt])]),
+      build: () => itemRow({ ...item, names, past, undoable }, refresh, unfolded, undoPast),
+    };
+  };
+}
+
+export function dueSection(tracker, refresh, title = tracker.label) {
+  const heading = el('h2', { tabIndex: -1 }, title);
+  const list = el('ul', { className: 'due-items' });
+  const add = dueForm(tracker, {
+    save: (fields, date) => addDue(tracker, crypto.randomUUID(), fields, date, refresh),
+  });
+  const row = dueRows(list, refresh);
+  const element = el('section', {}, heading, list, el('details', {}, el('summary', { 'aria-label': `Add to ${tracker.label}` }, 'Add'), add));
   return {
-    element: el('section', {}, heading, list, el('details', {}, el('summary', { 'aria-label': `Add to ${tracker.label}` }, 'Add'), add)),
+    element,
     show(records) {
-      const today = localDate();
-      reconcile(list, openItems(records, tracker, today).map((item) => {
-        const past = tracker.hasAmount ? pastOccurrences(records, item.record) : [];
-        const undoable = canUndo(past[0], item.record, today);
-        return {
-          key: item.record.id,
-          signature: JSON.stringify([item.record.editedAt, item.date, undoable, past.map(({ id, editedAt }) => [id, editedAt])]),
-          build: () => itemRow({ ...item, past, undoable }, refresh, unfolded, undoPast),
-        };
-      }), heading);
+      showPeople(element, records);
+      reconcile(list, openItems(records, tracker, localDate()).map((item) => row(records, item)), heading);
     },
   };
 }
 
-export function showDuePage() {
-  return enqueue(async () => {
-    const host = byId('due-content');
-    host.replaceChildren();
-    const settings = await getSettings();
-    const trackers = TRACKERS.filter((tracker) => tracker.type === 'due' && isOn(tracker, settings));
-    if (!trackers.length) {
-      host.append(el('p', { className: 'empty' }, 'No due date trackers are on. ', el('a', { href: '#/trackers' }, 'Choose trackers')));
-      return;
-    }
-    let sections = [];
-    const refresh = async () => {
-      const records = await entriesOfTrackers(trackers.map(({ id }) => id));
-      for (const section of sections) section.show(records);
-    };
-    const billsLink = (tracker) => el('a', { className: 'tracker-link', href: BILLS_HASH }, tracker.label);
-    sections = trackers.map((tracker) =>
-      dueSection(tracker, refresh, tracker.id === 'bills' ? billsLink(tracker) : tracker.label));
-    await refresh();
-    host.replaceChildren(...sections.map(({ element }) => element));
-  }, LOAD_FAILED);
+export function allDueSections(trackers, refresh) {
+  const billsLink = (tracker) => el('a', { className: 'tracker-link', href: BILLS_HASH }, tracker.label);
+  return trackers.map((tracker) =>
+    dueSection(tracker, refresh, tracker.id === 'bills' ? billsLink(tracker) : tracker.label));
 }
