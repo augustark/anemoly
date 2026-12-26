@@ -70,3 +70,32 @@ export function reconcile(list, items, fallback) {
     ?? list.children[Math.min(focusedIndex, list.children.length - 1)];
   (successor?.querySelector('button') ?? fallback).focus({ preventScroll: true });
 }
+
+const REPEAT_TAP_MS = 500;
+
+const lastTaps = new Map();
+
+// A double tap can outlast the save, and would then land on the refreshed screen as a new action.
+export function isRepeatTap(action) {
+  const now = performance.now();
+  const repeated = now - (lastTaps.get(action) ?? -Infinity) < REPEAT_TAP_MS;
+  lastTaps.set(action, now);
+  return repeated;
+}
+
+export function twoStep({ action, trigger, question, confirm, run, ...properties }) {
+  const host = el('div', { className: 'actions' });
+  const ask = button(trigger, () => {
+    if (isRepeatTap(action)) return;
+    const keep = button('Keep', () => {
+      host.replaceChildren(ask);
+      ask.focus();
+    });
+    host.replaceChildren(el('p', {}, question), button(confirm, () => {
+      if (!isRepeatTap(action)) run();
+    }), keep);
+    keep.focus();
+  }, properties);
+  host.append(ask);
+  return host;
+}

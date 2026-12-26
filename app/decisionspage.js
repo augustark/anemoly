@@ -6,7 +6,7 @@ import {
   revisitProblem, decisionProblem, decisionValue, planAnswer, planChange, planEdit, planRemove,
   openDecisions, closedDecisions, dueForRevisit,
 } from './decisions.js';
-import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, labelOf, reconcile } from './ui.js';
+import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, labelOf, reconcile, twoStep } from './ui.js';
 import { putEntry, changeLinked, entriesOfTrackers, getSettings } from './store.js';
 
 const SAVE_FAILED = "Couldn't save that. Try again.";
@@ -134,7 +134,11 @@ function decisionRow(record, lines, context) {
   const showActions = (focused) => {
     const revisit = open && named('Revisit', showChoices);
     const edit = canEdit(record) && named('Edit', showEdit);
-    const remove = named('Remove', () => act(() => changeLinked(id, planRemove), refresh), { className: 'remove' });
+    const remove = twoStep({
+      action: `remove decision ${id}`, trigger: 'Remove', confirm: 'Remove', className: 'remove',
+      'aria-label': `Remove: ${value.decision}`, question: 'Remove this decision and its answers?',
+      run: () => act(() => changeLinked(id, planRemove), refresh),
+    });
     panel.replaceChildren(el('div', { className: 'actions' }, ...[revisit, edit, remove].filter(Boolean)));
     ({ revisit, edit })[focused]?.focus();
   };

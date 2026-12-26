@@ -2,9 +2,9 @@ import { fullDate } from './due.js';
 import {
   WORKOUT, setsText, historyByDate, historyExercises, historyOf, planReopen, planRemoveWorkout,
 } from './workout.js';
-import { byId, el, button, field, say, enqueue } from './ui.js';
+import { byId, el, button, field, say, enqueue, isRepeatTap, twoStep } from './ui.js';
 import { entriesOfTrackers } from './store.js';
-import { isRepeatTap, change, twoStep } from './workoutactions.js';
+import { change } from './workoutactions.js';
 
 const LOAD_FAILED = "Couldn't open your workout history. Close the app and open it again.";
 const STILL_UNFINISHED = 'Finish or discard your current workout first.';

@@ -3,8 +3,8 @@ import {
   planProblem, planSavePlan, planRemovePlan, planStart,
 } from './workout.js';
 import { localDate } from './trackers.js';
-import { el, button, field, say, reconcile } from './ui.js';
-import { isRepeatTap, change, twoStep } from './workoutactions.js';
+import { el, button, field, say, reconcile, isRepeatTap, twoStep } from './ui.js';
+import { change } from './workoutactions.js';
 
 const textInput = (properties) => el('input', { type: 'text', autocomplete: 'off', ...properties });
 

@@ -32,6 +32,7 @@ const HISTORY_HASH = '#/history';
 const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
+const DAY_CHECK_MS = 20_000;
 
 const dayTitle = byId('day-title');
 const datePicker = byId('date-picker');
@@ -479,6 +480,12 @@ document.addEventListener('visibilitychange', () => {
   if (state.followsToday) goToDay(localDate());
   else renderHeader(state.date);
 });
+
+// Left open past midnight, the screen would keep logging to yesterday. A half-typed reading is left to finish first.
+setInterval(() => {
+  const typing = document.activeElement?.matches('#readings input, #readings select');
+  if (state.followsToday && state.date !== localDate() && !typing) goToDay(localDate());
+}, DAY_CHECK_MS);
 
 onUpgradeBlocked((blocked) => say(blocked ? UPGRADE_BLOCKED : ''));
 navigator.storage?.persist?.().catch(console.error);

@@ -5,9 +5,9 @@ import {
   setsText, planText, parseSet, planAddExercise, planRemoveExercise, planStart, planInclude, planExclude, planLogSet, planRemoveSet,
   planFinish, planDiscard,
 } from './workout.js';
-import { byId, el, button, field, say, enqueue, reconcile } from './ui.js';
+import { byId, el, button, field, say, enqueue, reconcile, isRepeatTap, twoStep } from './ui.js';
 import { entriesOfTrackers } from './store.js';
-import { isRepeatTap, change, twoStep, historyLink } from './workoutactions.js';
+import { change, historyLink } from './workoutactions.js';
 import { plansSection } from './planspage.js';
 import { restChoice, startRest, stopRest } from './restbar.js';
 

@@ -2,7 +2,7 @@ import { TRACKERS, AMOUNT_RULES, localDate, parseNumber, formatAmount } from './
 import {
   REPEATS, DUE_NAME_LIMIT, dueItems, openItems, dueValue, planDone, planUndo, isOpen, fullDate,
 } from './due.js';
-import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, reconcile } from './ui.js';
+import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, reconcile, twoStep } from './ui.js';
 import { putEntry, changeLinked, entriesOfTrackers, getSettings } from './store.js';
 
 const SAVE_FAILED = "Couldn't save that. Try again.";
@@ -99,7 +99,11 @@ function itemRow(item, refresh) {
     const actions = el('div', { className: 'actions' },
       ...(tracker.yearly ? [] : [doneButton(item, refresh)]),
       edit,
-      button('Remove', () => act(remove(item), refresh), { className: 'remove', 'aria-label': `Remove ${name}` }));
+      twoStep({
+        action: `remove due ${record.id}`, trigger: 'Remove', confirm: 'Remove', className: 'remove', 'aria-label': `Remove ${name}`,
+        question: record.value.repeat ? 'Remove this and stop it repeating?' : 'Remove this?',
+        run: () => act(remove(item), refresh),
+      }));
     row.replaceChildren(el('span', { className: 'item-name' }, name), el('span', { className: 'detail' }, describe(item)), actions);
     return edit;
   };
