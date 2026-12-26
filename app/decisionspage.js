@@ -8,7 +8,7 @@ import {
 } from './decisions.js';
 import { CAVEAT, trackersToRead, comparisonOf } from './compare.js';
 import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, labelOf, reconcile, twoStep } from './ui.js';
-import { putEntry, changeLinked, entriesOfTrackers, getSettings } from './store.js';
+import { putEntry, changeLinked, entriesOfTrackers, entriesWithTotals, getSettings } from './store.js';
 
 const SAVE_FAILED = "Couldn't save that. Try again.";
 const LOAD_FAILED = "Couldn't open your decisions. Close the app and open it again.";
@@ -139,7 +139,7 @@ function beforeAndAfter(record, nameOf) {
   details.ontoggle = () => {
     if (!details.open) return;
     enqueue(async () => {
-      const records = await entriesOfTrackers(trackersToRead(record));
+      const records = await entriesWithTotals(trackersToRead(record));
       const { periodText, results, also } = comparisonOf(record, records, localDate());
       body.replaceChildren(
         el('p', {}, periodText),

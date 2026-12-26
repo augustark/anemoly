@@ -1,12 +1,16 @@
-import { TRACKERS, localDate, dayLabel, parseNumber, formatAmount } from './trackers.js';
-import { monthStart, monthName, comparisonStatement, budgetStatement, openItems, dueStatement } from './due.js';
+import { TRACKERS, localDate, dayLabel, formatAmount } from './trackers.js';
+import { monthStart, monthName, budgetStatement, openItems, dueStatement } from './due.js';
 import {
   USUAL_MONTHS, USUAL_MONTHS_MINIMUM, movements, total, inMonth, moneyOut, usualMonth, sameDayComparison,
-  categoryTotals, usualCategories, spendingByWeekday, recentMonths, latestBalance,
+  usualCategories, spendingByWeekday, recentMonths,
 } from './money.js';
-import { el, field, say, factList, note, table, monthNav, isOn, saveThenRefresh } from './ui.js';
+import { el, factList, note, table, monthNav, isOn, monthField } from './ui.js';
 import { entriesOfTrackers, getSettings, savedValue, saveValue } from './store.js';
+import { balanceSection } from './balancepanel.js';
+import { BALANCE, BALANCE_AMOUNT, BALANCE_TRACKERS } from './balances.js';
 import { dueSection } from './duepage.js';
+import { categorySection } from './categorypanel.js';
+import { CATEGORY, CATEGORY_LIMIT, categoryList, categoryName } from './categories.js';
 import { WEEKDAYS } from './workout.js';
 
 const trackerFor = (id) => TRACKERS.find((tracker) => tracker.id === id);
@@ -14,10 +18,7 @@ const SPENDING = trackerFor('spending');
 const INCOME = trackerFor('income');
 const BUDGET = trackerFor('budget');
 const BILLS = trackerFor('bills');
-const BALANCES = ['debt', 'savings', 'investments'].map(trackerFor);
-const MONEY_IDS = [SPENDING, INCOME, BUDGET, BILLS, ...BALANCES].map(({ id }) => id);
-const SAVE_FAILED = "Couldn't save that reading. Try again.";
-const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
+const MONEY_IDS = [SPENDING, INCOME, BUDGET, BILLS, ...BALANCE_TRACKERS, BALANCE, BALANCE_AMOUNT, CATEGORY, CATEGORY_LIMIT].map(({ id }) => id);
 const DUE_SHOWN = 3;
 
 const load = async () => ({ settings: await getSettings(), records: await entriesOfTrackers(MONEY_IDS) });
@@ -77,55 +78,28 @@ const overview = () => redrawn(({ settings, records }) => {
   ];
 });
 
-function monthField(tracker, month, label, refresh) {
-  const input = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off' });
-  input.onchange = () => {
-    const text = input.value;
-    const { value, error } = parseNumber(text, tracker);
-    if (error) return say(`${tracker.label}: ${error}`);
-    saveThenRefresh(async () => {
-      await saveValue(tracker, month, value);
-      input.defaultValue = text;
-    }, refresh, SAVE_FAILED, LOAD_FAILED);
-  };
-  return {
-    input,
-    element: el('div', { className: 'due-form' }, field(label, input)),
-    async show() {
-      const saved = String(await savedValue(tracker, month) ?? '');
-      // Text typed and not yet saved is left alone.
-      const untouched = input.value === input.defaultValue;
-      input.defaultValue = saved;
-      if (untouched) input.value = saved;
-    },
-  };
-}
-
 function budgetView(refresh) {
   const month = monthStart(localDate());
-  const limit = monthField(BUDGET, month, `Limit for ${monthName(month)}`, refresh);
+  const limit = monthField(`Limit for ${monthName(month)}`, BUDGET, (value) => saveValue(BUDGET, month, value), refresh);
   const statement = el('p', { className: 'statement' });
-  const spent = el('div', {});
+  const monthly = el('div', {}, limit.element, statement, el('p', { className: 'hint' }, 'Spending and paid bills are counted.'));
+  const categories = categorySection(month, refresh);
+  const paid = el('div', {});
   return {
-    element: el('div', {}, limit.element, statement, el('p', { className: 'hint' }, 'Spending and paid bills are counted.'), spent),
+    element: el('div', {}, monthly, categories.element, paid),
     async show({ settings, records }) {
-      await limit.show();
+      monthly.hidden = !isOn(BUDGET, settings);
+      limit.show(await savedValue(BUDGET, month));
       const { carried, text } = budgetOf(records, month);
       limit.input.placeholder = carried ?? '';
       statement.textContent = text;
       const moves = movements(records, localDate());
       const monthMoves = inMonth(moves, month);
-      const spending = monthMoves.filter(({ kind }) => kind === SPENDING.id);
-      spent.replaceChildren(
-        ...(listed(SPENDING, settings, moves) ? [
-          el('h2', {}, 'Spending this month'),
-          spending.length
-            ? factList(categoryTotals(SPENDING.categories, spending).map((row) => [row.category, formatAmount(row.total)]))
-            : note('No spending logged this month.'),
-        ] : []),
-        ...(listed(BILLS, settings, moves)
-          ? [factList([['Paid bills', totalText(monthMoves.filter(({ kind }) => kind === BILLS.id))]])]
-          : []));
+      categories.element.hidden = !listed(SPENDING, settings, moves);
+      categories.show(records, monthMoves);
+      paid.replaceChildren(...(listed(BILLS, settings, moves)
+        ? [factList([['Paid bills', totalText(monthMoves.filter(({ kind }) => kind === BILLS.id))]])]
+        : []));
     },
   };
 }
@@ -136,30 +110,20 @@ function billsView(refresh) {
 }
 
 function balancesView(refresh) {
-  const month = monthStart(localDate());
-  const blocks = BALANCES.map((tracker) => {
-    const latest = el('p', {});
-    const change = el('p', { className: 'statement' });
-    const amount = monthField(tracker, month, `${tracker.label} for ${monthName(month)}`, refresh);
-    return { tracker, latest, change, amount, element: el('section', {}, el('h2', {}, tracker.label), latest, change, amount.element) };
-  });
+  const blocks = BALANCE_TRACKERS.map((tracker) => ({ tracker, ...balanceSection(tracker, refresh) }));
   return {
     element: el('div', {}, ...blocks.map(({ element }) => element)),
-    async show({ settings, records }) {
-      for (const { tracker, latest, change, amount, element } of blocks) {
+    show({ settings, records }) {
+      for (const { tracker, element, show } of blocks) {
         element.hidden = !isOn(tracker, settings);
-        const record = latestBalance(records, tracker.id, month);
-        const from = record && record.date !== month ? ` from ${monthName(record.date)}` : '';
-        latest.textContent = record ? `${formatAmount(record.value)}${from}` : 'No amount yet.';
-        change.textContent = comparisonStatement(of(records, tracker), month);
-        await amount.show();
+        show(records);
       }
     },
   };
 }
 
-const moveLine = ({ label, amount }) =>
-  el('div', { className: 'latest' }, el('span', {}, label), el('span', {}, amountText(amount)));
+const moveLine = (categories) => ({ kind, label, amount }) => el('div', { className: 'latest' },
+  el('span', {}, kind === SPENDING.id ? categoryName(categories, label) : label), el('span', {}, amountText(amount)));
 
 function historyView() {
   const totals = el('div', {});
@@ -167,6 +131,7 @@ function historyView() {
   const list = el('ul', { className: 'due-items' });
   let settings;
   let moves = [];
+  let categories = [];
   let month = monthStart(localDate());
   const nav = monthNav(localDate(), (shown) => {
     month = shown;
@@ -177,13 +142,14 @@ function historyView() {
       ? [factList(totalLines(settings, moves, found).filter(([name]) => name === 'Came in' || name === 'Went out'))]
       : []));
     list.replaceChildren(...days.map(([date, sameDay]) =>
-      el('li', {}, el('span', { className: 'item-name' }, dayLabel(date, localDate())), ...sameDay.map(moveLine))));
+      el('li', {}, el('span', { className: 'item-name' }, dayLabel(date, localDate())), ...sameDay.map(moveLine(categories)))));
   });
   return {
     element: el('div', {}, nav.element, totals, empty, list),
     show(data) {
       settings = data.settings;
       moves = movements(data.records, localDate());
+      categories = categoryList(data.records);
       nav.show(month);
     },
   };
@@ -209,12 +175,12 @@ function sameDayBlock(moves, today) {
   return [el('h2', {}, 'Money out by the same day'), factList([range(thisMonth), range(lastMonth)])];
 }
 
-function categoryBlock(moves, today) {
-  const rows = usualCategories(SPENDING.categories, moves, today);
+function categoryBlock(categories, moves, today) {
+  const rows = usualCategories(categories.map(({ key }) => key), moves, today);
   let content;
   if (!rows) content = note(`This needs ${USUAL_MONTHS_MINIMUM} full months with spending.`);
   else if (!rows.length) content = note('No usual categories yet.');
-  else content = factList(rows.map((row) => [row.category, formatAmount(row.total)]));
+  else content = factList(rows.map((row) => [categoryName(categories, row.category), formatAmount(row.total)]));
   return [el('h2', {}, 'Usual spending by category'), content];
 }
 
@@ -254,7 +220,7 @@ const patterns = () => redrawn(({ settings, records }) => {
   return [
     ...usualMonthBlock(moves, today),
     ...sameDayBlock(moves, today),
-    ...(listed(SPENDING, settings, moves) ? [...categoryBlock(moves, today), ...weekdayBlock(moves, today)] : []),
+    ...(listed(SPENDING, settings, moves) ? [...categoryBlock(categoryList(records), moves, today), ...weekdayBlock(moves, today)] : []),
     ...monthsBlock(settings, moves, today),
   ];
 });
@@ -280,9 +246,10 @@ export const MONEY_PAGES = {
   load,
   pages: [
     page('', 'Overview', overview),
-    page('budget', 'Budget', budgetView, (settings) => isOn(BUDGET, settings), 'Budget is off.'),
+    page('budget', 'Budget', budgetView, (settings) => [BUDGET, SPENDING].some((tracker) => isOn(tracker, settings)),
+      'Budget and Spending are off.'),
     page('bills', 'Bills', billsView, (settings) => isOn(BILLS, settings), 'Bills and subscriptions is off.'),
-    page('balances', 'Balances', balancesView, (settings) => BALANCES.some((tracker) => isOn(tracker, settings)),
+    page('balances', 'Balances', balancesView, (settings) => BALANCE_TRACKERS.some((tracker) => isOn(tracker, settings)),
       'Debt, Savings and Investments are off.'),
     page('history', 'History', historyView),
     page('patterns', 'Patterns', patterns),

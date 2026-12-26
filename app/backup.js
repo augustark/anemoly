@@ -5,6 +5,12 @@ import {
   EXERCISE, WORKOUT, PLAN, PROGRAM, PROGRAM_NAME_LIMIT, PROGRAM_PLAN_LIMIT, PROGRAM_WEEKS_RULES, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
   WEIGHT_RULES, areWeekdays,
 } from './workout.js';
+import {
+  CATEGORY, CATEGORY_LIMIT, CATEGORY_NAME_LIMIT, CATEGORY_KEY_LIMIT, categoryId, limitId,
+} from './categories.js';
+import {
+  BALANCE, BALANCE_AMOUNT, BALANCE_NAME_LIMIT, BALANCE_TYPES, amountId, balanceKey,
+} from './balances.js';
 import { SLEEP_TIMES, isSleep } from './sleep.js';
 import { FEELING_DETAILS, FEELING_NOTE_LIMIT, REASON_LIMIT } from './feelings.js';
 
@@ -22,7 +28,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -119,6 +125,9 @@ function readTurn(program) {
   ensure(isId(id) && Number.isInteger(turn) && turn >= 0 && turn < PROGRAM_PLAN_LIMIT);
   return { id, turn };
 }
+
+// encodeURIComponent, used to build the id, throws on half a surrogate pair.
+const isCategoryKey = (key) => isText(key) && key.length <= CATEGORY_KEY_LIMIT && key.isWellFormed();
 
 const isPlanName = (name) => isText(name) && name.length <= PLAN_NAME_LIMIT;
 
@@ -227,16 +236,46 @@ const valueReaders = {
     ensure(note === undefined || (isText(note) && note.length <= FEELING_NOTE_LIMIT));
     return { ...(reasons && { reasons: [...reasons] }), ...(note !== undefined && { note }) };
   },
+  category(value, tracker, { id }) {
+    ensure(isObject(value));
+    const { key, name } = value;
+    ensure(isCategoryKey(key) && isText(name) && name.length <= CATEGORY_NAME_LIMIT && id === categoryId(key));
+    return { key, name };
+  },
+  categoryLimit(value, tracker, { id, date }) {
+    ensure(isObject(value));
+    const { category, limit } = value;
+    ensure(isCategoryKey(category) && date.endsWith('-01') && id === limitId(date, category));
+    ensure(limit === undefined || isNumberFor(limit, settingTrackers.get('budget')));
+    return { category, ...(limit !== undefined && { limit }) };
+  },
+  balance(value, tracker, { id }) {
+    ensure(isObject(value));
+    const { type, name } = value;
+    const key = balanceKey(id);
+    ensure(BALANCE_TYPES.includes(type) && isText(key) && (!BALANCE_TYPES.includes(key) || key === type));
+    ensure(isText(name) && name.length <= BALANCE_NAME_LIMIT);
+    return { type, name };
+  },
+  balanceAmount(value, tracker, { id, date }) {
+    ensure(isObject(value));
+    const { balance, amount } = value;
+    ensure(isText(balance) && !BALANCE_TYPES.includes(balance) && date.endsWith('-01') && id === amountId(date, balance));
+    ensure(isNumberFor(amount, settingTrackers.get('debt')));
+    return { balance, amount };
+  },
   due(value) {
     ensure(isObject(value));
-    const { name, repeat, repeatDay, amount, doneOn, nextId } = value;
+    const { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId } = value;
     ensure(isText(name) && name.length <= DUE_NAME_LIMIT);
     ensure(repeat === undefined || Object.hasOwn(REPEATS, repeat));
     ensure(repeatDay === undefined || (Number.isInteger(repeatDay) && repeatDay >= 1 && repeatDay <= 31));
     ensure(amount === undefined || isNumberFor(amount, AMOUNT_RULES));
     ensure(doneOn === undefined || isDay(doneOn));
     ensure(nextId === undefined || isId(nextId));
-    const known = { name, repeat, repeatDay, amount, doneOn, nextId };
+    ensure(paid === undefined || (doneOn !== undefined && isNumberFor(paid, AMOUNT_RULES)));
+    ensure(skipped === undefined || (skipped === true && doneOn !== undefined && paid === undefined));
+    const known = { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId };
     return Object.fromEntries(Object.entries(known).filter(([, field]) => field !== undefined));
   },
 };
@@ -253,7 +292,7 @@ function readEntry({ id, trackerId, date, value, editedAt, deleted }) {
     ensure(deleted === true && value === null);
     return { id, trackerId, date, value, editedAt, deleted };
   }
-  return { id, trackerId, date, value: valueReaders[tracker.type](value, tracker), editedAt };
+  return { id, trackerId, date, value: valueReaders[tracker.type](value, tracker, { id, date }), editedAt };
 }
 
 function readSetting({ id, on, name, editedAt }) {

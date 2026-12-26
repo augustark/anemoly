@@ -1,5 +1,5 @@
 import { amountOf, sumMoney } from './trackers.js';
-import { addMonths, monthStart } from './due.js';
+import { addMonths, monthStart, isPayment, paidAmount } from './due.js';
 import { median, dailyTotals } from './charts.js';
 import { usualByWeekday } from './facts.js';
 
@@ -13,7 +13,7 @@ export function movements(records, today) {
     if (deleted) return [];
     if (trackerId === 'spending') return [{ kind: trackerId, date, amount: value.amount, label: value.category }];
     if (trackerId === 'income') return [{ kind: trackerId, date, amount: amountOf(value), label: 'Income' }];
-    if (trackerId === 'bills' && value.doneOn) return [{ kind: trackerId, date: value.doneOn, amount: value.amount, label: value.name }];
+    if (trackerId === 'bills' && isPayment(value)) return [{ kind: trackerId, date: value.doneOn, amount: paidAmount(value), label: value.name }];
     return [];
   }).filter(({ date }) => date <= today).sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -77,7 +77,3 @@ export function recentMonths(moves, today) {
     .map((month) => ({ month, moves: inMonth(moves, month) }))
     .filter((row) => row.moves.length);
 }
-
-export const latestBalance = (records, trackerId, month) => records
-  .filter((record) => record.trackerId === trackerId && !record.deleted && record.date <= month)
-  .sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;

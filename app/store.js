@@ -1,3 +1,5 @@
+import { BALANCE, BALANCE_AMOUNT, withTotals } from './balances.js';
+
 const DATABASE = 'anemoly';
 const VERSION = 2;
 
@@ -78,12 +80,14 @@ export const savedValue = async (tracker, date) => {
   return entry && !entry.deleted ? entry.value : null;
 };
 
-export async function saveValue(tracker, date, value) {
-  const id = readingId(tracker, date);
-  if (value !== null) return putEntry({ id, trackerId: tracker.id, date, value });
-  const existing = await getEntry(id);
+export async function saveEntry(entry) {
+  if (entry.value !== null) return putEntry(entry);
+  const existing = await getEntry(entry.id);
   if (existing && !existing.deleted) await putEntry({ ...existing, value: null, deleted: true });
 }
+
+export const saveValue = (tracker, date, value) =>
+  saveEntry({ id: readingId(tracker, date), trackerId: tracker.id, date, value });
 
 export async function entriesOn(date) {
   const all = await finished((await objectStore('entries')).index('date').getAll(date));
@@ -150,6 +154,10 @@ export async function entriesOfTrackers(trackerIds) {
   const found = await Promise.all(trackerIds.map((id) => finished(index.getAll(id))));
   return found.flat().filter((entry) => !entry.deleted);
 }
+
+// For every reader outside Money, where debt, savings and investments mean the total of their balances.
+export const entriesWithTotals = async (trackerIds) =>
+  withTotals(await entriesOfTrackers([...new Set([...trackerIds, BALANCE.id, BALANCE_AMOUNT.id])]));
 
 // Planned against every record of the tracker inside one transaction. A plan may also write other records.
 export async function changeTracker(trackerId, plan) {

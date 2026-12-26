@@ -1,4 +1,5 @@
 import { addMonths, monthStart, monthName } from './due.js';
+import { parseNumber } from './trackers.js';
 
 export const byId = (id) => document.getElementById(id);
 
@@ -79,13 +80,44 @@ export function saveThenRefresh(write, refresh, saveFailed, loadFailed) {
   }, loadFailed);
 }
 
+// A field for one amount of one month, saved on change. Built once and kept, so typing survives other saves.
+export function monthField(label, tracker, save, refresh) {
+  const input = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off' });
+  const labelled = field(label, input);
+  let name = tracker.label;
+  input.onchange = () => {
+    const text = input.value;
+    const { value, error } = parseNumber(text, tracker);
+    if (error) return say(`${name}: ${error}`);
+    saveThenRefresh(async () => {
+      await save(value);
+      input.defaultValue = text;
+    }, refresh, "Couldn't save that reading. Try again.", "Couldn't open your readings. Close the app and open it again.");
+  };
+  return {
+    input,
+    element: el('div', { className: 'due-form' }, labelled),
+    rename(next) {
+      labelled.firstChild.data = next;
+      name = next;
+    },
+    show(amount) {
+      const saved = String(amount ?? '');
+      // Text typed and not yet saved is left alone.
+      const untouched = input.value === input.defaultValue;
+      input.defaultValue = saved;
+      if (untouched) input.value = saved;
+    },
+  };
+}
+
 export const labelOf = (tracker, settings) => settings.get(tracker.id)?.name || tracker.label;
 
 export const isOn = (tracker, settings) => settings.get(tracker.id)?.on ?? Boolean(tracker.defaultOn);
 
 // Rows whose signature is unchanged are left in place, so focus and half-made edits survive.
 export function reconcile(list, items, fallback) {
-  const focusedRow = list.contains(document.activeElement) ? document.activeElement.closest('li') : null;
+  const focusedRow = [...list.children].find((row) => row.contains(document.activeElement));
   const focusedIndex = [...list.children].indexOf(focusedRow);
   const wanted = new Map(items.map((item) => [item.key, item]));
   for (const row of [...list.children]) {

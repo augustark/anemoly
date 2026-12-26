@@ -202,6 +202,9 @@ h2:focus:not(:focus-visible) { outline: none; }
 .due-items li { padding: 0.75rem 0; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; }
 .item-name { display: block; font-weight: 600; }
 .detail { display: block; color: var(--muted); }
+.due-items .past li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; min-height: var(--target); padding: 0; border: 0; }
+.past span { min-width: 0; }
+.past button { padding: 0 1rem; }
 .latest { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; column-gap: 0.75rem; }
 .latest > * { min-width: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }

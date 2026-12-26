@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   nextOccurrence, nextAnniversary, addMonths, daysUntil, isClose, dueValue, planDone, planUndo,
-  dueItems, dueStatement, doneStatement, comparisonStatement, budgetStatement,
+  dueItems, dueStatement, doneStatement, comparisonStatement, budgetStatement, pastOccurrences, pastStatement, fullDate,
 } from '../app/due.js';
 import { TRACKERS, formatAmount } from '../app/trackers.js';
 import { buildBackup, parseBackup, DAMAGED } from '../app/backup.js';
@@ -160,4 +160,74 @@ test('due and monthly records survive a backup, and bad ones are rejected', () =
   for (const entry of [monthly('debt', '2026-12-02', 1), monthly('debt', '2026-12-01', -1), monthly('debt', '2026-12-01', 1.005)]) {
     assert.deepEqual(parse([entry]), { error: DAMAGED });
   }
+});
+
+const rent = (value = {}) =>
+  record('bills', '2027-01-31', { name: 'Rent', repeat: 'month', repeatDay: 31, amount: 50, ...value });
+const pay = (open, outcome) => planDone(open, tracker('bills'), TODAY, 'n', outcome);
+
+test('another amount is kept apart from the usual one, which carries on', () => {
+  const [done, next] = pay(rent(), { paid: 52.3 });
+  assert.equal(done.value.paid, 52.3);
+  assert.equal(done.value.amount, 50);
+  assert.equal(next.value.amount, 50);
+  assert.equal(next.value.paid, undefined);
+  assert.equal(doneStatement(tracker('bills'), done.value), `Rent, ${money(52.3)}, paid`);
+  assert.equal('paid' in pay(rent(), { paid: 50 })[0].value, false);
+  const [unpriced, after] = pay(rent({ amount: undefined }), { paid: 7 });
+  assert.equal(unpriced.value.paid, 7);
+  assert.equal('amount' in after.value, false);
+});
+
+test('a skip creates the next one and counts as no money', () => {
+  const [done, next] = pay(rent(), { skipped: true });
+  assert.equal(next.date, '2027-02-28');
+  assert.equal(next.value.repeatDay, 31);
+  assert.equal('skipped' in next.value, false);
+  assert.equal(pay(next, { skipped: true })[1].date, '2027-03-31');
+  assert.equal(doneStatement(tracker('bills'), done.value), 'Rent, skipped');
+  assert.deepEqual(pay(rent({ repeat: undefined }), { skipped: true }), []);
+  const budget = (bills) =>
+    budgetStatement({ limits: [monthly('budget', '2026-12-01', 200)], spending: [], bills }, '2026-12-01').text;
+  assert.equal(budget([done, next]), `${money(200)} left`);
+  assert.equal(budget([pay(rent(), { paid: 52.3 })[0]]), `${money(147.7)} left`);
+});
+
+test('undo of another amount or a skip restores the bill exactly', () => {
+  for (const outcome of [{ paid: 52.3 }, { skipped: true }]) {
+    const [done, next] = pay(rent(), outcome);
+    assert.deepEqual(planUndo(done, next, TODAY)[0].value, rent().value);
+  }
+});
+
+test('past payments follow the chain back, newest first, and stop on a loop', () => {
+  const linked = (id, nextId, extra) => record('bills', TODAY, { name: 'Rent', doneOn: TODAY, nextId, ...extra }, id);
+  const open = record('bills', TODAY, { name: 'Rent' }, 'c');
+  const records = [linked('a', 'b', { skipped: true }), open, linked('b', 'c', { paid: 9 })];
+  assert.deepEqual(pastOccurrences(records, open).map(({ id }) => id), ['b', 'a']);
+  assert.deepEqual(pastOccurrences([linked('a', 'c'), linked('c', 'a')], open).map(({ id }) => id), ['a']);
+  assert.deepEqual(pastOccurrences(records, record('bills', TODAY, { name: 'x' }, 'z')), []);
+  assert.equal(pastStatement(records[0].value), `${fullDate(TODAY)}, skipped`);
+  assert.equal(pastStatement(records[2].value), `${fullDate(TODAY)}, ${money(9)}`);
+  assert.equal(pastStatement({ doneOn: TODAY }), `${fullDate(TODAY)}, no amount`);
+});
+
+test('other due trackers are done as before', () => {
+  const open = record('cleaning', TODAY, { name: 'Floors', repeat: 'week' });
+  const [done, next] = planDone(open, tracker('cleaning'), TODAY, 'n');
+  assert.deepEqual(done.value, { ...open.value, doneOn: TODAY, nextId: 'n' });
+  assert.deepEqual(next.value, open.value);
+  assert.equal(doneStatement(tracker('cleaning'), done.value), 'Floors, done');
+});
+
+test('paid and skipped survive a backup, and bad combinations are refused', () => {
+  const parse = (value) => parseBackup(JSON.stringify(buildBackup({ entries: [record('bills', TODAY, value)], settings: [] })));
+  for (const value of [{ name: 'x', amount: 5, paid: 6, doneOn: TODAY }, { name: 'x', skipped: true, doneOn: TODAY }]) {
+    assert.deepEqual(parse(value).entries[0].value, value);
+  }
+  const bad = [
+    { paid: 5 }, { skipped: true }, { doneOn: TODAY, paid: 0 }, { doneOn: TODAY, paid: 1.005 }, { doneOn: TODAY, paid: '5' },
+    { doneOn: TODAY, skipped: false }, { doneOn: TODAY, skipped: true, paid: 5 },
+  ];
+  for (const extra of bad) assert.deepEqual(parse({ name: 'x', ...extra }), { error: DAMAGED }, JSON.stringify(extra));
 });

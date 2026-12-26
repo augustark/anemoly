@@ -13,6 +13,7 @@ import {
   entriesOfTrackers, changeTracker, onUpgradeBlocked, savedValue, saveValue,
 } from './store.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
+import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalComparison } from './balances.js';
 import { byId, el, button, say, enqueue, isOn, labelOf, replaceHash } from './ui.js';
 import { dueBlock, showDuePage } from './duepage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
@@ -23,6 +24,7 @@ import { trackerName, trackerPageFor } from './trackerpage.js';
 import { DECISION } from './decisions.js';
 import { FEELINGS, planClearing, reasonChoices } from './feelings.js';
 import { addDetails } from './feelingpanel.js';
+import { CATEGORY, categoryList, categoryName } from './categories.js';
 import { SLEEP_TIMES, splitDay, sleepText } from './sleep.js';
 import { sleepTimer, removeSleep } from './sleeptimer.js';
 import { PLAN, WORKOUT, PROGRAM, plansLeftOn, unfinishedWorkout } from './workout.js';
@@ -182,7 +184,7 @@ function amountFields(tracker) {
   const amount = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', placeholder: 'Amount', 'aria-label': `${tracker.label} amount` });
   const category = tracker.categories && el('select', { 'aria-label': `${tracker.label} category` },
     el('option', { value: '' }, 'Category'),
-    ...tracker.categories.map((name) => el('option', { value: name }, name)));
+    ...tracker.categories.map(({ key, name }) => el('option', { value: key }, name)));
   return {
     nodes: category ? [amount, category] : [amount],
     read() {
@@ -211,7 +213,9 @@ function noteFields(tracker) {
 
 const describe = (tracker, value) => {
   if (tracker.type === 'note') return value;
-  return value.category ? `${formatAmount(value.amount)}, ${value.category}` : formatAmount(value);
+  return value.category
+    ? `${formatAmount(value.amount)}, ${categoryName(tracker.categories, value.category)}`
+    : formatAmount(value);
 };
 
 function listControl(tracker, date) {
@@ -278,16 +282,39 @@ const controls = {
   note: listControl,
 };
 
+// With several balances, one field would change only one of them.
+function totalRow(tracker, control, statement) {
+  const total = el('p', { className: 'total', hidden: true });
+  const link = el('a', { className: 'workout-link', href: '#/tracker/money/balances', hidden: true }, 'Update balances');
+  control.element.append(total, statement, link);
+  return (balances, month) => {
+    const several = balances.some(({ first }) => !first);
+    control.element.querySelector('.number-row').hidden = several;
+    total.hidden = !several;
+    link.hidden = !several;
+    const amount = totalIn(balances, month);
+    total.textContent = amount === null ? 'No amount yet.' : `Total ${formatAmount(amount)}`;
+    link.setAttribute('aria-label', `Update balances: ${tracker.label}`);
+  };
+}
+
 function monthlyControl(tracker, month) {
   const control = numberControl(tracker, month);
   const statement = el('p', { className: 'statement' });
   control.element.append(statement);
+  const showTotal = BALANCE_TYPES.includes(tracker.id) && totalRow(tracker, control, statement);
   if (tracker.limit) control.element.append(el('p', { className: 'hint' }, 'Spending and paid bills are counted.'));
   return {
     ...control,
     tracker,
     summarise(records) {
       const of = (id) => records.filter((record) => record.trackerId === id);
+      if (showTotal) {
+        const balances = balancesOf(records, tracker);
+        showTotal(balances, month);
+        statement.textContent = totalComparison(balances, month);
+        return;
+      }
       if (!tracker.limit) {
         statement.textContent = comparisonStatement(of(tracker.id), month);
         return;
@@ -308,6 +335,7 @@ function summaries(date, shown) {
   const needed = [...dueTrackers, ...monthly.map(({ tracker }) => tracker)].map(({ id }) => id);
   if (revisit) needed.push(DECISION.id);
   if (monthly.some(({ tracker }) => tracker.limit)) needed.push('spending', 'bills');
+  if (monthly.some(({ tracker }) => BALANCE_TYPES.includes(tracker.id))) needed.push(BALANCE.id, BALANCE_AMOUNT.id);
 
   async function refresh() {
     const records = await entriesOfTrackers([...new Set(needed)]);
@@ -362,9 +390,11 @@ function showDay() {
     if (date !== state.date) return;
     const host = byId('readings');
     try {
-      const [settings, entries] = await Promise.all([getSettings(), entriesOn(date)]);
+      const [settings, entries, categoryRecords] = await Promise.all(
+        [getSettings(), entriesOn(date), entriesOfTrackers(['spending', CATEGORY.id])]);
+      const categories = categoryList(categoryRecords);
       const shown = TRACKERS.filter((tracker) => isOn(tracker, settings))
-        .map((tracker) => ({ ...tracker, label: labelOf(tracker, settings) }));
+        .map((tracker) => ({ ...tracker, label: labelOf(tracker, settings), ...(tracker.categories && { categories }) }));
       const logged = shown.filter(({ type }) => type in controls);
       const reasons = new Set(reasonChoices(
         await entriesOfTrackers(FEELINGS.flatMap(({ id, detailsId }) => [id, detailsId])), localDate()));

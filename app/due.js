@@ -49,14 +49,25 @@ export function dueValue({ name, repeat, amount }, date, previous) {
   return value;
 }
 
-export function planDone(record, tracker, today, nextId) {
+export const paidAmount = ({ paid, amount }) => paid ?? amount;
+
+export const isPayment = ({ doneOn, skipped }) => Boolean(doneOn) && !skipped;
+
+export function planDone(record, tracker, today, nextId, { paid, skipped } = {}) {
   if (!isOpen(record) || tracker.yearly) return [];
   const { name, repeat, amount } = record.value;
-  if (!repeat) return [{ ...record, value: { ...record.value, doneOn: today } }];
+  if (skipped && !repeat) return [];
+  const done = {
+    ...record.value,
+    doneOn: today,
+    ...(skipped && { skipped }),
+    ...(paid != null && paid !== amount && { paid }),
+  };
+  if (!repeat) return [{ ...record, value: done }];
   const { date, repeatDay } = nextOccurrence(record, tracker, today);
   const value = { name, repeat, ...(repeatDay && { repeatDay }), ...(amount != null && { amount }) };
   return [
-    { ...record, value: { ...record.value, doneOn: today, nextId } },
+    { ...record, value: { ...done, nextId } },
     { id: nextId, trackerId: record.trackerId, date, value },
   ];
 }
@@ -66,7 +77,7 @@ export const canUndo = (record, next, today) =>
 
 export function planUndo(record, next, today) {
   if (!canUndo(record, next, today)) return [];
-  const { doneOn, nextId, ...value } = record.value;
+  const { doneOn, nextId, paid, skipped, ...value } = record.value;
   const writes = [{ ...record, value }];
   if (next && !next.deleted && next.trackerId === record.trackerId) writes.push({ ...next, value: null, deleted: true });
   return writes;
@@ -102,8 +113,30 @@ export function dueStatement(tracker, { name, amount }, date, today) {
   return PHRASES[tracker.phrase](subject, daysUntil(date, today), date, today);
 }
 
-export const doneStatement = (tracker, { name, amount }) =>
-  [name, amount != null && formatAmount(amount), (tracker.doneLabel ?? 'Done').toLowerCase()].filter(Boolean).join(', ');
+export function doneStatement(tracker, value) {
+  if (value.skipped) return `${value.name}, skipped`;
+  const amount = paidAmount(value);
+  return [value.name, amount != null && formatAmount(amount), (tracker.doneLabel ?? 'Done').toLowerCase()].filter(Boolean).join(', ');
+}
+
+export function pastOccurrences(records, record) {
+  const previousOf = new Map(records
+    .filter(({ deleted, value }) => !deleted && value.nextId)
+    .map((previous) => [previous.value.nextId, previous]));
+  const seen = new Set([record.id]);
+  const past = [];
+  for (let found = previousOf.get(record.id); found && !seen.has(found.id); found = previousOf.get(found.id)) {
+    seen.add(found.id);
+    past.push(found);
+  }
+  return past;
+}
+
+export function pastStatement(value) {
+  const amount = paidAmount(value);
+  const outcome = value.skipped ? 'skipped' : amount == null ? 'no amount' : formatAmount(amount);
+  return `${fullDate(value.doneOn)}, ${outcome}`;
+}
 
 export function openItems(records, tracker, today) {
   return records
@@ -151,7 +184,9 @@ export function budgetStatement({ limits, spending, bills }, month) {
   const inMonth = (date) => date?.startsWith(month.slice(0, 7));
   const spent = [
     ...spending.filter((record) => !record.deleted && inMonth(record.date)).map((record) => record.value.amount),
-    ...bills.filter((record) => !record.deleted && inMonth(record.value.doneOn)).map((record) => record.value.amount ?? 0),
+    ...bills
+      .filter(({ deleted, value }) => !deleted && isPayment(value) && inMonth(value.doneOn))
+      .map(({ value }) => paidAmount(value) ?? 0),
   ];
   const left = sumMoney([limit.value, ...spent.map((amount) => -amount)]);
   const carried = limit.date === month ? null : limit.value;

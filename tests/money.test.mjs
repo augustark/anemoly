@@ -67,3 +67,10 @@ test('weekday averages are whole cents over days with spending', () => {
   const records = [35, 28, 21].map((back, index) => spend(shiftDay(TODAY, -back), [1, 1, 2][index]));
   assert.deepEqual(spendingByWeekday(moves(records), TODAY), [{ day: 5, average: 1.33 }]);
 });
+
+test('a paid bill counts what was paid, and a skipped one is not a payment', () => {
+  const paid = bill('2026-12-01', '2026-12-01', 50);
+  const skipped = bill('2026-12-02', '2026-12-02', 50);
+  const found = moves([{ ...paid, value: { ...paid.value, paid: 52.3 } }, { ...skipped, value: { ...skipped.value, skipped: true } }]);
+  assert.deepEqual(found.map(({ date, amount }) => [date, amount]), [['2026-12-01', 52.3]]);
+});

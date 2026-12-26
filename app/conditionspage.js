@@ -3,7 +3,7 @@ import { READABLE, latestReading } from './conditions.js';
 import { SLEEP_STARTED_KEY, clockTime } from './sleep.js';
 import { WORKOUT, unfinishedWorkout } from './workout.js';
 import { byId, el, enqueue, isOn, labelOf } from './ui.js';
-import { entriesOfTrackers, getSettings } from './store.js';
+import { entriesOfTrackers, entriesWithTotals, getSettings } from './store.js';
 import { trackerName } from './trackerpage.js';
 
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
@@ -30,7 +30,7 @@ function readingRow(name, { latest, previous }) {
 async function readingRows() {
   const settings = await getSettings();
   const trackers = READABLE.filter((tracker) => isOn(tracker, settings));
-  const records = await entriesOfTrackers(trackers.map(({ id }) => id));
+  const records = await entriesWithTotals(trackers.map(({ id }) => id));
   const today = localDate();
   return trackers.flatMap((tracker) => {
     const reading = latestReading(tracker, records, today);

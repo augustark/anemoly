@@ -3,7 +3,7 @@ import { dayAndMonth, shortMonthAndYear } from './due.js';
 import { CHARTED, RANGES, MONTHS_SHOWN, chartFor } from './charts.js';
 import { DECISION } from './decisions.js';
 import { byId, el, button, enqueue, isOn, labelOf } from './ui.js';
-import { entriesOfTrackers, getSettings } from './store.js';
+import { entriesWithTotals, getSettings } from './store.js';
 
 const LOAD_FAILED = "Couldn't open your charts. Close the app and open it again.";
 const NAMESPACE = 'http://www.w3.org/2000/svg';
@@ -157,7 +157,7 @@ export function showChartsPage() {
     host.replaceChildren();
     const settings = await getSettings();
     const trackers = [...CHARTED.filter((tracker) => isOn(tracker, settings)), DAY_TAG];
-    const records = await entriesOfTrackers([...trackers.map(({ id }) => id), DECISION.id]);
+    const records = await entriesWithTotals([...trackers.map(({ id }) => id), DECISION.id]);
     const decisions = records.filter(({ trackerId }) => trackerId === DECISION.id);
     const figures = el('div', {});
 

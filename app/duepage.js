@@ -1,8 +1,9 @@
 import { TRACKERS, AMOUNT_RULES, localDate, parseNumber, formatAmount } from './trackers.js';
 import {
-  REPEATS, DUE_NAME_LIMIT, dueItems, openItems, dueValue, planDone, planUndo, isOpen, fullDate,
+  REPEATS, DUE_NAME_LIMIT, dueItems, openItems, dueValue, planDone, planUndo, canUndo, isOpen, fullDate,
+  pastOccurrences, pastStatement,
 } from './due.js';
-import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, reconcile, twoStep } from './ui.js';
+import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, reconcile, twoStep, isRepeatTap } from './ui.js';
 import { putEntry, changeLinked, entriesOfTrackers, getSettings } from './store.js';
 
 const SAVE_FAILED = "Couldn't save that. Try again.";
@@ -13,8 +14,8 @@ const BILLS_HASH = '#/tracker/money/bills';
 
 const act = (write, refresh) => saveThenRefresh(write, refresh, SAVE_FAILED, LOAD_FAILED);
 
-const markDone = ({ record, tracker }) => () =>
-  changeLinked(record.id, (current) => planDone(current, tracker, localDate(), crypto.randomUUID()));
+const markDone = ({ record, tracker }, outcome) => () =>
+  changeLinked(record.id, (current) => planDone(current, tracker, localDate(), crypto.randomUUID(), outcome));
 
 const undo = ({ record }) => () =>
   changeLinked(record.id, (current, next) => planUndo(current, next, localDate()));
@@ -24,7 +25,11 @@ const remove = ({ record }) => () =>
 
 const doneButton = (item, refresh) => {
   const label = item.tracker.doneLabel ?? 'Done';
-  return button(label, () => act(markDone(item), refresh), { 'aria-label': `${label}: ${item.record.value.name}` });
+  const { name } = item.record.value;
+  return button(label, () => {
+    // By name: the next occurrence, a new record, can appear under the same finger.
+    if (!isRepeatTap(`done due ${name}`)) act(markDone(item), refresh);
+  }, { 'aria-label': `${label}: ${name}` });
 };
 
 export function dueBlock(trackers) {
@@ -85,21 +90,60 @@ function dueForm(tracker, { record, save, cancel }) {
   return form;
 }
 
+function paidForm(item, refresh, cancel) {
+  const { record, tracker } = item;
+  const { name, amount: usual } = record.value;
+  const amount = el('input', {
+    type: 'text', inputMode: 'decimal', autocomplete: 'off', placeholder: usual ?? '', 'aria-label': `Amount paid: ${name}`,
+  });
+  const form = el('form', { className: 'due-form', noValidate: true },
+    el('span', { className: 'item-name' }, name),
+    field('Amount paid', amount),
+    el('div', { className: 'actions' },
+      el('button', { type: 'submit', 'aria-label': `Paid: ${name}` }, 'Paid'),
+      button('Cancel', cancel, { 'aria-label': `Cancel: ${name}` })));
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const { value, error } = parseNumber(amount.value, AMOUNT_RULES);
+    if (error || value === null) return say(`${tracker.label}: ${error ?? 'Enter the amount paid.'}`);
+    act(markDone(item, { paid: value }), refresh);
+  };
+  return form;
+}
+
+function pastFold({ record, past, undoable }, unfolded, undoPast) {
+  const { name } = record.value;
+  const chain = past.at(-1).id;
+  const lines = past.map((previous, index) => el('li', {},
+    el('span', {}, pastStatement(previous.value)),
+    ...(index === 0 && undoable ? [button('Undo', () => undoPast(previous), { 'aria-label': `Undo: ${name}` })] : [])));
+  const fold = el('details', { open: unfolded.has(chain) },
+    el('summary', { 'aria-label': `Past payments: ${name}` }, 'Past payments'),
+    el('ul', { className: 'past' }, ...lines));
+  fold.ontoggle = () => (fold.open ? unfolded.add(chain) : unfolded.delete(chain));
+  return fold;
+}
+
 const describe = ({ record: { value }, tracker, date }) => {
   const repeat = tracker.yearly ? 'year' : value.repeat;
   return [value.amount != null && formatAmount(value.amount), fullDate(date), repeat && `every ${repeat}`]
     .filter(Boolean).join(', ');
 };
 
-function itemRow(item, refresh) {
+function itemRow(item, refresh, unfolded, undoPast) {
   const { record, tracker } = item;
   const { name } = record.value;
   const row = el('li', {});
 
   const showSummary = () => {
     const edit = button('Edit', showForm, { 'aria-label': `Edit ${name}` });
+    const other = tracker.hasAmount && button('Other amount', showPaidForm, { 'aria-label': `Other amount: ${name}` });
+    const skip = tracker.hasAmount && record.value.repeat && button('Skip', () => {
+      if (!isRepeatTap('skip due')) act(markDone(item, { skipped: true }), refresh);
+    }, { 'aria-label': `Skip: ${name}` });
     const actions = el('div', { className: 'actions' },
       ...(tracker.yearly ? [] : [doneButton(item, refresh)]),
+      ...[other, skip].filter(Boolean),
       edit,
       twoStep({
         action: `remove due ${record.id}`, trigger: 'Remove', confirm: 'Remove', className: 'remove', 'aria-label': `Remove ${name}`,
@@ -107,13 +151,20 @@ function itemRow(item, refresh) {
         run: () => act(remove(item), refresh),
       }));
     row.replaceChildren(el('span', { className: 'item-name' }, name), el('span', { className: 'detail' }, describe(item)), actions);
-    return edit;
+    if (item.past.length) row.append(pastFold(item, unfolded, undoPast));
+    return { edit, other };
   };
+
+  function showPaidForm() {
+    const form = paidForm(item, refresh, () => showSummary().other.focus());
+    row.replaceChildren(form);
+    form.querySelector('input').focus();
+  }
 
   function showForm() {
     const form = dueForm(tracker, {
       record,
-      cancel: () => showSummary().focus(),
+      cancel: () => showSummary().edit.focus(),
       save: (fields, date) => act(() => changeLinked(record.id, (current) =>
         (isOpen(current) ? [{ ...current, date, value: dueValue(fields, date, current) }] : [])), refresh),
     });
@@ -132,14 +183,24 @@ export function dueSection(tracker, refresh, title = tracker.label) {
     save: (fields, date) => act(() =>
       putEntry({ id: crypto.randomUUID(), trackerId: tracker.id, date, value: dueValue(fields, date) }), refresh),
   });
+  const unfolded = new Set();
+  const undoPast = async (record) => {
+    await act(undo({ record }), refresh);
+    [...list.children].find((row) => row.dataset.key === record.id)?.querySelector('button').focus();
+  };
   return {
     element: el('section', {}, heading, list, el('details', {}, el('summary', { 'aria-label': `Add to ${tracker.label}` }, 'Add'), add)),
     show(records) {
-      reconcile(list, openItems(records, tracker, localDate()).map((item) => ({
-        key: item.record.id,
-        signature: JSON.stringify([item.record.editedAt, item.date]),
-        build: () => itemRow(item, refresh),
-      })), heading);
+      const today = localDate();
+      reconcile(list, openItems(records, tracker, today).map((item) => {
+        const past = tracker.hasAmount ? pastOccurrences(records, item.record) : [];
+        const undoable = canUndo(past[0], item.record, today);
+        return {
+          key: item.record.id,
+          signature: JSON.stringify([item.record.editedAt, item.date, undoable, past.map(({ id, editedAt }) => [id, editedAt])]),
+          build: () => itemRow({ ...item, past, undoable }, refresh, unfolded, undoPast),
+        };
+      }), heading);
     },
   };
 }
