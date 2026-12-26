@@ -286,6 +286,7 @@ figure { min-width: 0; margin: 0; padding-bottom: 0.25rem; border-bottom: 1px so
 .plot .mark { fill: var(--accent); }
 .plot .dot { fill: var(--accent); stroke: var(--background); stroke-width: 1; }
 .plot .join { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.plot .average { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; }
 .plot .normal { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
 .plot .watch { stroke: var(--text); stroke-width: 1; }
 .plot .watch-head { fill: var(--text); }

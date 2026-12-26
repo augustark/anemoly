@@ -2,7 +2,8 @@ import { localDate } from './trackers.js';
 import {
   SLEEP_STARTED_KEY, SLEEP_TIMES, isTooShort, isTooLong, hoursWith, hoursWithout, hoursAfterSaving, clockTime,
 } from './sleep.js';
-import { el, button, isRepeatTap, twoStep } from './ui.js';
+import { el } from './ui.js';
+import { timer } from './timer.js';
 import { changeTracker, readingId, savedValue } from './store.js';
 
 const SLEEP_TIMER_ACTION = 'sleep-timer';
@@ -52,32 +53,14 @@ export async function saveSleep(tracker, sleep, entry) {
   });
 }
 
-export function sleepTimer(tracker, save) {
-  const element = el('div', { className: 'sleep-timer' });
-  const onTap = (write) => async () => {
-    if (isRepeatTap(SLEEP_TIMER_ACTION)) return;
-    await save(write);
-    element.querySelector('button')?.focus({ preventScroll: true });
-  };
-
-  function nodes() {
-    const startedAt = localStorage.getItem(SLEEP_STARTED_KEY);
-    if (!startedAt) {
-      return [button('Start sleep', onTap(() => localStorage.setItem(SLEEP_STARTED_KEY, new Date().toISOString())))];
-    }
-    const cancel = twoStep({
-      action: 'cancel-sleep',
-      trigger: 'Cancel',
-      question: 'Stop without saving this sleep?',
-      confirm: 'Stop',
-      run: onTap(() => localStorage.removeItem(SLEEP_STARTED_KEY)),
-    });
-    if (isTooLong({ startedAt, wokeAt: new Date().toISOString() })) {
-      return [el('p', { className: 'sleep-note' }, 'The sleep timer has run for over 24 hours. Cancel it and enter the hours yourself.'), cancel];
-    }
-    const done = button('Done', onTap(() => finishSleep(tracker)), { className: 'wake', 'aria-label': 'Done sleeping' });
-    return [el('p', {}, `Since ${clockTime(startedAt)}`), done, cancel];
-  }
-
-  return { element, render: () => element.replaceChildren(...nodes()) };
-}
+export const sleepTimer = (tracker, save) => timer({
+  action: SLEEP_TIMER_ACTION,
+  startKey: SLEEP_STARTED_KEY,
+  startLabel: 'Start sleep',
+  cancel: { action: 'cancel-sleep', question: 'Stop without saving this sleep?' },
+  sinceText: clockTime,
+  isOver: (startedAt, now) => isTooLong({ startedAt, wokeAt: now }),
+  overNote: 'The sleep timer has run for over 24 hours. Cancel it and enter the hours yourself.',
+  done: { text: 'Done', 'aria-label': 'Done sleeping' },
+  finish: () => finishSleep(tracker),
+}, save);

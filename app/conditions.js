@@ -1,6 +1,7 @@
 import { TRACKERS, dayLabel, formatAmount } from './trackers.js';
 import { monthName } from './due.js';
 import { chosenOptions, dailyTotals } from './charts.js';
+import { withWeightUnit } from './units.js';
 
 export const READABLE = TRACKERS.filter(({ type }) => type !== 'due');
 
@@ -19,7 +20,7 @@ export function latestReading(tracker, records, today) {
     .filter(({ trackerId, date, deleted }) => trackerId === tracker.id && !deleted && date <= today)
     .sort(byDateThenEdit);
   const nameDate = (date) => (tracker.type === 'monthly' ? monthName(date) : dayLabel(date, today));
-  const [latest, previous] = readingsByDate(tracker, entries).slice(-2).reverse()
+  const [latest, previous] = readingsByDate(withWeightUnit(tracker, records), entries).slice(-2).reverse()
     .map(({ date, text }) => ({ text, when: nameDate(date) }));
   return latest ? { latest, previous } : null;
 }

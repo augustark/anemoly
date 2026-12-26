@@ -1,4 +1,5 @@
 import { BALANCE, BALANCE_AMOUNT, withTotals } from './balances.js';
+import { UNITS, inShownUnit, restoredUnits } from './units.js';
 
 const DATABASE = 'anemoly';
 const VERSION = 2;
@@ -134,7 +135,9 @@ export async function mergeRecords(incoming, shouldWrite) {
         lookup.onsuccess = () => {
           const local = lookup.result;
           const written = shouldWrite(local, record);
-          if (written) records.put(record);
+          const kept = written ? record : local;
+          const restored = restoredUnits(local, record, kept);
+          if (written || restored !== kept) records.put(restored);
           outcomes.push({ store: name, local, incoming: record, written });
         };
       }
@@ -156,24 +159,27 @@ export async function entriesOfTrackers(trackerIds) {
 }
 
 // For every reader outside Money, where debt, savings and investments mean the total of their balances.
-export const entriesWithTotals = async (trackerIds) =>
-  withTotals(await entriesOfTrackers([...new Set([...trackerIds, BALANCE.id, BALANCE_AMOUNT.id])]));
+export const entriesWithTotals = async (trackerIds) => inShownUnit(withTotals(
+  await entriesOfTrackers([...new Set([...trackerIds, BALANCE.id, BALANCE_AMOUNT.id, UNITS.id])])));
 
-// Planned against every record of the tracker inside one transaction. A plan may also write other records.
-export async function changeTracker(trackerId, plan) {
+// Planned against every record of the trackers inside one transaction. A plan may also write other records.
+export async function changeTrackers(trackerIds, plan) {
   const transaction = (await open()).transaction('entries', 'readwrite');
   const done = committed(transaction);
   const records = transaction.objectStore('entries');
-  const lookup = records.index('trackerId').getAll(trackerId);
+  const lookups = trackerIds.map((id) => records.index('trackerId').getAll(id));
   let written = [];
-  lookup.onsuccess = () => {
+  // Requests succeed in the order made, so the last one has every result.
+  lookups.at(-1).onsuccess = () => {
     const editedAt = new Date().toISOString();
-    written = plan(lookup.result);
+    written = plan(lookups.flatMap(({ result }) => result));
     for (const change of written) records.put({ ...change, editedAt });
   };
   await done;
   return written;
 }
+
+export const changeTracker = (trackerId, plan) => changeTrackers([trackerId], plan);
 
 // The record and the one it links to are read and written in one transaction, so a double tap cannot act twice.
 export async function changeLinked(id, plan) {

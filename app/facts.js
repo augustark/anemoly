@@ -17,6 +17,8 @@ export const MONTH_MEDIAN_DAYS = 5;
 export const DAY_KIND_READINGS = 4;
 export const USUAL_NAP_COUNT = 3;
 export const REASON_LEVEL_DAYS = 3;
+export const WEIGHT_NORMAL_READINGS = 4;
+export const WEIGHT_MONTH_READINGS = 3;
 const WEEKEND_FROM = 5;
 
 export const readingsOf = (records, trackerId, today) => new Map(records
@@ -152,11 +154,16 @@ export function usualSleepTimes(days, today) {
   return { bed, wake, bedFrom, bedTo };
 }
 
-export function monthMedians(readings, today) {
+export function recentMedian(readings, today, minimum) {
+  const values = sinceUsualStart(readings.keys(), today).map((date) => readings.get(date));
+  return values.length < minimum ? null : median(values);
+}
+
+export function monthMedians(readings, today, minimum = MONTH_MEDIAN_DAYS) {
   const thisMonth = monthStart(today);
   const of = (month) => {
     const values = datesInMonth(readings, month).map((date) => readings.get(date));
-    return values.length < MONTH_MEDIAN_DAYS ? null : median(values);
+    return values.length < minimum ? null : median(values);
   };
   return { thisMonth: of(thisMonth), lastMonth: of(addMonths(thisMonth, -1)) };
 }

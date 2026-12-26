@@ -12,9 +12,10 @@ import {
   putEntry, putSetting, entriesOn, latestValueBefore, getSettings, readEverything, mergeRecords,
   entriesOfTrackers, changeTracker, onUpgradeBlocked, savedValue, saveValue,
 } from './store.js';
+import { UNITS, preferenceOf, shownWeight, savedWeight } from './units.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
 import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalComparison } from './balances.js';
-import { byId, el, button, say, enqueue, isOn, labelOf, replaceHash } from './ui.js';
+import { byId, el, button, say, enqueue, isOn, labelOf, replaceHash, isRepeatTap } from './ui.js';
 import { dueBlock } from './duepage.js';
 import { showCalendarPage } from './calendarpage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
@@ -31,6 +32,8 @@ import { addNames } from './namespanel.js';
 import { CATEGORY, categoryList, categoryName } from './categories.js';
 import { SLEEP_TIMES, splitDay, sleepText } from './sleep.js';
 import { sleepTimer, removeSleep } from './sleeptimer.js';
+import { fastText } from './fasting.js';
+import { fastTimer, tapFastDay, removeFast } from './fasttimer.js';
 import { PLAN, WORKOUT, PROGRAM, plansLeftOn, unfinishedWorkout } from './workout.js';
 import { WORKOUT_HASH, TRAINING_HASH } from './workoutactions.js';
 
@@ -125,7 +128,7 @@ function toggles(tracker, date, labels, isPressed, nextValue) {
   return control;
 }
 
-function numberControl(tracker, date) {
+function numberControl(tracker, date, { shown = (value) => value, saved = (value) => value } = {}) {
   const input = el('input', {
     type: 'text',
     inputMode: tracker.integer ? 'numeric' : 'decimal',
@@ -134,13 +137,13 @@ function numberControl(tracker, date) {
   });
   const control = {
     show(entries) {
-      input.value = entries[0]?.value ?? '';
+      input.value = shown(entries[0]?.value) ?? '';
     },
   };
   input.onchange = () => {
     const { value, error } = parseNumber(input.value, tracker);
     if (error) return say(`${tracker.label}: ${error}`);
-    commit(control, tracker, date, () => saveReading(tracker, date, value));
+    commit(control, tracker, date, () => saveReading(tracker, date, value === null ? null : saved(value)));
   };
   const stepper = (sign, direction, verb) =>
     button(sign, () => commit(control, tracker, date, async () => {
@@ -160,15 +163,25 @@ function numberControl(tracker, date) {
   return control;
 }
 
+function weightControl(tracker, date, preference) {
+  return numberControl({ ...tracker, ...(preference && { unit: preference.weight }) }, date, {
+    shown: (value) => shownWeight(value, preference),
+    saved: (amount) => savedWeight(amount, preference),
+  });
+}
+
+// The timer saves to today, so the day shown follows it there.
+const timerSave = (control, tracker, date) => async (write) => {
+  await commit(control, tracker, date, write);
+  if (date !== localDate()) goToDay(localDate());
+};
+
 function sleepControl(tracker, date) {
   const control = numberControl(tracker, date);
   const showHours = control.show;
   const list = el('ul', { className: 'entries' });
   const save = (write) => commit(control, tracker, date, write);
-  const timer = sleepTimer(tracker, async (write) => {
-    await save(write);
-    if (date !== localDate()) goToDay(localDate());
-  });
+  const timer = sleepTimer(tracker, timerSave(control, tracker, date));
 
   control.show = (entries) => {
     const hours = entries.filter(({ trackerId }) => trackerId === tracker.id);
@@ -186,6 +199,42 @@ function sleepControl(tracker, date) {
   control.element.append(list, timer.element);
   return control;
 }
+
+function fastingControl(tracker, date) {
+  const list = el('ul', { className: 'entries' });
+  const save = async (write) => {
+    let problem;
+    await commit(control, tracker, date, async () => {
+      problem = await write();
+    });
+    if (problem) say(problem);
+  };
+  const done = button('Done', () => save(() => tapFastDay(date)), { 'aria-pressed': 'false', 'aria-label': 'Done fasting' });
+  const control = {
+    element: group(tracker, el('div', { className: 'options' }, done)),
+    show(entries) {
+      done.setAttribute('aria-pressed', String(entries.some(({ trackerId }) => trackerId === tracker.id)));
+      const times = entries.filter(({ trackerId }) => trackerId === tracker.timesId)
+        .sort((a, b) => Date.parse(a.value.startedAt) - Date.parse(b.value.startedAt));
+      list.replaceChildren(...times.map((entry) => {
+        const text = fastText(entry.value);
+        const remove = button('Remove', async () => {
+          if (isRepeatTap('remove-fast')) return;
+          await save(() => removeFast(entry));
+          done.focus({ preventScroll: true });
+        }, { className: 'remove', 'aria-label': `Remove fast ${text}` });
+        return el('li', {}, el('span', {}, text), remove);
+      }));
+      if (date === localDate()) timer.render();
+    },
+  };
+  const timer = fastTimer(timerSave(control, tracker, date));
+  control.element.classList.add('inline');
+  control.element.append(list, timer.element);
+  return control;
+}
+
+const timedControls = { sleep: sleepControl, fasting: fastingControl };
 
 function amountFields(tracker) {
   const amount = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', placeholder: 'Amount', 'aria-label': `${tracker.label} amount` });
@@ -397,8 +446,8 @@ function showDay() {
     if (date !== state.date) return;
     const host = byId('readings');
     try {
-      const [settings, entries, categoryRecords] = await Promise.all(
-        [getSettings(), entriesOn(date), entriesOfTrackers(['spending', CATEGORY.id])]);
+      const [settings, entries, categoryRecords, unitRecords] = await Promise.all(
+        [getSettings(), entriesOn(date), entriesOfTrackers(['spending', CATEGORY.id]), entriesOfTrackers([UNITS.id])]);
       const categories = categoryList(categoryRecords);
       const shown = TRACKERS.filter((tracker) => isOn(tracker, settings))
         .map((tracker) => ({ ...tracker, label: labelOf(tracker, settings), ...(tracker.categories && { categories }) }));
@@ -407,7 +456,10 @@ function showDay() {
         await entriesOfTrackers(FEELINGS.flatMap(({ id, detailsId }) => [id, detailsId])), localDate()));
       setPeople(await entriesOfTrackers([PERSON.id]));
       const elements = logged.map((tracker) => {
-        const control = (tracker.timesId ? sleepControl : controls[tracker.type])(tracker, date);
+        const build = timedControls[tracker.id] ?? controls[tracker.type];
+        const control = tracker.id === 'weight'
+          ? weightControl(tracker, date, preferenceOf(unitRecords))
+          : build(tracker, date);
         if (tracker.detailsId) addDetails(control, tracker, date, reasons, commit);
         if (tracker.namesId) addNames(control, tracker, date, commit);
         control.show(ownEntries(entries, tracker));

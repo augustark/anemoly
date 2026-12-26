@@ -4,6 +4,7 @@ import {
   EXERCISE, WORKOUT, PLAN, KINDS, exercisesOf, unfinishedWorkout, lastSets, prefill, setText, setsText, planText,
   parseSet, planInclude, planExclude, planLogSet, planRemoveSet, planFinish, planDiscard,
 } from './workout.js';
+import { UNITS, inShownUnit, weightUnit, withSetUnit, nameWithUnit } from './units.js';
 import { byId, el, button, field, say, enqueue, reconcile, replaceHash, isRepeatTap, twoStep } from './ui.js';
 import { entriesOfTrackers } from './store.js';
 import { change, WORKOUT_HASH, TRAINING_HASH } from './workoutactions.js';
@@ -14,13 +15,13 @@ const NOTHING_LOGGED = 'Log a set first, or discard this workout.';
 
 const numberInput = (inputMode) => el('input', { type: 'text', inputMode, autocomplete: 'off' });
 
-function exerciseBlock(workoutId, { exerciseId, name, kind, planned }, previous, refresh) {
+function exerciseBlock(workoutId, { exerciseId, name, kind, planned }, previous, unit, refresh) {
   const { inputLabel, field: countField } = KINDS[kind];
   const weight = numberInput('decimal');
   const count = numberInput('numeric');
   const log = el('button', { type: 'submit', 'aria-label': `Log set: ${name}` }, 'Log set');
   const form = el('form', { className: 'set-form', noValidate: true },
-    field('Weight', weight), field(inputLabel, count), log);
+    field(nameWithUnit('Weight', unit), weight), field(inputLabel, count), log);
   const list = el('ul', { className: 'entries' });
   const exclude = button('Remove exercise', () => {
     if (isRepeatTap('exclude')) return;
@@ -29,7 +30,7 @@ function exerciseBlock(workoutId, { exerciseId, name, kind, planned }, previous,
   const element = el('section', { className: 'exercise' },
     el('h2', {}, name),
     ...(planned ? [el('p', { className: 'detail' }, planText(planned, kind))] : []),
-    ...(previous.length ? [el('p', { className: 'detail' }, `Last time: ${setsText(previous, kind)}`)] : []),
+    ...(previous.length ? [el('p', { className: 'detail' }, `Last time: ${setsText(previous, kind, unit)}`)] : []),
     list, form, exclude);
   let setCount;
 
@@ -39,16 +40,16 @@ function exerciseBlock(workoutId, { exerciseId, name, kind, planned }, previous,
     if (error) return say(error);
     if (isRepeatTap(`log ${exerciseId}`)) return;
     const seen = setCount;
-    const written = await change(WORKOUT, (records) => planLogSet(records, workoutId, exerciseId, set, seen), refresh);
+    const written = await change(WORKOUT, (records) => planLogSet(records, workoutId, exerciseId, withSetUnit(set, unit), seen), refresh);
     if (written?.length) startRest();
   };
 
   function show({ sets }) {
     reconcile(list, sets.map((set, index) => ({
       key: String(index),
-      signature: `${sets.length} ${setText(set, kind)}`,
+      signature: `${sets.length} ${setText(set, kind, unit)}`,
       build: () => el('li', {},
-        el('span', {}, setText(set, kind)),
+        el('span', {}, setText(set, kind, unit)),
         button('Remove', () => {
           if (isRepeatTap(`remove set ${exerciseId}`)) return;
           change(WORKOUT, (records) => planRemoveSet(records, workoutId, exerciseId, index, sets.length), refresh);
@@ -70,7 +71,7 @@ const discardControl = ({ id, date }, refresh) => twoStep({
   run: () => change(WORKOUT, (records) => planDiscard(records, id), refresh),
 });
 
-function activeView(workout, refresh) {
+function activeView(workout, unit, refresh) {
   const blocks = new Map();
   const list = el('div', {});
   const select = el('select', { 'aria-label': 'Exercise to add' });
@@ -112,7 +113,7 @@ function activeView(workout, refresh) {
     for (const exercise of exercises) {
       let block = blocks.get(exercise.exerciseId);
       if (!block) {
-        block = exerciseBlock(workout.id, exercise, lastSets(records, exercise.exerciseId, current), refresh);
+        block = exerciseBlock(workout.id, exercise, lastSets(records, exercise.exerciseId, current), unit, refresh);
         blocks.set(exercise.exerciseId, block);
         list.append(block.element);
       }
@@ -134,8 +135,10 @@ export function showWorkoutPage() {
     host.replaceChildren();
     let view;
     let shown;
+    let shownUnit;
     const refresh = async () => {
-      const records = await entriesOfTrackers([WORKOUT.id, EXERCISE.id, PLAN.id]);
+      const records = inShownUnit(await entriesOfTrackers([WORKOUT.id, EXERCISE.id, PLAN.id, UNITS.id]));
+      const unit = weightUnit(records);
       const workout = unfinishedWorkout(records);
       if (!workout) {
         stopRest();
@@ -143,9 +146,10 @@ export function showWorkoutPage() {
         return;
       }
       const switched = view && workout.id !== shown;
-      if (!view || switched) {
-        view = activeView(workout, refresh);
+      if (!view || switched || unit !== shownUnit) {
+        view = activeView(workout, unit, refresh);
         shown = workout.id;
+        shownUnit = unit;
         host.replaceChildren(view.element);
       }
       view.show(records, workout);

@@ -74,7 +74,7 @@ export function wallClock(timestamp) {
 }
 
 // An untouched time keeps its original timestamp: its seconds, and which 1:30 it was when the clocks go back.
-function timestampAt(date, time, original) {
+export function timestampAt(date, time, original) {
   const before = original && wallClock(original);
   return before?.date === date && before.time === time ? original : new Date(`${date}T${time}`).toISOString();
 }

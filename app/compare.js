@@ -2,6 +2,7 @@ import { TRACKERS, DAY_TAG, shiftDay, sumMoney, formatAmount, amountOf } from '.
 import { fullDate, dayAndMonth, monthName } from './due.js';
 import { CHARTED, chosenOptions } from './charts.js';
 import { DECISION, answersOf, isOpenDecision } from './decisions.js';
+import { withWeightUnit } from './units.js';
 
 export const PERIOD_DAYS = 42;
 export const MINIMUM_DAYS = 14;
@@ -46,7 +47,7 @@ function rangeText({ start, end }) {
 
 const oneDecimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const roundedToTenth = (number) => Math.round(number * 10) / 10;
-const unitFor = (number, unit) => (number === 1 ? SINGULAR[unit] : unit);
+const unitFor = (number, unit) => (number === 1 ? SINGULAR[unit] ?? unit : unit);
 export const measured = (number, unit) =>
   [oneDecimal.format(number), unit && unitFor(roundedToTenth(number), unit)].filter(Boolean).join(' ');
 
@@ -156,6 +157,7 @@ export function comparisonOf(record, allRecords, today) {
     results: record.value.trackers
       .map((id) => CHARTED.find((tracker) => tracker.id === id))
       .filter(Boolean)
+      .map((tracker) => withWeightUnit(tracker, records))
       .map((tracker) => ({ id: tracker.id, ...trackerResult(tracker, records, record, periods, loggedDates) })),
     also: alsoText(record, records, periods),
   };

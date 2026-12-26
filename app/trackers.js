@@ -16,7 +16,7 @@ export const TRACKERS = [
   { id: 'training', domain: 'Body', label: 'Training', type: 'done', doneLabel: 'Trained', defaultOn: true },
   { id: 'food', domain: 'Body', label: 'Food', type: 'choice', options: ['Home-cooked', 'Ate out', 'Mixed'] },
   { id: 'water', domain: 'Body', label: 'Water', unit: 'glasses', type: 'number', min: 0, integer: true, step: 1, start: 1 },
-  { id: 'fasting', domain: 'Body', label: 'Fasting', type: 'done' },
+  { id: 'fasting', domain: 'Body', label: 'Fasting', type: 'done', timesId: 'fast-times' },
   { id: 'symptoms', domain: 'Body', label: 'Symptoms', type: 'multi', options: ['Headache', 'Fatigue', 'Pain', 'Stomach', 'Cold or flu', 'Allergy', 'Other'] },
   { id: 'medication', domain: 'Body', label: 'Medication', type: 'done', doneLabel: 'Taken' },
   { id: 'checkups', domain: 'Body', label: 'Checkups', ...DUE, lead: 14 },
@@ -62,11 +62,13 @@ const weekdayDate = (date) => {
   return `${parts.weekday} ${parts.day} ${parts.month}`;
 };
 
+export const dateLabel = (date, today) =>
+  `${weekdayDate(date)}${date.slice(0, 4) === today.slice(0, 4) ? '' : ` ${date.slice(0, 4)}`}`;
+
 export function dayLabel(date, today) {
   if (date === today) return 'Today';
   if (date === shiftDay(today, -1)) return 'Yesterday';
-  const year = date.slice(0, 4) === today.slice(0, 4) ? '' : ` ${date.slice(0, 4)}`;
-  return `${weekdayDate(date)}${year}`;
+  return dateLabel(date, today);
 }
 
 export function dayHeading(date, today) {

@@ -13,6 +13,10 @@ import { exerciseCharts } from './charts.js';
 import { figure, forgetFigures } from './chartspage.js';
 import { byId, el, button, field, say, reconcile, replaceHash, isRepeatTap, twoStep, factList, note } from './ui.js';
 import { entriesOfTrackers } from './store.js';
+import { UNITS, inShownUnit, weightUnit } from './units.js';
+import { unitsControl } from './unitspanel.js';
+import { MEASUREMENT_IDS } from './measurements.js';
+import { measurementsView } from './measurementspage.js';
 import { change, openSession, sessionLink, startWorkout, STILL_UNFINISHED, TRAINING_HASH } from './workoutactions.js';
 import { programView } from './programpage.js';
 import { stopRest } from './restbar.js';
@@ -25,7 +29,9 @@ const PROGRAM_PATH = 'program';
 const NAME_TAKEN = 'That name is already in the list.';
 const NO_WORKOUTS = 'No finished workouts yet.';
 
-const load = () => entriesOfTrackers([WORKOUT.id, EXERCISE.id, PLAN.id, PROGRAM.id, TRAINING_ID]);
+const load = async () =>
+  inShownUnit(await entriesOfTrackers(
+    [WORKOUT.id, EXERCISE.id, PLAN.id, PROGRAM.id, TRAINING_ID, UNITS.id, ...MEASUREMENT_IDS]));
 
 const trainingReadings = (records) => readingsOf(records, TRAINING_ID, localDate());
 
@@ -35,8 +41,8 @@ const lineItem = (name, ...details) => el('li', {},
   el('span', { className: 'item-name' }, name),
   ...details.map((detail) => el('span', { className: 'detail' }, detail)));
 
-const performedList = (exercises) => el('ul', {}, ...exercises.map(({ name, sets, kind }) =>
-  lineItem(name, setsText(sets, kind))));
+const performedList = (exercises, unit) => el('ul', {}, ...exercises.map(({ name, sets, kind }) =>
+  lineItem(name, setsText(sets, kind, unit))));
 
 function withRunningLine(view) {
   const running = el('div', {});
@@ -62,7 +68,7 @@ function nextBlock(records, refresh) {
   const rows = exercises.map(({ exerciseId, name: exerciseName, kind, sets, target }) => {
     const previous = lastSets(records, exerciseId);
     return lineItem(exerciseName, planText({ sets, target }, kind),
-      ...(previous.length ? [`Last time: ${setsText(previous, kind)}`] : []));
+      ...(previous.length ? [`Last time: ${setsText(previous, kind, weightUnit(records))}`] : []));
   });
   return [
     el('h2', {}, 'Next workout'),
@@ -79,7 +85,7 @@ function lastBlock(records) {
   if (!last) return [note(NO_WORKOUTS)];
   const { planName, exercises } = last.value;
   const summary = [fullDate(last.date), planName, minutesText(workoutMinutes(last))].filter(Boolean).join(', ');
-  return [el('p', {}, summary), performedList(exercises)];
+  return [el('p', {}, summary), performedList(exercises, weightUnit(records))];
 }
 
 const weeksBlock = (records) => factList(weeklyWorkoutCounts(records, localDate()).map(({ start, count }, index) =>
@@ -99,9 +105,11 @@ function overview(refresh) {
   const last = el('section', {});
   const weeks = el('section', {});
   const start = button('Start empty workout', () => startWorkout(refresh));
+  const units = unitsControl(refresh);
   return {
-    element: el('div', {}, next, el('div', { className: 'actions' }, start), last, weeks, programLink()),
+    element: el('div', {}, next, el('div', { className: 'actions' }, start), last, weeks, programLink(), units.element),
     show(records) {
+      units.show(records);
       next.replaceChildren(...nextBlock(records, refresh));
       last.replaceChildren(el('h2', {}, 'Last workout'), ...lastBlock(records));
       weeks.replaceChildren(el('h2', {}, 'Past 4 weeks'), weeksBlock(records));
@@ -172,13 +180,13 @@ function exerciseView(itemId) {
         ...exerciseCharts(records, exercise.id, localDate()).map(({ name, chart }) => figure(name, chart)),
         sessions.length
           ? el('ul', { className: 'due-items' }, ...sessions.map(({ date, sets, kind }) =>
-            lineItem(fullDate(date), setsText(sets, kind))))
+            lineItem(fullDate(date), setsText(sets, kind, weightUnit(records)))))
           : note(NO_WORKOUTS));
     },
   };
 }
 
-function workoutEntry({ id, date, value }, refresh) {
+function workoutEntry({ id, date, value }, unit, refresh) {
   const day = value.planName ? `${fullDate(date)}, ${value.planName}` : fullDate(date);
   const item = el('li', {});
 
@@ -203,7 +211,7 @@ function workoutEntry({ id, date, value }, refresh) {
   });
 
   item.append(el('details', {}, el('summary', {}, day),
-    performedList(value.exercises),
+    performedList(value.exercises, unit),
     el('div', { className: 'actions' }, reopen, remove)));
   return item;
 }
@@ -218,8 +226,8 @@ function historyView(refresh) {
       empty.hidden = days.length > 0;
       reconcile(list, days.map(({ date, workout }) => ({
         key: workout?.id ?? date,
-        signature: workout?.editedAt ?? 'trained',
-        build: () => (workout ? workoutEntry(workout, refresh) : lineItem(fullDate(date), 'Trained')),
+        signature: workout ? `${workout.editedAt} ${weightUnit(records)}` : 'trained',
+        build: () => (workout ? workoutEntry(workout, weightUnit(records), refresh) : lineItem(fullDate(date), 'Trained')),
       })), empty);
     },
   };
@@ -274,6 +282,7 @@ export const TRAINING_PAGES = {
       view: (refresh) => withRunningLine(exercisesView(refresh)),
       itemView: (itemId) => withRunningLine(exerciseView(itemId)),
     },
+    { path: 'measurements', label: 'Measurements', view: (refresh) => withRunningLine(measurementsView(refresh)) },
     { path: 'history', label: 'History', view: (refresh) => withRunningLine(historyView(refresh)) },
     { path: 'patterns', label: 'Patterns', view: () => withRunningLine(patternsView()) },
   ],

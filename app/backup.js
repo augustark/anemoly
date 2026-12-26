@@ -12,9 +12,12 @@ import {
   BALANCE, BALANCE_AMOUNT, BALANCE_NAME_LIMIT, BALANCE_TYPES, amountId, balanceKey,
 } from './balances.js';
 import { SLEEP_TIMES, isSleep } from './sleep.js';
+import { FAST_TIMES, isFast } from './fasting.js';
 import { FEELING_DETAILS, FEELING_NOTE_LIMIT, REASON_LIMIT } from './feelings.js';
 import { EVENT, eventProblem } from './events.js';
 import { PERSON, PEOPLE_DETAILS, PERSON_NAME_LIMIT } from './people.js';
+import { UNITS, WEIGHT_UNITS, LENGTH_UNITS } from './units.js';
+import { MEASUREMENT, MEASURED_PARTS, PART_KEYS, measurementId, lengthRules } from './measurements.js';
 
 export const APP = 'anemoly';
 const FORMAT = 1;
@@ -30,7 +33,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, MEASUREMENT, MEASURED_PARTS, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -80,7 +83,9 @@ function readSet(set, kind) {
   ensure(otherKinds.every((other) => set[other.field] === undefined));
   ensure(isNumberFor(set[field], rules));
   ensure(set.weight === undefined || isNumberFor(set.weight, WEIGHT_RULES));
-  return { ...(set.weight !== undefined && { weight: set.weight }), [field]: set[field] };
+  ensure(set.unit === undefined || (set.weight !== undefined && WEIGHT_UNITS.includes(set.unit)));
+  const { weight, unit } = set;
+  return { ...(weight !== undefined && { weight }), [field]: set[field], ...(unit !== undefined && { unit }) };
 }
 
 function readPlanned(planned, kind) {
@@ -155,6 +160,10 @@ const valueReaders = {
     return value;
   },
   number(value, tracker) {
+    if (tracker.id === 'weight' && isObject(value)) {
+      ensure(isNumberFor(value.amount, tracker) && WEIGHT_UNITS.includes(value.unit));
+      return { amount: value.amount, unit: value.unit };
+    }
     ensure(isNumberFor(value, tracker));
     return value;
   },
@@ -233,6 +242,12 @@ const valueReaders = {
     ensure(isTimestamp(startedAt) && isTimestamp(wokeAt) && isSleep(value));
     return { startedAt, wokeAt };
   },
+  fastTimes(value) {
+    ensure(isObject(value));
+    const { startedAt, endedAt } = value;
+    ensure(isTimestamp(startedAt) && isTimestamp(endedAt) && isFast(value));
+    return { startedAt, endedAt };
+  },
   feelingDetails(value) {
     ensure(isObject(value));
     const { reasons, note } = value;
@@ -271,6 +286,29 @@ const valueReaders = {
     ensure(isText(balance) && !BALANCE_TYPES.includes(balance) && date.endsWith('-01') && id === amountId(date, balance));
     ensure(isNumberFor(amount, settingTrackers.get('debt')));
     return { balance, amount };
+  },
+  units(value, tracker, { id }) {
+    ensure(isObject(value) && id === UNITS.id);
+    const { weight, unlabelledWeight, length } = value;
+    const hasWeight = weight !== undefined || unlabelledWeight !== undefined;
+    ensure(!hasWeight || (WEIGHT_UNITS.includes(weight) && WEIGHT_UNITS.includes(unlabelledWeight)));
+    ensure(length === undefined ? hasWeight : LENGTH_UNITS.includes(length));
+    return { ...(hasWeight && { weight, unlabelledWeight }), ...(length !== undefined && { length }) };
+  },
+  measuredParts(value, tracker, { id }) {
+    ensure(isObject(value) && id === MEASURED_PARTS.id);
+    const { parts } = value;
+    ensure(Array.isArray(parts) && new Set(parts).size === parts.length && parts.every(isText));
+    ensure(parts.every((part) => PART_KEYS.includes(part)), TOO_NEW);
+    return { parts: [...parts] };
+  },
+  measurement(value, tracker, { id, date }) {
+    ensure(isObject(value));
+    const { part, length, unit } = value;
+    ensure(isText(part));
+    ensure(PART_KEYS.includes(part), TOO_NEW);
+    ensure(id === measurementId(date, part) && LENGTH_UNITS.includes(unit) && isNumberFor(length, lengthRules(unit)));
+    return { part, length, unit };
   },
   person(value) {
     ensure(isObject(value));

@@ -1,6 +1,7 @@
 import { localDate } from './trackers.js';
 import { READABLE, latestReading } from './conditions.js';
 import { SLEEP_STARTED_KEY, clockTime } from './sleep.js';
+import { FASTING_STARTED_KEY, startText } from './fasting.js';
 import { WORKOUT, unfinishedWorkout } from './workout.js';
 import { byId, el, enqueue, isOn, labelOf } from './ui.js';
 import { entriesOfTrackers, entriesWithTotals, getSettings } from './store.js';
@@ -10,8 +11,10 @@ const LOAD_FAILED = "Couldn't open your readings. Close the app and open it agai
 
 function runningNow(records) {
   const sleepStartedAt = localStorage.getItem(SLEEP_STARTED_KEY);
+  const fastStartedAt = localStorage.getItem(FASTING_STARTED_KEY);
   const running = [
     sleepStartedAt && el('a', { href: '#/' }, `Sleep timer, since ${clockTime(sleepStartedAt)}`),
+    fastStartedAt && el('a', { href: '#/' }, `Fast timer, since ${startText(fastStartedAt)}`),
     unfinishedWorkout(records) && el('a', { href: '#/workout' }, 'Workout, not finished yet'),
   ].filter(Boolean);
   if (!running.length) return [];

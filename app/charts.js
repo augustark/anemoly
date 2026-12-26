@@ -1,6 +1,7 @@
 import { TRACKERS, shiftDay, sumMoney, formatAmount, amountOf } from './trackers.js';
 import { addMonths, daysUntil, monthStart, fullDate, monthName } from './due.js';
 import { KINDS, historyOf } from './workout.js';
+import { withWeightUnit, nameWithUnit, weightUnit } from './units.js';
 
 export const RANGES = [30, 90];
 export const MONTHS_SHOWN = 12;
@@ -16,6 +17,8 @@ const SHORTEST_EXERCISE_CHART = 30;
 // ponytail: six months, so day-and-month labels stay unambiguous; add a range choice if older progress matters.
 const LONGEST_EXERCISE_CHART = 180;
 const LONGEST_WORKOUT_GAP = 14;
+export const AVERAGE_WINDOW_DAYS = 14;
+export const AVERAGE_MINIMUM_READINGS = 4;
 const NORMAL_READINGS = 7;
 const TICK_INTERVALS = 3;
 const NICE_STEPS = [1, 2, 5, 10];
@@ -128,7 +131,8 @@ function plot(tracker, entries, axis, everything, today) {
   };
 }
 
-export function chartFor(tracker, records, decisions, today, days) {
+export function chartFor(charted, records, decisions, today, days) {
+  const tracker = withWeightUnit(charted, records);
   const monthly = tracker.type === 'monthly';
   const axis = monthly ? monthAxis(today) : dayAxis(today, days);
   const everything = records
@@ -154,9 +158,37 @@ export function chartFor(tracker, records, decisions, today, days) {
   };
 }
 
+export const averagePoints = (readings) => readings.flatMap(({ date }) => {
+  const recent = readings.filter((other) => other.date <= date && daysUntil(date, other.date) < AVERAGE_WINDOW_DAYS);
+  if (recent.length < AVERAGE_MINIMUM_READINGS) return [];
+  return [{ date, value: recent.reduce((sum, { value }) => sum + value, 0) / recent.length }];
+});
+
+// Readings are left unjoined, so the only line on this chart is the average.
+export function weightChart(records, today, days) {
+  const tracker = TRACKERS.find(({ id }) => id === 'weight');
+  const chart = chartFor(tracker, records, [], today, days);
+  if (!chart) return null;
+  const readings = records.filter(({ trackerId, deleted }) => trackerId === tracker.id && !deleted);
+  const inRange = averagePoints(readings.sort((a, b) => a.date.localeCompare(b.date)))
+    .filter(({ date }) => date >= chart.axis.start && date <= today)
+    .map((point) => ({ ...point, slot: chart.axis.slot(point.date) }));
+  const average = segments(inRange, AVERAGE_WINDOW_DAYS).filter((run) => run.length > 1);
+  if (!average.length) return { ...chart, runs: [] };
+  const values = [...chart.points, ...average.flat()].map(({ value }) => value);
+  return {
+    ...chart,
+    runs: [],
+    ticks: niceTicks(Math.min(...values), Math.max(...values)),
+    average,
+    averageText: `The line is the average of the readings in the ${AVERAGE_WINDOW_DAYS} days up to each one, `
+      + `drawn where there are at least ${AVERAGE_MINIMUM_READINGS}.`,
+  };
+}
+
 const highest = (sets, field) => Math.max(...sets.map((set) => set[field]));
 
-function exerciseLine(name, days, axis, integer) {
+function dayLine(name, days, axis, integer) {
   const points = days.map(({ date, value }) => ({ date, value, slot: axis.slot(date) }));
   const values = points.map(({ value }) => value);
   return {
@@ -173,6 +205,12 @@ function exerciseLine(name, days, axis, integer) {
       markers: [],
     },
   };
+}
+
+export function measurementChart(points, today, days) {
+  const axis = dayAxis(today, days);
+  const inRange = points.filter(({ date }) => date >= axis.start && date <= today);
+  return inRange.length ? dayLine('', inRange, axis, false).chart : null;
 }
 
 export function exerciseCharts(records, exerciseId, today) {
@@ -193,14 +231,14 @@ export function exerciseCharts(records, exerciseId, today) {
     .filter(({ sets }) => sets.length);
   if (!weighted.length) {
     const best = days.map(({ date, sets }) => ({ date, value: highest(sets, field) }));
-    return [exerciseLine(timed ? 'Longest set, seconds' : 'Most reps in a set', best, axis, true)];
+    return [dayLine(timed ? 'Longest set, seconds' : 'Most reps in a set', best, axis, true)];
   }
 
   const heaviest = weighted.map(({ date, sets }) => ({ date, sets, value: highest(sets, 'weight') }));
   const atHeaviest = heaviest.map(({ date, sets, value }) =>
     ({ date, value: highest(sets.filter(({ weight }) => weight === value), field) }));
   return [
-    exerciseLine('Heaviest weight', heaviest, axis, false),
-    exerciseLine(timed ? 'Longest set at that weight, seconds' : 'Most reps at that weight', atHeaviest, axis, true),
+    dayLine(nameWithUnit('Heaviest weight', weightUnit(records)), heaviest, axis, false),
+    dayLine(timed ? 'Longest set at that weight, seconds' : 'Most reps at that weight', atHeaviest, axis, true),
   ];
 }

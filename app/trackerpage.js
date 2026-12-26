@@ -11,6 +11,8 @@ import { byId, el, button, enqueue, labelOf, factList, note, replaceHash, table,
 import { entriesOfTrackers, getSettings } from './store.js';
 import { TRAINING_PAGES } from './trainingpage.js';
 import { SLEEP_PAGES } from './sleeppage.js';
+import { FASTING_PAGES } from './fastingpage.js';
+import { WEIGHT_PAGES } from './weightpage.js';
 import { FEELING_PAGES } from './feelingspage.js';
 import { FEELINGS } from './feelings.js';
 import { MONEY_PAGES } from './moneypage.js';
@@ -25,6 +27,8 @@ const MARK = '●';
 const NAMED_PAGES = {
   training: { title: 'Training', trackerIds: ['training'], ...TRAINING_PAGES },
   sleep: { title: 'Sleep', trackerIds: ['sleep'], ...SLEEP_PAGES },
+  fasting: { title: 'Fasting', trackerIds: ['fasting'], ...FASTING_PAGES },
+  weight: { title: 'Weight', trackerIds: ['weight'], ...WEIGHT_PAGES },
   feelings: { title: 'Mood, Energy and Stress', trackerIds: FEELINGS.map(({ id }) => id), ...FEELING_PAGES },
   money: {
     title: 'Money',

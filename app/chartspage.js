@@ -2,6 +2,7 @@ import { DAY_TAG, localDate, formatAmount } from './trackers.js';
 import { dayAndMonth, shortMonthAndYear } from './due.js';
 import { CHARTED, RANGES, MONTHS_SHOWN, chartFor } from './charts.js';
 import { DECISION } from './decisions.js';
+import { withWeightUnit, nameWithUnit } from './units.js';
 import { byId, el, button, enqueue, isOn, labelOf } from './ui.js';
 import { entriesWithTotals, getSettings } from './store.js';
 
@@ -92,8 +93,10 @@ function lineMarks(chart, frame) {
   const joins = chart.runs.filter((run) => run.length > 1).map((run) =>
     svg('polyline', { class: 'join', points: run.map(({ slot, value }) => `${x(slot)},${y(value)}`).join(' ') }));
   const radius = Math.max(2.5, Math.min(4, frame.slotWidth / 2 + 1));
+  const averages = (chart.average ?? []).map((run) =>
+    svg('polyline', { class: 'average', points: run.map(({ slot, value }) => `${x(slot)},${y(value)}`).join(' ') }));
   const dots = chart.points.map(({ slot, value }) => svg('circle', { class: 'dot', cx: x(slot), cy: y(value), r: radius }));
-  return [...rules, ...normal, ...joins, ...dots];
+  return [...rules, ...normal, ...joins, ...averages, ...dots];
 }
 
 const MARKS = { grid: gridMarks, bars: barMarks, line: lineMarks };
@@ -128,7 +131,7 @@ const SHAPE_NAMES = { grid: 'marks by day', bars: 'daily totals as bars', line: 
 
 export const forgetFigures = () => observer.disconnect();
 
-export function figure(name, chart) {
+export function figure(name, chart, { titled = true } = {}) {
   const span = chart.monthly ? `last ${MONTHS_SHOWN} months` : `last ${chart.axis.length} days`;
   const plot = el('div', { className: 'plot', role: 'img', 'aria-label': `${name}, ${SHAPE_NAMES[chart.form]}, ${span}` });
   plot.style.height = `${TOP + plotHeight(chart) + AXIS_HEIGHT}px`;
@@ -138,16 +141,30 @@ export function figure(name, chart) {
   const notes = [
     chart.monthly && `Last ${MONTHS_SHOWN} months.`,
     chart.normalText,
+    chart.averageText,
     ...chart.markers.map(({ date, text }) => `Line on ${dayAndMonth(date)}: ${text}`),
   ].filter(Boolean);
   const table = chart.readings && el('table', {},
     el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Date'), el('th', { scope: 'col' }, 'Value'))),
     el('tbody', {}, ...chart.readings.map(({ date, text }) => el('tr', {}, el('td', {}, date), el('td', {}, text)))));
   return el('figure', {},
-    el('h2', {}, name),
+    ...(titled ? [el('h2', {}, name)] : []),
     plot,
     el('figcaption', {}, ...notes.map((note) => el('p', { className: 'hint' }, note))),
     ...(table ? [el('details', {}, el('summary', { 'aria-label': `Readings: ${name}` }, 'Readings'), table)] : []));
+}
+
+export function rangePicker(show) {
+  const pick = (days) => {
+    range = days;
+    for (const node of buttons) node.setAttribute('aria-pressed', String(node.value === String(days)));
+    show(days);
+  };
+  const buttons = RANGES.map((days) => button(`${days} days`, () => pick(days), { value: String(days) }));
+  return {
+    element: el('div', { className: 'range', role: 'group', 'aria-label': 'Range' }, ...buttons),
+    show: () => pick(range),
+  };
 }
 
 export function showChartsPage() {
@@ -161,22 +178,21 @@ export function showChartsPage() {
     const decisions = records.filter(({ trackerId }) => trackerId === DECISION.id);
     const figures = el('div', {});
 
-    const showRange = (days) => {
-      range = days;
-      for (const node of buttons) node.setAttribute('aria-pressed', String(node.value === String(days)));
+    const picker = rangePicker((days) => {
       observer.disconnect();
       const today = localDate();
       const drawn = trackers.flatMap((tracker) => {
-        const chart = chartFor(tracker, records, decisions, today, range);
-        return chart ? [figure(labelOf(tracker, settings), chart)] : [];
+        const chart = chartFor(tracker, records, decisions, today, days);
+        const { unit } = withWeightUnit(tracker, records);
+        const name = labelOf(tracker, settings);
+        return chart ? [figure(tracker.id === 'weight' ? nameWithUnit(name, unit) : name, chart)] : [];
       });
       figures.replaceChildren(...(drawn.length
         ? drawn
         : [el('p', { className: 'empty' }, 'Nothing to chart in this range yet.')]));
-    };
-    const buttons = RANGES.map((days) => button(`${days} days`, () => showRange(days), { value: String(days) }));
+    });
 
-    host.append(el('div', { className: 'range', role: 'group', 'aria-label': 'Range' }, ...buttons), figures);
-    showRange(range);
+    host.append(picker.element, figures);
+    picker.show();
   }, LOAD_FAILED);
 }

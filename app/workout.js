@@ -64,12 +64,13 @@ export function planText({ sets, target }, kind) {
   return `Plan: ${sets} × ${target}${kind === 'time' ? ' s' : ''}`;
 }
 
-export function setText(set, kind) {
+export function setText(set, kind, unit) {
   const count = kind === 'time' ? `${set.seconds} s` : `${set.reps}`;
-  return set.weight === undefined ? count : `${set.weight} × ${count}`;
+  if (set.weight === undefined) return count;
+  return `${set.weight}${unit ? ` ${unit}` : ''} × ${count}`;
 }
 
-export const setsText = (sets, kind) => sets.map((set) => setText(set, kind)).join(', ');
+export const setsText = (sets, kind, unit) => sets.map((set) => setText(set, kind, unit)).join(', ');
 
 export function parseSet(kind, weightText, countText) {
   const { inputLabel, field, rules } = KINDS[kind];
