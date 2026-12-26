@@ -93,6 +93,15 @@
     <div id="charts-content"></div>
   </main>
 
+  <main id="conditions" hidden>
+    <header>
+      <a class="back" href="#/">Back</a>
+      <h1 tabindex="-1">Conditions</h1>
+      <p class="intro">Your latest reading from each tracker, and the one before it.</p>
+    </header>
+    <div id="conditions-content"></div>
+  </main>
+
   <main id="workout" hidden>
     <header>
       <a class="back" href="#/">Back</a>
@@ -114,9 +123,10 @@
     <a href="#/due" data-pages="due">Due</a>
     <a href="#/decisions" data-pages="decisions">Decisions</a>
     <a href="#/charts" data-pages="charts">Charts</a>
-    <button type="button" popovertarget="more" data-pages="trackers backup">More</button>
+    <button type="button" popovertarget="more" data-pages="conditions trackers backup">More</button>
   </nav>
   <div id="more" popover>
+    <a href="#/conditions">Conditions</a>
     <a href="#/trackers">Trackers</a>
     <a href="#/backup">Backup</a>
   </div>

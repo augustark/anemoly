@@ -1,5 +1,7 @@
 import { numberError } from './trackers.js';
 
+export const SLEEP_STARTED_KEY = 'anemoly.sleepStartedAt';
+
 const MINUTE_MS = 60_000;
 const DAY_MINUTES = 24 * 60;
 const DAY_HOURS = 24;

@@ -17,11 +17,12 @@ import { byId, el, button, say, enqueue, isOn, labelOf, isRepeatTap, twoStep } f
 import { dueBlock, showDuePage } from './duepage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
+import { showConditionsPage } from './conditionspage.js';
 import { showWorkoutPage } from './workoutpage.js';
 import { showHistoryPage } from './historypage.js';
 import { DECISION } from './decisions.js';
 import {
-  SLEEP_TIMES, isTooShort, isTooLong, hoursWith, hoursWithout, clockTime, sleepText,
+  SLEEP_STARTED_KEY, SLEEP_TIMES, isTooShort, isTooLong, hoursWith, hoursWithout, clockTime, sleepText,
 } from './sleep.js';
 import { PLAN, WORKOUT, plansLeftOn, unfinishedWorkout } from './workout.js';
 
@@ -35,11 +36,11 @@ const BACKUP_HASH = '#/backup';
 const DUE_HASH = '#/due';
 const DECISIONS_HASH = '#/decisions';
 const CHARTS_HASH = '#/charts';
+const CONDITIONS_HASH = '#/conditions';
 const WORKOUT_HASH = '#/workout';
 const HISTORY_HASH = '#/history';
 const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
-const SLEEP_STARTED_KEY = 'anemoly.sleepStartedAt';
 const SLEEP_TIMER_ACTION = 'sleep-timer';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
 const DAY_CHECK_MS = 20_000;
@@ -628,6 +629,7 @@ const pages = {
   [DUE_HASH]: { id: 'due', show: showDuePage },
   [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
   [CHARTS_HASH]: { id: 'charts', show: showChartsPage },
+  [CONDITIONS_HASH]: { id: 'conditions', show: showConditionsPage },
   [WORKOUT_HASH]: { id: 'workout', show: showWorkoutPage },
   [HISTORY_HASH]: { id: 'history', show: showHistoryPage },
 };
