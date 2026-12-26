@@ -30,6 +30,10 @@
       <button type="button" id="next-day" aria-label="Next day">›</button>
     </header>
     <div id="readings"></div>
+    <aside id="latest" aria-labelledby="latest-title">
+      <h2 id="latest-title">Latest readings</h2>
+      <div id="latest-content"></div>
+    </aside>
   </main>
 
   <main id="trackers" hidden>
@@ -120,9 +124,13 @@
 
   <nav id="bar" aria-label="Pages">
     <a href="#/" data-pages="daily">Log</a>
+    <a href="#/conditions" data-pages="conditions" class="wide-only">Conditions</a>
     <a href="#/due" data-pages="due">Due</a>
     <a href="#/decisions" data-pages="decisions">Decisions</a>
     <a href="#/charts" data-pages="charts">Charts</a>
+    <a href="#/workout" data-pages="workout history" class="wide-only">Workout</a>
+    <a href="#/trackers" data-pages="trackers" class="wide-only">Trackers</a>
+    <a href="#/backup" data-pages="backup" class="wide-only">Backup</a>
     <button type="button" popovertarget="more" data-pages="conditions trackers backup">More</button>
   </nav>
   <div id="more" popover>

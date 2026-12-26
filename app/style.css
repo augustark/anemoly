@@ -9,7 +9,12 @@
   --target: 2.75rem;
   --bar-height: calc(3rem + 1px + env(safe-area-inset-bottom));
 }
-:root:has(#bar[hidden]) { --bar-height: env(safe-area-inset-bottom); }
+#latest { display: none; }
+
+@media (width < 60rem) {
+  .wide-only, #bar.off-on-phone { display: none; }
+  :root:has(#bar.off-on-phone) { --bar-height: env(safe-area-inset-bottom); }
+}
 html { scroll-padding-bottom: calc(var(--bar-height) + 0.5rem); }
 
 @media (prefers-color-scheme: dark) {
@@ -250,3 +255,31 @@ figcaption p { overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; margin-bottom: 0.5rem; }
 th, td { padding: 0.25rem 0.5rem 0.25rem 0; border-bottom: 1px solid var(--hairline); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 th { color: var(--muted); font-weight: 600; }
+
+@media (min-width: 60rem) {
+  :root {
+    --bar-height: 0px;
+    --menu-width: 12rem;
+    --gap: 2.5rem;
+    --log-width: 35rem;
+    --latest-width: 20rem;
+    --layout-width: calc(var(--menu-width) + var(--log-width) + var(--latest-width) + 3 * var(--gap));
+    --edge: max(0px, (100vw - var(--layout-width)) / 2);
+  }
+
+  body { max-width: none; padding: 1rem var(--gap) 2rem calc(var(--edge) + var(--menu-width) + var(--gap)); }
+  main, #rest { max-width: var(--log-width); }
+  #daily { display: grid; grid-template: auto 1fr / minmax(0, 7fr) minmax(0, 4fr); column-gap: var(--gap); max-width: calc(var(--log-width) + var(--gap) + var(--latest-width)); }
+  #daily > header, #readings { grid-column: 1; }
+  #latest { display: block; grid-area: 1 / 2 / span 2; }
+  #latest h2 { margin-top: 0.875rem; }
+
+  #bar { inset: 0 auto 0 var(--edge); display: flex; flex-direction: column; width: var(--menu-width); padding: 1rem 0; overflow-y: auto; border-top: 0; border-right: 1px solid var(--hairline); font-size: 1rem; }
+  #bar > * { flex: none; justify-content: flex-start; min-height: var(--target); padding: 0 1rem; border-top: 0; border-left: 3px solid transparent; }
+  #bar > [aria-current="page"] { border-left-color: var(--accent); }
+  #bar > button, #more { display: none; }
+  /* The menu already leads back to the log; Workout history keeps its link to Workout. */
+  .back[href="#/"] { display: none; }
+
+  #message { left: calc(var(--edge) + var(--menu-width) + var(--gap)); max-width: var(--log-width); margin: 0; }
+}

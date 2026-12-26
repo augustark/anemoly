@@ -26,21 +26,33 @@ function readingRow(label, { latest, previous }) {
     ...(previous ? [el('span', { className: 'detail' }, `Before: ${previous.text}, ${previous.when}`)] : []));
 }
 
+async function readingRows() {
+  const settings = await getSettings();
+  const trackers = READABLE.filter((tracker) => isOn(tracker, settings));
+  const records = await entriesOfTrackers(trackers.map(({ id }) => id));
+  const today = localDate();
+  return trackers.flatMap((tracker) => {
+    const reading = latestReading(tracker, records, today);
+    return reading ? [{ domain: tracker.domain, row: readingRow(labelOf(tracker, settings), reading) }] : [];
+  });
+}
+
+const readingList = (rows) => el('ul', { className: 'due-items' }, ...rows.map(({ row }) => row));
+
+const noReadings = () => el('p', { className: 'empty' }, 'No readings yet.');
+
+export async function fillLatest() {
+  const rows = await readingRows();
+  byId('latest-content').replaceChildren(rows.length ? readingList(rows) : noReadings());
+}
+
 export function showConditionsPage() {
   return enqueue(async () => {
     const host = byId('conditions-content');
     host.replaceChildren();
-    const settings = await getSettings();
-    const trackers = READABLE.filter((tracker) => isOn(tracker, settings));
-    const records = await entriesOfTrackers([...trackers.map(({ id }) => id), WORKOUT.id]);
-    const today = localDate();
-    const read = trackers.flatMap((tracker) => {
-      const reading = latestReading(tracker, records, today);
-      return reading ? [{ domain: tracker.domain, row: readingRow(labelOf(tracker, settings), reading) }] : [];
-    });
-    const sections = [...Map.groupBy(read, ({ domain }) => domain)].map(([domain, rows]) =>
-      el('section', {}, el('h2', {}, domain), el('ul', { className: 'due-items' }, ...rows.map(({ row }) => row))));
-    const empty = el('p', { className: 'empty' }, 'No readings yet.');
-    host.append(...runningNow(records.filter(({ trackerId }) => trackerId === WORKOUT.id)), ...(sections.length ? sections : [empty]));
+    const rows = await readingRows();
+    const sections = [...Map.groupBy(rows, ({ domain }) => domain)].map(([domain, inDomain]) =>
+      el('section', {}, el('h2', {}, domain), readingList(inDomain)));
+    host.append(...runningNow(await entriesOfTrackers([WORKOUT.id])), ...(sections.length ? sections : [noReadings()]));
   }, LOAD_FAILED);
 }

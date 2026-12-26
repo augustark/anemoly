@@ -17,7 +17,7 @@ import { byId, el, button, say, enqueue, isOn, labelOf, isRepeatTap, twoStep } f
 import { dueBlock, showDuePage } from './duepage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
-import { showConditionsPage } from './conditionspage.js';
+import { fillLatest, showConditionsPage } from './conditionspage.js';
 import { showWorkoutPage } from './workoutpage.js';
 import { showHistoryPage } from './historypage.js';
 import { DECISION } from './decisions.js';
@@ -45,7 +45,10 @@ const SLEEP_TIMER_ACTION = 'sleep-timer';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
 const DAY_CHECK_MS = 20_000;
 const PASSWORD_MIN_LENGTH = 8;
-const PAGES_WITHOUT_BAR = ['workout', 'history'];
+const PAGES_WITHOUT_PHONE_BAR = ['workout', 'history'];
+
+// Matches the breakpoint in style.css.
+const wideWindow = matchMedia('(min-width: 60rem)');
 
 const dayName = byId('day-name');
 const bar = byId('bar');
@@ -401,6 +404,10 @@ function renderHeader(date) {
   nextDay.setAttribute('aria-disabled', String(date >= today));
 }
 
+const fillLatestIfShown = async () => {
+  if (wideWindow.matches) await fillLatest();
+};
+
 function showDay() {
   const { date } = state;
   return enqueue(async () => {
@@ -434,8 +441,11 @@ function showDay() {
         for (const control of view.monthly) control.show(ownEntries(monthEntries, control.tracker));
         elements.push(el('h2', {}, monthName(view.month)), ...view.monthly.map(({ element }) => element));
       }
-      await view.refresh();
-      refreshSummaries = view.refresh;
+      refreshSummaries = async () => {
+        await view.refresh();
+        await fillLatestIfShown();
+      };
+      await refreshSummaries();
       renderHeader(date);
       host.replaceChildren(...elements);
     } catch (error) {
@@ -640,7 +650,7 @@ function route() {
   dropPendingRestore();
   const current = page?.id ?? 'daily';
   byId('daily').hidden = Boolean(page);
-  bar.hidden = PAGES_WITHOUT_BAR.includes(current);
+  bar.classList.toggle('off-on-phone', PAGES_WITHOUT_PHONE_BAR.includes(current));
   moreMenu.togglePopover(false);
   for (const item of bar.children) {
     if (item.dataset.pages.split(' ').includes(current)) item.setAttribute('aria-current', 'page');
@@ -719,6 +729,8 @@ setInterval(() => {
   const typing = document.activeElement?.matches('#readings input, #readings select');
   if (state.followsToday && state.date !== localDate() && !typing) goToDay(localDate());
 }, DAY_CHECK_MS);
+
+wideWindow.onchange = () => enqueue(fillLatestIfShown, LOAD_FAILED);
 
 onUpgradeBlocked((blocked) => say(blocked ? UPGRADE_BLOCKED : ''));
 navigator.storage?.persist?.().catch(console.error);
