@@ -1,14 +1,20 @@
 import { TRACKERS, localDate, shiftDay } from './trackers.js';
 import { weekdayOf } from './workout.js';
 import { HABITS, isHabitId } from './habits.js';
+import { JOURNAL, JOURNAL_LIMIT } from './journal.js';
+import { passageOn } from './passages.js';
 
 export const ROUTINE = { id: 'routine', label: 'Routine', type: 'routine', multiple: true };
 export const ROUTINE_DAY = { id: 'routine-day', label: 'Routine day', type: 'routineDay', multiple: true };
 export const ROUTINE_SOURCES = [ROUTINE.id, ROUTINE_DAY.id];
 export const ROUTINE_NAME_LIMIT = 40;
+export const ROUTINE_CUE_LIMIT = 60;
 export const STEP_LIMIT = 30;
 export const STEP_TEXT_LIMIT = 100;
-export const STEP_KINDS = ['habit', 'tracker', 'text'];
+export const STEP_KINDS = ['habit', 'tracker', 'text', 'question', 'reading'];
+export const READINGS = { stoic: 'Stoic passage' };
+// Kinds whose words are typed rather than chosen, with what to say when there are none.
+export const TYPED_KINDS = { text: 'Write the step first.', question: 'Write the question first.' };
 export const REMOVED_ROUTINE = 'Removed routine';
 
 const STEP_TRACKER_TYPES = ['done', 'choice', 'multi', 'number'];
@@ -30,33 +36,40 @@ export const routinesOn = (routines, date) => routines.filter(({ days }) => days
 
 const kindOf = (step) => STEP_KINDS.find((kind) => step[kind] !== undefined);
 
-const sameTarget = (step, other) => kindOf(step) !== 'text' && step[kindOf(step)] === other[kindOf(step)];
+const isTyped = (kind) => Object.hasOwn(TYPED_KINDS, kind);
+
+const sameTarget = (step, other) => !isTyped(kindOf(step)) && step[kindOf(step)] === other[kindOf(step)];
 
 export function addStep(steps, step) {
   if (steps.length >= STEP_LIMIT) return { error: `A routine holds up to ${STEP_LIMIT} steps.` };
   const kind = kindOf(step);
-  const clean = kind === 'text' ? { ...step, text: step.text.trim() } : step;
-  if (kind === 'text' && !clean.text) return { error: 'Write the step first.' };
-  if (kind === 'text' && clean.text.length > STEP_TEXT_LIMIT) return { error: `Use at most ${STEP_TEXT_LIMIT} characters.` };
+  const clean = isTyped(kind) ? { ...step, [kind]: step[kind].trim() } : step;
+  if (isTyped(kind) && !clean[kind]) return { error: TYPED_KINDS[kind] };
+  if (isTyped(kind) && clean[kind].length > STEP_TEXT_LIMIT) return { error: `Use at most ${STEP_TEXT_LIMIT} characters.` };
   if (!clean[kind]) return { error: `Choose a ${kind}.` };
   if (steps.some((other) => sameTarget(clean, other))) return { error: `That ${kind} is already in this routine.` };
   return { steps: [...steps, clean] };
 }
 
+const switchedOn = (tracker, settings) => settings.get(tracker.id)?.on ?? Boolean(tracker.defaultOn);
+
 // Why a step is left out of a run, if it is.
 export function describeStep(step, habits, settings) {
   if (step.text !== undefined) return { name: step.text };
+  if (step.question !== undefined) {
+    return { name: step.question, ...(!switchedOn(JOURNAL, settings) && { hidden: 'Journal is off' }) };
+  }
+  if (step.reading !== undefined) return { name: READINGS[step.reading] };
   if (step.tracker !== undefined) {
     const tracker = STEP_TRACKERS.find(({ id }) => id === step.tracker);
-    const on = settings.get(tracker.id)?.on ?? Boolean(tracker.defaultOn);
-    return { name: tracker.label, tracker, ...(!on && { hidden: 'Off' }) };
+    return { name: tracker.label, tracker, ...(!switchedOn(tracker, settings) && { hidden: 'Off' }) };
   }
   const habit = habits.find(({ id }) => id === step.habit);
   if (!habit) return { name: 'Removed habit', hidden: 'Removed habit' };
   return { name: habit.name, ...(habit.away && { hidden: 'Put away' }) };
 }
 
-export function planRoutine(records, { id, name, days, steps }, today, newId) {
+export function planRoutine(records, { id, name, cue, days, steps }, today, newId) {
   const routines = routineList(records);
   const previous = routines.find((routine) => routine.id === id);
   if (id && !previous) return { writes: [] };
@@ -65,6 +78,8 @@ export function planRoutine(records, { id, name, days, steps }, today, newId) {
   if (trimmed.length > ROUTINE_NAME_LIMIT) return { error: `Use at most ${ROUTINE_NAME_LIMIT} characters.` };
   const taken = routines.find((routine) => routine.id !== id && routine.name.toLowerCase() === trimmed.toLowerCase());
   if (taken) return { error: `There is already a routine called ${taken.name}.` };
+  const follows = (cue ?? previous?.cue ?? '').trim();
+  if (follows.length > ROUTINE_CUE_LIMIT) return { error: `Use at most ${ROUTINE_CUE_LIMIT} characters for the cue.` };
   let checked = [];
   for (const step of steps ?? previous?.steps ?? []) {
     const added = addStep(checked, step);
@@ -72,7 +87,7 @@ export function planRoutine(records, { id, name, days, steps }, today, newId) {
     checked = added.steps;
   }
   const value = {
-    name: trimmed, days: [...new Set(days ?? previous?.days ?? [])].sort(), steps: checked,
+    name: trimmed, ...(follows && { cue: follows }), days: [...new Set(days ?? previous?.days ?? [])].sort(), steps: checked,
   };
   return { writes: [{ id: previous?.id ?? newId, trackerId: ROUTINE.id, date: previous?.date ?? today, value }] };
 }
@@ -84,13 +99,33 @@ export function textsDone(records, routineId, date) {
   return liveOf(records, ROUTINE_DAY.id).find(({ id }) => id === routineDayId(date, routineId))?.value.done ?? [];
 }
 
+const stepOf = (records, routineId, stepId) =>
+  routineList(records).find(({ id }) => id === routineId)?.steps.find(({ id }) => id === stepId);
+
+// The Journal entry is the only record that a question was answered, so it is also what ticks the step.
+export const answerOn = (journalRecords, stepId, date) => liveOf(journalRecords, JOURNAL.id)
+  .filter((entry) => entry.date === date && entry.value.step === stepId)
+  .sort((a, b) => b.editedAt.localeCompare(a.editedAt))[0];
+
+export function planStepAnswer(journalRecords, routineRecords, { routineId, stepId, date, text }, today, newId) {
+  const step = stepOf(routineRecords, routineId, stepId);
+  if (step?.question === undefined) return { error: 'That question is no longer in this routine.' };
+  if (date > today) return { error: 'Choose a date up to today.' };
+  const trimmed = text.trim();
+  if (!trimmed) return { error: 'Write something first.' };
+  if (trimmed.length > JOURNAL_LIMIT) return { error: `Use at most ${JOURNAL_LIMIT} characters.` };
+  const previous = answerOn(journalRecords, stepId, date);
+  const value = { text: trimmed, question: previous?.value.question ?? step.question, step: stepId };
+  return { writes: [{ id: previous?.id ?? newId, trackerId: JOURNAL.id, date, value }] };
+}
+
 export function planTapText(records, routineId, stepId, date, today) {
-  const step = routineList(records).find(({ id }) => id === routineId)?.steps.find(({ id }) => id === stepId);
-  if (date > today || step?.text === undefined) return { writes: [] };
+  const step = stepOf(records, routineId, stepId);
+  if (date > today || (step?.text === undefined && step?.reading === undefined)) return { writes: [] };
   const done = textsDone(records, routineId, date);
   const next = done.some(({ id }) => id === stepId)
     ? done.filter(({ id }) => id !== stepId)
-    : [...done, { id: stepId, text: step.text }];
+    : [...done, { id: stepId, text: step.text ?? passageOn(date).source }];
   const day = { id: routineDayId(date, routineId), trackerId: ROUTINE_DAY.id, date, value: { routine: routineId, done: next } };
   return { writes: [next.length ? day : removed(day)] };
 }

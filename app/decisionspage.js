@@ -130,7 +130,7 @@ function answerForm(record, choice, { cancel, choices, refresh }) {
   });
 }
 
-function resultNodes({ lines, rows }) {
+export function resultNodes({ lines, rows }) {
   if (lines) return lines.map((text) => el('p', {}, text));
   const headings = ['', 'Before', 'After'].map((text) => el(text ? 'th' : 'td', {}, text));
   return [el('table', {}, el('tr', {}, ...headings),

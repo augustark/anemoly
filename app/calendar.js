@@ -3,6 +3,7 @@ import { addMonths, nextAnniversary, nextOccurrence, openItems, doneStatement } 
 import { comingWorkouts } from './workout.js';
 import { DECISION, openDecisions } from './decisions.js';
 import { EVENT, occurrences } from './events.js';
+import { NOTE, shortened } from './notes.js';
 import { PEOPLE_DETAILS, personList, namesOf } from './people.js';
 
 export function hiddenKinds(saved) {
@@ -87,6 +88,11 @@ export function calendarItems(records, { trackers, month, today, hidden = new Se
   }
   for (const { id, value } of openDecisions(of(DECISION.id))) {
     add(value.revisit, { key: id, id, kind: DECISION.id, text: `Revisit: ${value.decision}` });
+  }
+  // Only to-dos have these days.
+  for (const { id, value: { due: dueOn, doneOn, text } } of of(NOTE.id)) {
+    const date = doneOn ?? dueOn;
+    if (date) add(date, { key: `todo ${id}`, id, kind: NOTE.id, text: `${doneOn ? 'Done: ' : ''}${shortened(text)}` });
   }
   return byDate;
 }

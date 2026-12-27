@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ROUTINE, ROUTINE_DAY, STEP_LIMIT, addStep, describeStep, planRoutine, planRemoveRoutine, planTapText, textsDone,
-  routineList, routinesOn, routineDays, routineDayId, runAddress, runHash,
+  ROUTINE, ROUTINE_DAY, STEP_LIMIT, STEP_TEXT_LIMIT, addStep, describeStep, planRoutine, planRemoveRoutine, planTapText, textsDone,
+  routineList, routinesOn, routineDays, routineDayId, runAddress, runHash, planStepAnswer, answerOn,
 } from '../app/routines.js';
 import { buildBackup, parseBackup, DAMAGED, TOO_NEW } from '../app/backup.js';
+import { PASSAGES, passageOn } from '../app/passages.js';
 
 process.env.TZ = 'Europe/London';
 
@@ -53,6 +54,49 @@ test('steps are left out of a run when off, put away or removed', () => {
   assert.equal(hidden({ text: 'Curtains' }), undefined);
 });
 
+test('question steps are trimmed, limited, repeatable and hidden while Journal is off', () => {
+  const ask = (id, question) => ({ id, question });
+  assert.equal(addStep([], ask('1', '  ')).error, 'Write the question first.');
+  assert.ok(addStep([], ask('1', 'x'.repeat(101))).error);
+  assert.deepEqual(addStep([ask('1', 'Why?')], ask('2', ' Why? ')).steps.at(-1), ask('2', 'Why?'));
+  assert.equal(describeStep(ask('1', 'Why?'), [], new Map([['journal', { on: true }]])).hidden, undefined);
+  assert.equal(describeStep(ask('1', 'Why?'), [], new Map([['journal', { on: false }]])).hidden, 'Journal is off');
+});
+
+test('an answer is one Journal entry per day, which alone ticks its step', () => {
+  const routines = [routine('a', 'Morning', [{ id: '1', question: 'Why?' }, text('2', 'Curtains')])];
+  let journal = [{ id: 'plain', trackerId: 'journal', date: TODAY, value: 'Words', editedAt: AT }];
+  const answer = (fields) => planStepAnswer(journal, routines,
+    { routineId: 'a', stepId: '1', date: TODAY, text: ' Because ', ...fields }, TODAY, 'new');
+  assert.equal(answerOn(journal, '1', TODAY), undefined);
+  for (const bad of [{ date: '2026-12-27' }, { stepId: '2' }, { stepId: 'x' }, { text: ' ' }, { text: 'x'.repeat(501) }]) {
+    assert.ok(answer(bad).error, JSON.stringify(bad));
+  }
+  journal = apply(journal, answer({}));
+  assert.deepEqual(answerOn(journal, '1', TODAY).value, { text: 'Because', question: 'Why?', step: '1' });
+  assert.equal(answerOn(journal, '1', '2026-12-25'), undefined);
+  routines[0].value.steps[0].question = 'How?';
+  const [edit] = answer({ text: 'So' }).writes;
+  assert.equal(edit.id, 'new');
+  assert.deepEqual(edit.value, { text: 'So', question: 'Why?', step: '1' });
+  journal = apply(journal, { writes: [{ ...edit, value: null, deleted: true }] });
+  assert.equal(answerOn(journal, '1', TODAY), undefined);
+});
+
+test('a question step and its answer survive a backup, and damaged answers are refused', () => {
+  const restored = (entries, format) =>
+    parseBackup(JSON.stringify({ ...buildBackup({ entries, settings: [] }), ...(format && { format }) }));
+  const value = { text: 'Because\nso', question: 'Why?', step: '1' };
+  const answer = (change) => ({ id: 'j', trackerId: 'journal', date: TODAY, value: { ...value, ...change }, editedAt: AT });
+  const entries = [routine('a', 'M', [{ id: '1', question: 'Why?' }, { id: '2', question: 'Why?' }]), answer()];
+  assert.deepEqual(restored(entries).entries, entries);
+  assert.deepEqual(restored([answer({ extra: 1 })]).entries, [answer()]);
+  const bad = [{ text: ' x' }, { text: '' }, { text: 'x'.repeat(501) }, { question: undefined }, { question: 'x'.repeat(101) },
+    { step: 'a b' }, { step: undefined }];
+  for (const change of bad) assert.deepEqual(restored([answer(change)]), { error: DAMAGED }, JSON.stringify(change));
+  assert.deepEqual(restored([routine('a', 'M', [{ id: '1', question: ' x' }])]), { error: DAMAGED });
+});
+
 test('text taps keep every step, their words, and delete an emptied day', () => {
   let records = [routine('a', 'Morning', [text('1', 'Curtains'), text('2', 'Water plants')])];
   const tap = (step, date = TODAY) => {
@@ -72,6 +116,31 @@ test('text taps keep every step, their words, and delete an emptied day', () => 
   tap('1');
   tap('1');
   assert.equal(records.find(({ id }) => id === routineDayId(TODAY, 'a')).deleted, true);
+});
+
+test('a reading step is added once, and its tick names the passage of that date', () => {
+  const step = { id: '1', reading: 'stoic' };
+  assert.equal(addStep([], step).error, undefined);
+  assert.equal(addStep([step], { ...step, id: '2' }).error, 'That reading is already in this routine.');
+  assert.equal(addStep([], { id: '1', reading: '' }).error, 'Choose a reading.');
+  assert.equal(describeStep(step, [], new Map()).name, 'Stoic passage');
+  let records = [routine('a', 'Morning', [step])];
+  const tap = (date) => {
+    records = apply(records, planTapText(records, 'a', '1', date, TODAY));
+  };
+  tap('2026-12-27');
+  assert.equal(records.length, 1);
+  tap('2026-12-20');
+  assert.deepEqual(textsDone(records, 'a', '2026-12-20'), [{ id: '1', text: passageOn('2026-12-20').source }]);
+  tap('2026-12-20');
+  assert.deepEqual(textsDone(records, 'a', '2026-12-20'), []);
+});
+
+test('each day has one passage, and every source fits a saved tick', () => {
+  assert.equal(passageOn(TODAY), passageOn(TODAY));
+  assert.notEqual(passageOn(TODAY), passageOn('2026-12-27'));
+  assert.ok(passageOn('1969-12-31').source);
+  for (const { source } of PASSAGES) assert.ok(source.length <= STEP_TEXT_LIMIT, source);
 });
 
 test('a routine is scheduled on its weekdays', () => {
@@ -94,8 +163,8 @@ test('routines survive a backup, damaged ones are refused, and older backups res
   const day = (done, extra = {}) => ({
     id: routineDayId(TODAY, 'a'), trackerId: ROUTINE_DAY.id, date: TODAY, value: { routine: 'a', done }, editedAt: AT, ...extra,
   });
-  const steps = [text('1', 'Curtains'), { id: '2', habit: 'unknown' }, { id: '3', tracker: 'food' }];
-  const entries = [routine('a', 'Morning', steps, [0, 6]), routine('b', 'Empty'), day([text('gone', 'Old words')])];
+  const steps = [text('1', 'Curtains'), { id: '2', habit: 'unknown' }, { id: '3', tracker: 'food' }, { id: '4', reading: 'stoic' }];
+  const entries = [routine('a', 'Morning', steps, [0, 6]), routine('b', 'Empty'), day([text('gone', 'Old words'), text('4', passageOn(TODAY).source)])];
   assert.deepEqual(restored(entries).entries, entries);
   const older = [{ id: `${TODAY}/mood`, trackerId: 'mood', date: TODAY, value: 'Good', editedAt: AT }];
   assert.deepEqual(restored(older).entries, older);
@@ -110,4 +179,42 @@ test('routines survive a backup, damaged ones are refused, and older backups res
   ];
   for (const entry of bad) assert.deepEqual(restored([entry]), { error: DAMAGED }, JSON.stringify(entry));
   assert.deepEqual(restored([routine('a', 'A', [{ id: '1', tracker: 'later-tracker' }])]), { error: TOO_NEW });
+  assert.deepEqual(restored([routine('a', 'A', [{ id: '1', reading: 'later-reading' }])]), { error: TOO_NEW });
+});
+
+test('a cue is trimmed, kept, cleared and limited', () => {
+  let records = [routine('a', 'Morning')];
+  const change = (fields) => {
+    records = apply(records, save(records, { id: 'a', name: 'Morning', ...fields }));
+    return routineList(records)[0];
+  };
+  assert.equal(change({ cue: ' After washing dishes ' }).cue, 'After washing dishes');
+  assert.equal(change({}).cue, 'After washing dishes');
+  assert.equal(Object.hasOwn(change({ cue: ' ' }), 'cue'), false);
+  assert.ok(save(records, { id: 'a', name: 'Morning', cue: 'x'.repeat(61) }).error);
+});
+
+test('the Minimum is kept, does not allow a habit twice, and leaves past days unchanged', () => {
+  const step = { id: '1', habit: 'h', minimum: true };
+  assert.ok(addStep([step], { id: '2', habit: 'h' }).error);
+  assert.ok(addStep([{ id: '2', habit: 'h' }], step).error);
+  let records = [routine('a', 'Morning', [text('2', 'Curtains')])];
+  records = apply(records, planTapText(records, 'a', '2', TODAY, TODAY));
+  const past = routineDays(records, TODAY);
+  records = apply(records, save(records, { id: 'a', name: 'Morning', cue: 'After tea', steps: [{ ...text('2', 'Curtains'), minimum: true }] }));
+  records = apply(records, save(records, { id: 'a', name: 'Morning' }));
+  assert.equal(routineList(records)[0].steps[0].minimum, true);
+  assert.deepEqual(routineDays(records, TODAY), past);
+});
+
+test('cue and Minimum survive a backup, and damaged ones are refused', () => {
+  const restored = (entry) => parseBackup(JSON.stringify(buildBackup({ entries: [entry], settings: [] })));
+  const withCue = (cue, steps) => {
+    const entry = routine('a', 'M', steps);
+    return { ...entry, value: { ...entry.value, cue } };
+  };
+  const entry = withCue('After tea', [{ ...text('1', 'x'), minimum: true }, { id: '2', habit: 'h', minimum: true }]);
+  assert.deepEqual(restored(entry).entries, [entry]);
+  const bad = [withCue(' After tea'), withCue(''), withCue('x'.repeat(61)), routine('a', 'M', [{ ...text('1', 'x'), minimum: false }])];
+  for (const damaged of bad) assert.deepEqual(restored(damaged), { error: DAMAGED }, JSON.stringify(damaged));
 });

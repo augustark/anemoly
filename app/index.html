@@ -97,6 +97,31 @@
     <div id="charts-content"></div>
   </main>
 
+  <main id="findings" hidden>
+    <header>
+      <a class="back" href="#/">Back</a>
+      <h1 tabindex="-1">Findings</h1>
+      <nav class="page-links" aria-label="Findings pages">
+        <a href="#/findings">Days compared</a>
+        <a href="#/findings/since">Since a date</a>
+      </nav>
+    </header>
+    <div id="findings-content"></div>
+  </main>
+
+  <main id="notes" hidden>
+    <header>
+      <a class="back" href="#/">Back</a>
+      <h1 tabindex="-1">Notes</h1>
+      <nav class="page-links" aria-label="Notes pages">
+        <a href="#/notes">Inbox</a>
+        <a href="#/notes/todos">To-dos</a>
+        <a href="#/notes/kept">Notes</a>
+      </nav>
+    </header>
+    <div id="notes-content"></div>
+  </main>
+
   <main id="conditions" hidden>
     <header>
       <a class="back" href="#/">Back</a>
@@ -126,22 +151,38 @@
   <nav id="bar" aria-label="Pages">
     <a href="#/" data-pages="daily">Log</a>
     <a href="#/conditions" data-pages="conditions" class="wide-only">Conditions</a>
+    <a href="#/findings" data-pages="findings">Findings</a>
+    <a href="#/notes" data-pages="notes">Notes</a>
     <a href="#/calendar" data-pages="calendar">Calendar</a>
-    <a href="#/decisions" data-pages="decisions">Decisions</a>
-    <a href="#/charts" data-pages="charts">Charts</a>
+    <a href="#/decisions" data-pages="decisions" class="wide-only">Decisions</a>
+    <a href="#/charts" data-pages="charts" class="wide-only">Charts</a>
     <a href="#/tracker/training" data-pages="training workout" class="wide-only">Training</a>
     <a href="#/tracker/people" data-pages="people" class="wide-only">People</a>
     <a href="#/trackers" data-pages="trackers" class="wide-only">Trackers</a>
     <a href="#/backup" data-pages="backup" class="wide-only">Backup</a>
-    <button type="button" popovertarget="more" data-pages="conditions training workout people trackers backup">More</button>
+    <button type="button" popovertarget="more" data-pages="decisions charts conditions training workout people trackers backup">More</button>
+    <button type="button" id="capture-open" data-pages="" aria-label="Capture a note"><span class="plus" aria-hidden="true">+</span><span class="wide-only">Capture</span></button>
   </nav>
   <div id="more" popover>
+    <a href="#/decisions">Decisions</a>
+    <a href="#/charts">Charts</a>
     <a href="#/conditions">Conditions</a>
     <a href="#/tracker/training">Training</a>
     <a href="#/tracker/people">People</a>
     <a href="#/trackers">Trackers</a>
     <a href="#/backup">Backup</a>
   </div>
+
+  <dialog id="capture" aria-label="Capture a note">
+    <form id="capture-form" class="due-form" novalidate>
+      <label class="field">Capture<textarea id="capture-text" rows="5" maxlength="2000"></textarea></label>
+      <p id="capture-problem" class="hint" role="status"></p>
+      <div class="actions">
+        <button type="submit">Save</button>
+        <button type="button" id="capture-close">Close</button>
+      </div>
+    </form>
+  </dialog>
 
   <p id="message" role="status" aria-live="polite"></p>
 </body>

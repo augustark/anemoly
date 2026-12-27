@@ -2,6 +2,7 @@ import { localDate, dayLabel } from './trackers.js';
 import { monthName } from './due.js';
 import {
   JOURNAL, JOURNAL_LIMIT, EARLIEST_ENTRY, journalEntries, searchEntries, entriesByMonth, planJournalEntry, planRemoveEntry,
+  entryText,
 } from './journal.js';
 import { el, button, field, say, reconcile, twoStep, isOn, guarded } from './ui.js';
 import { changeTracker, entriesOfTrackers, getSettings } from './store.js';
@@ -32,7 +33,9 @@ const removeEntry = (id) => change((records) => planRemoveEntry(records, id));
 
 function entryForm(entry, actions, save) {
   const date = el('input', { type: 'date', min: EARLIEST_ENTRY, max: localDate(), value: entry.date });
-  const text = el('input', { type: 'text', maxLength: JOURNAL_LIMIT, autocomplete: 'off', value: entry.value });
+  const text = entry.value.question
+    ? el('textarea', { rows: 3, maxLength: JOURNAL_LIMIT, value: entryText(entry.value) })
+    : el('input', { type: 'text', maxLength: JOURNAL_LIMIT, autocomplete: 'off', value: entry.value });
   const form = el('form', { className: 'due-form', noValidate: true },
     field('Date', date), field('Entry', text), el('div', { className: 'actions' }, ...actions));
   let saving = false;
@@ -50,11 +53,13 @@ function entryRow(entry, refresh) {
   const { id, date, value } = entry;
   const element = el('li', {});
   const label = dayLabel(date, localDate());
-  const snippet = `${label}: ${value.slice(0, SNIPPET_LENGTH)}`;
+  const snippet = `${label}: ${entryText(value).slice(0, SNIPPET_LENGTH)}`;
   const showText = () => {
     const edit = button('Edit', showForm, { 'aria-label': `Edit ${snippet}` });
     element.replaceChildren(
-      el('span', { className: 'item-name' }, label), el('span', {}, value),
+      el('span', { className: 'item-name' }, label),
+      ...(value.question ? [el('span', { className: 'detail' }, value.question)] : []),
+      el('span', { className: 'answer' }, entryText(value)),
       el('div', { className: 'actions' }, edit, twoStep({
         action: `remove entry ${id}`, trigger: 'Remove', confirm: 'Remove', className: 'remove',
         question: 'Remove this entry?', 'aria-label': `Remove ${snippet}`,
@@ -76,7 +81,7 @@ function entryRow(entry, refresh) {
       if (stayed) edit.focus();
     });
     element.replaceChildren(form);
-    form.querySelector('input[type="text"]').focus();
+    form.querySelector('textarea, input[type="text"]').focus();
   }
   showText();
   return element;

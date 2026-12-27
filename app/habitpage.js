@@ -5,6 +5,7 @@ import {
 } from './habits.js';
 import { habitNotes, saveDayDetails } from './daypanel.js';
 import { habitRecords, saveHabit, putHabitAway, removeHabit, tapHabit } from './habitactions.js';
+import { JOURNAL } from './journal.js';
 import { ROUTINE_SOURCES, routineList, routineDays, runHash } from './routines.js';
 import { routinesView, runView, editView } from './routinepage.js';
 import {
@@ -49,6 +50,7 @@ async function load() {
     habits: habitList(records, settings),
     records,
     routineRecords: await entriesOfTrackers(ROUTINE_SOURCES),
+    journalRecords: await entriesOfTrackers([JOURNAL.id]),
     settings,
   };
 }

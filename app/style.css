@@ -51,7 +51,7 @@ h2 { margin: 1.5rem 0 0; font-size: 0.875rem; font-weight: 600; color: var(--mut
 ul { margin: 0; padding: 0; list-style: none; }
 a { color: inherit; display: inline-flex; align-items: center; min-height: var(--target); }
 
-button, input, select {
+button, input, select, textarea {
   min-height: var(--target);
   border: 1px solid var(--control);
   border-radius: 6px;
@@ -61,7 +61,9 @@ button, input, select {
 }
 
 button { min-width: var(--target); padding: 0 0.5rem; cursor: pointer; touch-action: manipulation; }
-input, select { min-width: 0; padding: 0 0.625rem; }
+input, select, textarea { min-width: 0; padding: 0 0.625rem; }
+textarea { padding-block: 0.5rem; resize: vertical; }
+.answer { white-space: pre-line; }
 select { background: var(--background); }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -129,8 +131,11 @@ button[aria-pressed="true"] {
 .person-name, #tracker-content p, #message, h2, .comparison h3 { overflow-wrap: anywhere; }
 .habit-taps button { min-width: 0; overflow-wrap: anywhere; }
 .habit-taps .empty { margin: 0.25rem 0; }
-.routine-link { display: flex; }
+.routine-link { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; }
 .tracker.run-step .options button { padding-block: 0.375rem; }
+.run-step > .answer { margin: 0.375rem 0 0; }
+.run-step > blockquote { margin: 0 0 0.25rem; padding-left: 0.75rem; border-left: 2px solid var(--hairline); line-height: 1.6; overflow-wrap: anywhere; }
+.run-step > .detail { margin-bottom: 0.375rem; }
 .weeks > span { display: grid; justify-items: center; line-height: 1.15; font-size: 0.875rem; }
 .weeks .later { opacity: 0.35; }
 .watch-picker label { min-width: 0; overflow-wrap: anywhere; }
@@ -213,6 +218,7 @@ h2:focus:not(:focus-visible) { outline: none; }
 .due h2 { margin-top: 0.875rem; }
 .due-list li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; min-height: var(--target); margin-top: 0.25rem; }
 .due-list span { min-width: 0; overflow-wrap: anywhere; }
+.due-list button { flex: none; }
 .due-items li { padding: 0.75rem 0; border-bottom: 1px solid var(--hairline); overflow-wrap: anywhere; }
 .item-name { display: block; font-weight: 600; }
 .detail { display: block; color: var(--muted); }
@@ -227,7 +233,7 @@ h2:focus:not(:focus-visible) { outline: none; }
 .actions button { padding: 0 1rem; }
 .due-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.75rem 0; }
 .field { display: grid; gap: 0.25rem; color: var(--muted); }
-.field input, .field select { width: 100%; color: var(--text); }
+.field input, .field select, .field textarea { width: 100%; color: var(--text); }
 .statement { margin: 0.5rem 0 0; }
 .statement:empty { display: none; }
 .backup-reminder { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0; color: var(--muted); }
@@ -249,13 +255,17 @@ h2:focus:not(:focus-visible) { outline: none; }
 #message:empty { padding: 0; border: 0; }
 body:has(#message:not(:empty)) { padding-bottom: calc(var(--bar-height) + 5rem); }
 
-#bar { position: fixed; inset: auto 0 0; z-index: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--hairline); background: var(--background); font-size: min(0.8125rem, 4.2vw); }
+#bar { position: fixed; inset: auto 0 0; z-index: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) var(--target); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--hairline); background: var(--background); font-size: min(0.8125rem, 3.8vw); }
+#bar .plus { font-size: 1.5rem; }
 #bar > * { justify-content: center; min-height: 3rem; padding: 0; border: 0; border-top: 3px solid transparent; border-radius: 0; text-decoration: none; }
 #bar > [aria-current="page"] { border-top-color: var(--accent); color: var(--accent); font-weight: 700; }
-#more { inset: auto 0.5rem var(--bar-height) auto; margin: 0; padding: 0.25rem 0; border: 1px solid var(--control); border-radius: 6px; background: var(--background); color: var(--text); }
+#more { inset: auto var(--target) var(--bar-height) auto; margin: 0; padding: 0.25rem 0; border: 1px solid var(--control); border-radius: 6px; background: var(--background); color: var(--text); }
 #more:popover-open { display: grid; }
 #more a { padding: 0 1.5rem; }
 
+#capture { width: min(33rem, 100% - 2rem); padding: 0 1rem; border: 1px solid var(--control); border-radius: 6px; background: var(--background); color: var(--text); }
+#capture::backdrop { background: rgb(0 0 0 / 0.5); }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 summary { min-height: var(--target); padding: 0.625rem 0; cursor: pointer; }
 .due-list .detail { font-size: 0.875rem; }
 .answers li { padding: 0; border: 0; margin-top: 0.25rem; }
@@ -263,6 +273,8 @@ ol { margin: 0; padding-left: 1.5rem; }
 .turns li { padding: 0; border: 0; }
 .comparison h3 { margin: 0.75rem 0 0; font-size: 1rem; font-weight: 600; }
 .comparison p { margin: 0.25rem 0 0.5rem; }
+/* A decision's long text must not widen the select past the screen. */
+#findings-content .field { grid-template-columns: minmax(0, 1fr); }
 .watch-picker { min-width: 0; margin: 0; padding: 0; border: 0; color: var(--muted); }
 .watch-picker legend { padding: 0; }
 .watch-picker label, .check { display: flex; align-items: center; gap: 0.625rem; min-height: var(--target); color: var(--text); cursor: pointer; }
@@ -329,7 +341,8 @@ th { color: var(--muted); font-weight: 600; }
   #bar { inset: 0 auto 0 var(--edge); display: flex; flex-direction: column; width: var(--menu-width); padding: 1rem 0; overflow-y: auto; border-top: 0; border-right: 1px solid var(--hairline); font-size: 1rem; }
   #bar > * { flex: none; justify-content: flex-start; min-height: var(--target); padding: 0 1rem; border-top: 0; border-left: 3px solid transparent; }
   #bar > [aria-current="page"] { border-left-color: var(--accent); }
-  #bar > button, #more { display: none; }
+  #bar > button[popovertarget], #bar .plus, #more { display: none; }
+  #bar > button { text-align: left; }
   /* The menu already leads back to the log; pages one level down keep their Back. */
   .back[href="#/"] { display: none; }
 

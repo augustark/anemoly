@@ -2,12 +2,13 @@ import { TRACKERS, dayLabel, formatAmount } from './trackers.js';
 import { monthName } from './due.js';
 import { chosenOptions, dailyTotals } from './charts.js';
 import { withWeightUnit } from './units.js';
+import { entryText } from './journal.js';
 
 export const READABLE = TRACKERS.filter(({ type }) => type !== 'due');
 
 export function readingsByDate(tracker, entries) {
   if (tracker.type === 'amount') return dailyTotals(entries).map(({ date, value }) => ({ date, text: formatAmount(value) }));
-  if (tracker.type === 'note') return entries.map(({ date, value }) => ({ date, text: value }));
+  if (tracker.type === 'note') return entries.map(({ date, value }) => ({ date, text: entryText(value) }));
   if (tracker.type === 'monthly') return entries.map(({ date, value }) => ({ date, text: formatAmount(value) }));
   if (tracker.type === 'number') return entries.map(({ date, value }) => ({ date, text: [value, tracker.unit].filter((part) => part !== undefined).join(' ') }));
   return entries.map(({ date, value }) => ({ date, text: chosenOptions(tracker, value).join(', ') }));

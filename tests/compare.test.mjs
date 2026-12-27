@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { comparisonOf, periodsOf, trackersToRead, CAVEAT } from '../app/compare.js';
+import { comparisonOf, comparisonSince, periodsOf, trackersToRead, CAVEAT } from '../app/compare.js';
 import { parseBackup } from '../app/backup.js';
 import { shiftDay, formatAmount } from '../app/trackers.js';
 import { buildSeed, SLEEP_EFFECT_MINUTES } from './seed.mjs';
@@ -61,6 +61,18 @@ test('number trackers: averages and differences', () => {
   assert.equal(linesOf('learning', sides('learning', 30, 20))[1], '10 minutes less on average after this decision.');
   assert.equal(linesOf('sleep', sides('sleep', 7, 7.005))[1], 'About the same on average.');
   assert.equal(linesOf('water', sides('water', 6, (i) => (i ? 6 : 6.5)))[1], 'About the same on average.');
+});
+
+test('a date instead of a decision: says date, marks what is waiting, lists decisions as also', () => {
+  const records = [...sides('sleep', 6.5, 7.5), decision([], '2026-11-20')];
+  const { results, also } = comparisonSince(MADE, ['sleep', 'water'], records, TODAY);
+  assert.equal(results[0].lines[1], 'You slept 1 hour longer on average after this date.');
+  assert.equal(results[0].waiting, undefined);
+  assert.deepEqual(results[1], { id: 'water', lines: ["There aren't enough readings from before this date to compare."], waiting: true });
+  assert.equal(also, 'Also in this time: Stop at 8, 20 Nov.');
+  assert.deepEqual(comparisonSince(MADE, ['sleep'], run('sleep', BEFORE, 14, 7), TODAY).results[0].lines,
+    ['This compares once there are enough readings after this date.']);
+  assert.equal(linesOf('water', records)[0], FEW_BEFORE);
 });
 
 test('readings outside the periods and deleted records are ignored', () => {

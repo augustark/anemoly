@@ -3,9 +3,12 @@ import { weekdaysText } from './workout.js';
 import { HABITS, doneOn } from './habits.js';
 import { tapHabit } from './habitactions.js';
 import {
-  ROUTINE_SOURCES, ROUTINE_NAME_LIMIT, STEP_TEXT_LIMIT, STEP_KINDS, STEP_TRACKERS, routineList, addStep, describeStep,
-  planRoutine, planRemoveRoutine, planTapText, textsDone, runAddress, runHash,
+  ROUTINE, ROUTINE_SOURCES, ROUTINE_NAME_LIMIT, ROUTINE_CUE_LIMIT, STEP_TEXT_LIMIT, STEP_KINDS, TYPED_KINDS, READINGS, STEP_TRACKERS, routineList,
+  addStep, describeStep, planRoutine, planRemoveRoutine, planTapText, planStepAnswer, answerOn, textsDone, runAddress,
+  runHash,
 } from './routines.js';
+import { JOURNAL, JOURNAL_LIMIT, entryText } from './journal.js';
+import { passageOn } from './passages.js';
 import { el, button, field, say, note, lineItem, reconcile, twoStep, replaceHash, isRepeatTap, nameForm } from './ui.js';
 import { changeTrackers, entriesOfTrackers, entriesOn } from './store.js';
 import { UNITS } from './units.js';
@@ -13,7 +16,10 @@ import { orderedRows, dayPicker, textInput } from './planspage.js';
 import { saveChange } from './fastingpage.js';
 
 const LIST_HASH = '#/tracker/habits/routines';
-const KIND_LABELS = { habit: 'Habit', tracker: 'Tracker', text: 'Text' };
+const KIND_LABELS = { habit: 'Habit', tracker: 'Tracker', text: 'Text', question: 'Question', reading: 'Reading' };
+const TYPED_FIELD_LABELS = { text: 'Step', question: 'Question' };
+const QUESTION_IDEAS = ['What am I grateful for this morning?', 'What was in my control today?'];
+const QUESTION_IDEAS_ID = 'question-ideas';
 
 const editHash = (id) => `#/tracker/habits/edit/${id}`;
 
@@ -24,9 +30,9 @@ export const useStepControls = (build) => {
 };
 
 // Resolves to why nothing was written, if so.
-async function change(plan) {
+async function change(plan, trackerIds = ROUTINE_SOURCES) {
   let problem;
-  await changeTrackers(ROUTINE_SOURCES, (records) => {
+  await changeTrackers(trackerIds, (records) => {
     const planned = plan(records);
     problem = planned.error;
     return planned.writes ?? [];
@@ -40,6 +46,10 @@ const removeRoutine = (id) => change((records) => planRemoveRoutine(records, id)
 
 const tapText = (routineId, stepId, date) =>
   change((records) => planTapText(records, routineId, stepId, date, localDate()));
+
+const answerStep = (answer) => change(
+  (records) => planStepAnswer(records, records, answer, localDate(), crypto.randomUUID()),
+  [JOURNAL.id, ROUTINE.id]);
 
 export function routinesView(refresh) {
   const heading = el('h2', { tabIndex: -1 }, 'Routines');
@@ -59,10 +69,10 @@ export function routinesView(refresh) {
     show({ routineRecords }) {
       const routines = routineList(routineRecords);
       empty.hidden = routines.length > 0;
-      reconcile(list, routines.map(({ id, name, days }) => ({
+      reconcile(list, routines.map(({ id, name, cue, days }) => ({
         key: id,
-        signature: JSON.stringify([name, days]),
-        build: () => lineItem(el('a', { href: runHash(id) }, name), weekdaysText(days) || 'No days'),
+        signature: JSON.stringify([name, cue, days]),
+        build: () => lineItem(el('a', { href: runHash(id) }, name), cue, weekdaysText(days) || 'No days'),
       })), heading);
     },
   };
@@ -72,25 +82,96 @@ export function runView(item, refresh) {
   const { id, date, invalid } = runAddress(item);
   const day = el('p', {});
   const element = el('div', {});
-  const toggles = [];
+  const updates = [];
   let built = false;
 
-  function toggle({ id: stepId }, name, isDone, write) {
+  function toggle({ id: stepId }, name, isDone, write, attributes) {
     const node = button(name, () => {
       if (!isRepeatTap(`step ${stepId}`)) saveChange(write, refresh);
+    }, attributes);
+    updates.push((data) => node.setAttribute('aria-pressed', String(isDone(data))));
+    return runStep(node);
+  }
+
+  const runStep = (node, ...below) =>
+    el('div', { className: 'tracker habit-taps run-step' }, el('div', { className: 'options' }, node), ...below);
+
+  function writingStep(routineId, { id: stepId, question }) {
+    const box = el('textarea', { rows: 3, maxLength: JOURNAL_LIMIT });
+    const written = el('p', { className: 'answer' });
+    const form = el('form', { className: 'due-form', noValidate: true, hidden: true },
+      field(question, box), el('div', { className: 'actions' }, el('button', { type: 'submit' }, 'Save')));
+    const open = (shown) => {
+      form.hidden = !shown;
+      written.hidden = shown || !written.textContent;
+      node.setAttribute('aria-expanded', String(shown));
+    };
+    const node = button(question, () => {
+      if (isRepeatTap(`step ${stepId}`)) return;
+      open(form.hidden);
+      if (!form.hidden) box.focus();
+    }, { 'aria-expanded': 'false' });
+    let saving = false;
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (saving || isRepeatTap(`answer ${stepId}`)) return;
+      saving = true;
+      const text = box.value;
+      const saved = await saveChange(async () => {
+        const problem = await answerStep({ routineId, stepId, date, text });
+        // Marks the box as untouched, so the refresh that follows fills it with what was saved.
+        if (!problem) box.defaultValue = text;
+        return problem;
+      }, refresh);
+      saving = false;
+      if (!saved) return;
+      open(false);
+      node.focus();
+    };
+    updates.push(({ journalRecords }) => {
+      const answer = answerOn(journalRecords, stepId, date);
+      const saved = answer ? entryText(answer.value) : '';
+      // Text typed and not yet saved is left alone.
+      const untouched = box.value === box.defaultValue;
+      box.defaultValue = saved;
+      if (untouched) box.value = saved;
+      node.setAttribute('aria-pressed', String(Boolean(answer)));
+      written.textContent = saved;
+      written.hidden = !answer || !form.hidden;
     });
-    toggles.push({ node, isDone });
-    return el('div', { className: 'tracker habit-taps run-step' }, el('div', { className: 'options' }, node));
+    return runStep(node, written, form);
+  }
+
+  const tickStep = (routineId, step, name, attributes) => toggle(step, name,
+    ({ routineRecords }) => textsDone(routineRecords, id, date).some((done) => done.id === step.id),
+    () => tapText(routineId, step.id, date), attributes);
+
+  function readingStep(routineId, step, name) {
+    const { text, source } = passageOn(date);
+    const row = tickStep(routineId, step, 'Read', { 'aria-label': `Read: ${name}` });
+    row.prepend(el('blockquote', {}, text), el('span', { className: 'detail' }, source));
+    return row;
   }
 
   function stepRow(routine, step, described, shared) {
+    if (step.reading !== undefined) return readingStep(routine.id, step, described.name);
+    if (step.question !== undefined) return writingStep(routine.id, step);
     if (step.tracker !== undefined) return stepControl(described.tracker, date, shared);
     if (step.habit !== undefined) {
       return toggle(step, described.name, ({ records }) => doneOn(records, date).has(step.habit), () => tapHabit(step.habit, date));
     }
-    return toggle(step, described.name,
-      ({ routineRecords }) => textsDone(routineRecords, id, date).some((done) => done.id === step.id),
-      () => tapText(routine.id, step.id, date));
+    return tickStep(routine.id, step, described.name);
+  }
+
+  function minimumToggle(rows) {
+    const others = rows.filter(([step]) => !step.minimum);
+    if (!others.length || others.length === rows.length) return [];
+    const node = button('Minimum', () => {
+      const only = node.getAttribute('aria-pressed') !== 'true';
+      node.setAttribute('aria-pressed', String(only));
+      for (const [, row] of others) row.hidden = only;
+    }, { 'aria-pressed': 'false' });
+    return [el('div', { className: 'actions' }, node)];
   }
 
   async function build(data, routine) {
@@ -98,12 +179,12 @@ export function runView(item, refresh) {
     const steps = routine.steps
       .map((step) => [step, describeStep(step, data.habits, data.settings)])
       .filter(([, described]) => !described.hidden);
+    const rows = steps.map(([step, described]) => [step, el('li', {}, stepRow(routine, step, described, shared))]);
     element.replaceChildren(
-      el('h2', { className: 'person-name' }, routine.name), day,
-      steps.length
-        ? el('ul', {}, ...steps.map(([step, described]) =>
-          el('li', {}, stepRow(routine, step, described, shared))))
-        : note('No steps yet.'),
+      el('h2', { className: 'person-name' }, routine.name),
+      ...(routine.cue ? [el('p', { className: 'detail' }, routine.cue)] : []),
+      day, ...minimumToggle(rows),
+      rows.length ? el('ul', {}, ...rows.map(([, row]) => row)) : note('No steps yet.'),
       el('a', { className: 'workout-link routine-link', href: editHash(id), 'aria-label': `Edit ${routine.name}` }, 'Edit'));
   }
 
@@ -119,13 +200,14 @@ export function runView(item, refresh) {
         await build(data, routine);
       }
       day.textContent = dayLabel(date, localDate());
-      for (const { node, isDone } of toggles) node.setAttribute('aria-pressed', String(isDone(data)));
+      for (const update of updates) update(data);
     },
   };
 }
 
 function editForm(routine, habits, settings, save) {
   const name = textInput({ maxLength: ROUTINE_NAME_LIMIT, value: routine.name });
+  const cue = textInput({ maxLength: ROUTINE_CUE_LIMIT, value: routine.cue ?? '', placeholder: 'After washing dishes' });
   const days = dayPicker('Days (optional)');
   days.show(routine.days);
   const list = el('ul', { className: 'due-items' });
@@ -133,18 +215,28 @@ function editForm(routine, habits, settings, save) {
   const choice = el('select', {});
   const text = textInput({ maxLength: STEP_TEXT_LIMIT });
   const choiceField = field(KIND_LABELS.habit, choice);
-  const textField = field('Step', text);
+  const textField = field(TYPED_FIELD_LABELS.text, text);
+  const ideas = el('datalist', { id: QUESTION_IDEAS_ID }, ...QUESTION_IDEAS.map((idea) => el('option', { value: idea })));
   const steps = () => rows.all().map(({ step }) => step);
 
   const offer = () => {
-    const writing = kind.value === 'text';
+    const writing = Object.hasOwn(TYPED_KINDS, kind.value);
     textField.hidden = !writing;
     choiceField.hidden = writing;
-    if (writing) return;
-    const offered = kind.value === 'habit'
-      ? habits.filter(({ away }) => !away)
-      : STEP_TRACKERS.filter(({ id }) => describeStep({ tracker: id }, habits, settings).hidden === undefined)
-        .map(({ id, label }) => ({ id, name: label }));
+    if (writing) {
+      textField.firstChild.data = TYPED_FIELD_LABELS[kind.value];
+      // input.list is read only as a property, so the attribute is set.
+      if (kind.value === 'question') text.setAttribute('list', QUESTION_IDEAS_ID);
+      else text.removeAttribute('list');
+      return;
+    }
+    const choices = {
+      habit: () => habits.filter(({ away }) => !away),
+      tracker: () => STEP_TRACKERS.filter(({ id }) => describeStep({ tracker: id }, habits, settings).hidden === undefined)
+        .map(({ id, label }) => ({ id, name: label })),
+      reading: () => Object.entries(READINGS).map(([id, name]) => ({ id, name })),
+    };
+    const offered = choices[kind.value]();
     const taken = new Set(steps().map((step) => step[kind.value]));
     const chosen = choice.value;
     choiceField.firstChild.data = KIND_LABELS[kind.value];
@@ -155,17 +247,26 @@ function editForm(routine, habits, settings, save) {
   kind.onchange = offer;
 
   const rows = orderedRows(list, kind, offer);
+  const minimumButton = (row, label) => {
+    const node = button('Minimum', () => {
+      const { minimum, ...step } = row.step;
+      row.step = minimum ? step : { ...step, minimum: true };
+      node.setAttribute('aria-pressed', String(!minimum));
+    }, { 'aria-label': `Minimum: ${label}`, 'aria-pressed': String(Boolean(row.step.minimum)) });
+    return node;
+  };
   const append = (step) => {
     const { name: label, hidden } = describeStep(step, habits, settings);
     const row = { step, element: el('li', {}) };
     row.element.append(el('span', { className: 'item-name' }, label),
       ...(hidden && hidden !== label ? [el('span', { className: 'detail' }, hidden)] : []),
       rows.actions(row, label));
+    row.element.lastChild.prepend(minimumButton(row, label));
     rows.append(row);
   };
 
   const include = button('Add step', () => {
-    const value = kind.value === 'text' ? text.value : choice.value;
+    const value = Object.hasOwn(TYPED_KINDS, kind.value) ? text.value : choice.value;
     const { steps: next, error } = addStep(steps(), { id: crypto.randomUUID(), [kind.value]: value });
     if (error) return say(error);
     say('');
@@ -184,15 +285,15 @@ function editForm(routine, habits, settings, save) {
   offer();
 
   const form = el('form', { className: 'due-form', noValidate: true },
-    field('Name', name), days.element, list,
-    field('Add a step', kind), choiceField, textField, el('div', { className: 'actions' }, include),
+    field('Name', name), field('Cue (optional)', cue), days.element, list,
+    field('Add a step', kind), choiceField, textField, ideas, el('div', { className: 'actions' }, include),
     el('div', { className: 'actions' }, el('button', { type: 'submit' }, 'Save')));
   let saving = false;
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (saving || isRepeatTap('save routine')) return;
     saving = true;
-    await save({ id: routine.id, name: name.value, days: days.read(), steps: steps() });
+    await save({ id: routine.id, name: name.value, cue: cue.value, days: days.read(), steps: steps() });
     saving = false;
   };
   return form;

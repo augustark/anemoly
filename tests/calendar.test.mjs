@@ -117,3 +117,15 @@ test('time with people gives the names, leaving out removed people', () => {
   ];
   assert.equal(on(records, '2026-12-01').get('2026-12-07')[0].text, 'With Family, Friends: Ana, Sam');
 });
+
+test('a dated to-do is on its date while open and on the day it was done after', () => {
+  const todo = (id, value) => record('note', TODAY, { kind: 'todo', text: id, createdAt: AT, ...value }, id);
+  const byDate = on([
+    todo('open', { due: '2026-12-09' }),
+    todo('done', { due: '2026-12-09', doneOn: '2026-12-11' }),
+    todo('undated', {}),
+  ], '2026-12-01');
+  assert.deepEqual(dates(byDate), ['2026-12-09', '2026-12-11']);
+  assert.equal(byDate.get('2026-12-09')[0].text, 'open');
+  assert.equal(byDate.get('2026-12-11')[0].text, 'Done: done');
+});

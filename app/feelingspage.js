@@ -6,6 +6,7 @@ import {
   levelsByTag, reasonsByLevel,
 } from './facts.js';
 import { chartFor } from './charts.js';
+import { entryText } from './journal.js';
 import { figure, forgetFigures } from './chartspage.js';
 import { el, factList, note, table, monthNav, isOn } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
@@ -56,7 +57,7 @@ function history({ trackers, settings, records, today }) {
     el('span', { className: 'item-name' }, dayLabel(date, today)),
     ...columns.flatMap(({ name, days }) => (days.has(date) ? readingLines(name, days.get(date)) : [])),
     ...(tags.has(date) ? [el('span', { className: 'detail' }, `${DAY_TAG.label}: ${tags.get(date)}`)] : []),
-    ...(lines.get(date) ?? []).map(({ value }) => el('span', { className: 'detail' }, `Journal: ${value}`)));
+    ...(lines.get(date) ?? []).map(({ value }) => el('span', { className: 'detail answer' }, `Journal: ${entryText(value)}`)));
 
   const list = el('ul', { className: 'due-items' });
   const empty = note('No readings this month.');

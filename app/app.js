@@ -20,6 +20,9 @@ import { dueBlock, DUE_PAGE_IDS } from './duepage.js';
 import { showCalendarPage } from './calendarpage.js';
 import { revisitBlock, showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
+import { showDaysCompared, showSinceDate } from './findingspage.js';
+import { showNotesPage, startCapture, todosBlock } from './notespage.js';
+import { NOTE } from './notes.js';
 import { fillLatest, showConditionsPage } from './conditionspage.js';
 import { showWorkoutPage } from './workoutpage.js';
 import { trackerName, trackerPageFor } from './trackerpage.js';
@@ -43,6 +46,7 @@ import { habitRecords, tapHabit } from './habitactions.js';
 import { habitTaps } from './habitpage.js';
 import { ROUTINE, routineList, routinesOn, runHash } from './routines.js';
 import { useStepControls } from './routinepage.js';
+import { entryText } from './journal.js';
 import { PLAN, WORKOUT, PROGRAM, plansLeftOn, unfinishedWorkout } from './workout.js';
 import { WORKOUT_HASH, TRAINING_HASH } from './workoutactions.js';
 
@@ -57,6 +61,11 @@ const CALENDAR_HASH = '#/calendar';
 const DECISIONS_HASH = '#/decisions';
 const CHARTS_HASH = '#/charts';
 const CONDITIONS_HASH = '#/conditions';
+const FINDINGS_HASH = '#/findings';
+const SINCE_HASH = '#/findings/since';
+const NOTES_HASH = '#/notes';
+const TODOS_HASH = '#/notes/todos';
+const KEPT_HASH = '#/notes/kept';
 const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
@@ -310,9 +319,9 @@ function habitControl(tracker, date, habits, routines) {
   const taps = habitTaps((id) => commit(control, tracker, date, () => tapHabit(id, date)));
   const notes = habitNotesFold(date, (of, patch) => commit(control, tracker, date, () => saveDayDetails(of, date, patch)));
   const control = {
-    element: group(tracker, ...routinesOn(routines, date).map(({ id, name }) => el('a', {
-      className: 'workout-link routine-link', href: runHash(id, date), 'aria-label': `Routine: ${name}`,
-    }, name)), taps.element, notes.element),
+    element: group(tracker, ...routinesOn(routines, date).map(({ id, name, cue }) => el('a', {
+      className: 'workout-link routine-link', href: runHash(id, date), 'aria-label': ['Routine: ' + name, cue].filter(Boolean).join(', '),
+    }, name, ...(cue ? [el('span', { className: 'detail' }, cue)] : []))), taps.element, notes.element),
     show(entries) {
       const done = doneOn(entries, date);
       // Chosen once, so a put away habit can be tapped back on without its button moving.
@@ -372,7 +381,7 @@ function noteFields(tracker) {
 }
 
 const describe = (tracker, value) => {
-  if (tracker.type === 'note') return value;
+  if (tracker.type === 'note') return entryText(value);
   return value.category
     ? `${formatAmount(value.amount)}, ${categoryName(tracker.categories, value.category)}`
     : formatAmount(value);
@@ -401,7 +410,8 @@ function listControl(tracker, date) {
         const text = describe(tracker, entry.value);
         const remove = button('Remove', () => commit(control, tracker, date, () =>
           putEntry({ ...entry, value: null, deleted: true })), { className: 'remove', 'aria-label': `Remove ${text}` });
-        const row = el('li', {}, el('span', {}, text), remove);
+        const question = entry.value.question ? [el('span', { className: 'detail' }, entry.value.question)] : [];
+        const row = el('li', {}, el('span', {}, ...question, el('span', { className: 'answer' }, text)), remove);
         rows.set(entry.id, row);
         list.append(row);
       }
@@ -492,7 +502,9 @@ function summaries(date, shown, redrawSpending) {
   const due = dueTrackers.length ? dueBlock(dueTrackers) : null;
   const monthly = shown.filter(({ type }) => type === 'monthly').map((tracker) => monthlyControl(tracker, month));
   const revisit = date === localDate() ? revisitBlock() : null;
+  const todos = date === localDate() ? todosBlock() : null;
   const needed = [...dueTrackers, ...monthly.map(({ tracker }) => tracker)].map(({ id }) => id);
+  if (todos) needed.push(NOTE.id);
   if (revisit) needed.push(DECISION.id);
   if (monthly.some(({ tracker }) => tracker.limit)) needed.push('spending', 'bills');
   if (monthly.some(({ tracker }) => BALANCE_TYPES.includes(tracker.id))) needed.push(BALANCE.id, BALANCE_AMOUNT.id);
@@ -500,12 +512,13 @@ function summaries(date, shown, redrawSpending) {
   async function refresh() {
     const records = await entriesOfTrackers([...new Set(needed)]);
     due?.show(records, refresh);
+    todos?.show(records, refresh);
     // Undoing a done mark can take its cost out of the day's Spending list.
     if (dueTrackers.some(({ hasCost }) => hasCost)) await redrawSpending?.();
     revisit?.show(records);
     for (const control of monthly) control.summarise(records);
   }
-  return { due, revisit, month, monthly, refresh };
+  return { due, todos, revisit, month, monthly, refresh };
 }
 
 function foldedDayTag(date, entries) {
@@ -592,6 +605,7 @@ function showDay() {
       const reminder = backupReminder(date);
       if (reminder) elements.unshift(reminder);
       if (view.revisit) elements.unshift(view.revisit.element);
+      if (view.todos) elements.unshift(view.todos.element);
       if (view.due) elements.unshift(view.due.element);
       if (link && training < 0) elements.unshift(link);
       if (view.monthly.length) {
@@ -791,6 +805,11 @@ const pages = {
   [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
   [CHARTS_HASH]: { id: 'charts', show: showChartsPage },
   [CONDITIONS_HASH]: { id: 'conditions', show: showConditionsPage },
+  [FINDINGS_HASH]: { id: 'findings', show: showDaysCompared },
+  [SINCE_HASH]: { id: 'findings', show: showSinceDate },
+  [NOTES_HASH]: { id: 'notes', show: showNotesPage },
+  [TODOS_HASH]: { id: 'notes', show: showNotesPage },
+  [KEPT_HASH]: { id: 'notes', show: showNotesPage },
   [WORKOUT_HASH]: { id: 'workout', show: showWorkoutPage },
 };
 
@@ -888,4 +907,5 @@ navigator.storage?.persist?.().catch(console.error);
 if (location.hostname !== 'localhost') navigator.serviceWorker?.register('sw.js').catch(console.error);
 renderHeader(state.date);
 useStepControls(routineControl);
+startCapture();
 route();

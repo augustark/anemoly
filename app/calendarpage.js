@@ -15,12 +15,13 @@ import {
 } from './events.js';
 import { PERSON, PEOPLE_DETAILS, personList, withText } from './people.js';
 import { CATEGORY } from './categories.js';
+import { NOTE } from './notes.js';
 import { peopleFold, showPeople } from './peoplepicker.js';
 
 const LOAD_FAILED = "Couldn't open your calendar. Close the app and open it again.";
 const SAVE_FAILED = "Couldn't save that. Try again.";
 const HIDDEN_KEY = 'anemoly.calendarHidden';
-const LINKS = { training: TRAINING_HASH, [DECISION.id]: '#/decisions' };
+const LINKS = { training: TRAINING_HASH, [DECISION.id]: '#/decisions', [NOTE.id]: '#/notes/todos' };
 const MOST_DOTS = 3;
 
 const dots = (count) => '•'.repeat(Math.min(count, MOST_DOTS)) + (count > MOST_DOTS ? '+' : '');
@@ -165,6 +166,7 @@ function calendarView(trackers, settings) {
       label: tracker.id === 'training' ? 'Workouts' : tracker.label,
     })),
     { kind: DECISION.id, label: 'Decisions' },
+    { kind: NOTE.id, label: 'To-dos' },
   ].map(({ kind, label }) => {
     const toggle = button(label, () => {
       if (!hidden.delete(kind)) hidden.add(kind);
@@ -213,9 +215,11 @@ function calendarView(trackers, settings) {
     if (focused) grid.querySelector(`[value="${focused}"]`)?.focus({ preventScroll: true });
     todayRow.hidden = month === monthStart(localDate());
     const anyDecision = openDecisions(records.filter(({ trackerId }) => trackerId === DECISION.id)).length > 0;
+    const anyTodo = records.some(({ trackerId, value }) => trackerId === NOTE.id && (value.due || value.doneOn));
     for (const { kind, toggle } of kinds) {
       toggle.setAttribute('aria-pressed', String(!hidden.has(kind)));
       if (kind === DECISION.id) toggle.hidden = !anyDecision;
+      if (kind === NOTE.id) toggle.hidden = !anyTodo;
     }
     select(selected);
   }
@@ -223,7 +227,7 @@ function calendarView(trackers, settings) {
   async function refresh() {
     records = await entriesOfTrackers(
       [...trackers.map(({ id }) => id), WORKOUT.id, PLAN.id, PROGRAM.id, DECISION.id, EVENT.id, PERSON.id, PEOPLE_DETAILS.id,
-        CATEGORY.id, 'spending']);
+        CATEGORY.id, 'spending', NOTE.id]);
     showPeople(element, records);
     render();
     for (const section of sections) section.show(records);

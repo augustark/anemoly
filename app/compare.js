@@ -109,13 +109,15 @@ function tableResult(tracker, sides) {
   };
 }
 
+const waitingFor = (text) => ({ lines: [text], waiting: true });
+
 function monthlyResult(records, decisionDate, after) {
   const month = decisionDate.slice(0, 7);
   const newestFirst = [...records].sort((a, b) => b.date.localeCompare(a.date));
   const earlier = newestFirst.find(({ date }) => date.slice(0, 7) <= month);
   const later = newestFirst.find(({ date }) => date.slice(0, 7) > month && date <= after.end);
-  if (!earlier) return { lines: [TOO_FEW_BEFORE] };
-  if (!later) return { lines: [NO_LATER_MONTH] };
+  if (!earlier) return waitingFor(TOO_FEW_BEFORE);
+  if (!later) return waitingFor(NO_LATER_MONTH);
   const stated = ({ date, value }) => `${formatAmount(value)} in ${monthName(date)}`;
   return { lines: [`${stated(earlier)}, ${stated(later)}.`] };
 }
@@ -133,8 +135,8 @@ function trackerResult(tracker, records, record, { before, after, canGrow }, log
   const minimum = tracker.id === 'weight' ? MINIMUM_WEIGHT_READINGS : MINIMUM_DAYS;
   const [enoughBefore, enoughAfter] = sides.map(({ entries, loggedDays }) =>
     (countsReadings ? entries.length : loggedDays) >= minimum);
-  if (!enoughBefore) return { lines: [TOO_FEW_BEFORE] };
-  if (!enoughAfter) return { lines: [canGrow ? TOO_FEW_SO_FAR : TOO_FEW_AFTER] };
+  if (!enoughBefore) return waitingFor(TOO_FEW_BEFORE);
+  if (!enoughAfter) return waitingFor(canGrow ? TOO_FEW_SO_FAR : TOO_FEW_AFTER);
   return RESULTS[tracker.type](tracker, sides);
 }
 
@@ -150,12 +152,15 @@ function alsoText(record, records, { before, after }) {
   return others.length ? `Also in this time: ${others.join('; ')}.` : null;
 }
 
+// Takes live records that have been through asHabitReading.
+export const loggedDatesOf = (records) => new Set(records
+  .filter(({ trackerId }) => DAILY_IDS.includes(trackerId) || isHabitWatch(trackerId))
+  .map(({ date }) => date));
+
 export function comparisonOf(record, allRecords, today) {
   const records = allRecords.filter(({ deleted }) => !deleted).map(asHabitReading);
   const periods = periodsOf(record, today);
-  const loggedDates = [...new Set(records
-    .filter(({ trackerId }) => DAILY_IDS.includes(trackerId) || isHabitWatch(trackerId))
-    .map(({ date }) => date))];
+  const loggedDates = [...loggedDatesOf(records)];
   // A removed habit has no days left to count, so it gets no result.
   const habits = habitTrackers(habitList(allRecords, new Map(), record.value.trackers));
   const charted = CHARTED.flatMap((tracker) => (tracker.id === HABITS.id ? habits : [tracker]));
@@ -167,5 +172,15 @@ export function comparisonOf(record, allRecords, today) {
       .map((tracker) => withWeightUnit(tracker, records))
       .map((tracker) => ({ id: tracker.id, ...trackerResult(tracker, records, record, periods, loggedDates) })),
     also: alsoText(record, records, periods),
+  };
+}
+
+// The empty id matches no decision, so every decision in the two periods is listed under "Also".
+export function comparisonSince(date, trackers, records, today) {
+  const { results, ...comparison } = comparisonOf({ id: '', date, value: { trackers } }, records, today);
+  const ofDate = (text) => text.replace(/\b(this|the) decision\b/, 'this date');
+  return {
+    ...comparison,
+    results: results.map((result) => (result.lines ? { ...result, lines: result.lines.map(ofDate) } : result)),
   };
 }

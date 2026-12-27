@@ -113,8 +113,9 @@ test('a protected file inside another is damaged', async () => {
   assert.deepEqual(await unprotect(nested, PASSWORD), { error: DAMAGED });
 });
 
-test('format 1 still parses, format 3 is newer, and the file name says protected', () => {
-  assert.deepEqual(parseBackup(backup), { entries: [entry], settings: [] });
-  assert.deepEqual(parseBackup(JSON.stringify({ ...quick, format: 3 })), { error: TOO_NEW });
+test('a protected backup parses once unprotected, format 5 is newer, and the file name says protected', async () => {
+  const { text } = await unprotect(quick, PASSWORD);
+  assert.deepEqual(parseBackup(text), { entries: [entry], settings: [] });
+  assert.deepEqual(parseBackup(JSON.stringify({ ...quick, format: 5 })), { error: TOO_NEW });
   assert.equal(backupFileName(new Date(2026, 11, 26), true), 'anemoly-backup-2026-12-26-protected.json');
 });

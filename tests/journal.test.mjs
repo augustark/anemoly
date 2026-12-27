@@ -46,6 +46,14 @@ test('an edit keeps the id and can move the day; bad entries are refused', () =>
   assert.deepEqual(parseBackup(JSON.stringify(buildBackup({ entries: saved, settings: [] }))).entries, saved);
 });
 
+test('an answer is found by question and by text, and an edit keeps its question and step', () => {
+  const value = { text: 'Warm bread', question: 'What am I grateful for?', step: 's' };
+  const answered = [entry('q', TODAY, value)];
+  for (const query of ['grateful', 'BREAD']) assert.deepEqual(ids(searchEntries(answered, query)), ['q'], query);
+  const edited = planJournalEntry(answered, { id: 'q', date: '2026-12-20', text: ' Rye ' }, TODAY, 'new');
+  assert.deepEqual(edited.writes, [{ id: 'q', trackerId: 'journal', date: '2026-12-20', value: { ...value, text: 'Rye' } }]);
+});
+
 test('the journal has one page', async () => {
   const stub = () => new Proxy(function () {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => '' : stub()), apply: stub, construct: stub, set: () => true });
   for (const name of ['document', 'ResizeObserver', 'matchMedia', 'addEventListener', 'localStorage']) globalThis[name] ??= stub();

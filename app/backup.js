@@ -17,18 +17,22 @@ import { PROJECT, SESSION, INTEREST_IDS, PROJECT_NAME_LIMIT, SESSION_NOTE_LIMIT,
 import { FEELING_DETAILS, FEELING_NOTE_LIMIT, REASON_LIMIT } from './feelings.js';
 import { EVENT, eventProblem } from './events.js';
 import { PERSON, PEOPLE_DETAILS, PERSON_NAME_LIMIT } from './people.js';
+import { NOTE, NOTE_KINDS, NOTE_TEXT_LIMIT } from './notes.js';
 import { UNITS, WEIGHT_UNITS, LENGTH_UNITS } from './units.js';
 import {
   HABIT, HABIT_DONE, HABIT_NAME_LIMIT, FIRST_HABIT_ID, isHabitId, isHabitWatch, habitDoneId,
 } from './habits.js';
 import {
-  ROUTINE, ROUTINE_DAY, ROUTINE_NAME_LIMIT, STEP_LIMIT, STEP_TEXT_LIMIT, STEP_KINDS, STEP_TRACKERS, routineDayId,
+  ROUTINE, ROUTINE_DAY, ROUTINE_NAME_LIMIT, ROUTINE_CUE_LIMIT, STEP_LIMIT, STEP_TEXT_LIMIT, STEP_KINDS, TYPED_KINDS, READINGS, STEP_TRACKERS, routineDayId,
 } from './routines.js';
 import { TIMED, DAY_NOTE_LIMIT, MINUTE_RULES, isDetailTarget, dayDetailsId } from './daydetails.js';
 import { MEASUREMENT, MEASURED_PARTS, PART_KEYS, measurementId, lengthRules } from './measurements.js';
 
 export const APP = 'anemoly';
-const FORMAT = 1;
+// Raise FORMAT once for each published version whose backups gain a field or record type, and add the old number to
+// OLDER_FORMATS, so older versions refuse the file instead of dropping data. 2 is taken by protected files (protect.js).
+const FORMAT = 4;
+const OLDER_FORMATS = [1, 3];
 const NOTE_LIMIT = 500;
 const NAME_LIMIT = 40;
 const REMIND_AFTER_DAYS = 7;
@@ -41,7 +45,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 export const buildBackup = ({ entries, settings }, now = new Date()) =>
   ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
@@ -167,13 +171,19 @@ function readStep(step) {
   ensure(kind && !others.length);
   const target = step[kind];
   if (kind === 'habit') ensure(isHabitId(target));
-  if (kind === 'text') ensure(isTrimmed(target, STEP_TEXT_LIMIT));
+  if (Object.hasOwn(TYPED_KINDS, kind)) ensure(isTrimmed(target, STEP_TEXT_LIMIT));
+  if (kind === 'reading') {
+    ensure(isId(target));
+    ensure(Object.hasOwn(READINGS, target), TOO_NEW);
+  }
   if (kind === 'tracker') {
     ensure(isId(target));
     ensure(settingTrackers.has(target), TOO_NEW);
     ensure(STEP_TRACKERS.some(({ id }) => id === target));
   }
-  return { id: step.id, [kind]: target };
+  const { minimum } = step;
+  ensure(minimum === undefined || minimum === true);
+  return { id: step.id, [kind]: target, ...(minimum && { minimum }) };
 }
 
 function readDoneText(done) {
@@ -213,8 +223,23 @@ const valueReaders = {
     return { amount: value.amount, category: value.category };
   },
   note(value) {
-    ensure(isText(value) && value.length <= NOTE_LIMIT);
-    return value;
+    if (!isObject(value)) {
+      ensure(isText(value) && value.length <= NOTE_LIMIT);
+      return value;
+    }
+    const { text, question, step } = value;
+    ensure(isTrimmed(text, NOTE_LIMIT) && isTrimmed(question, STEP_TEXT_LIMIT) && isHabitId(step));
+    return { text, question, step };
+  },
+  noteItem(value) {
+    ensure(isObject(value));
+    const { kind, text, createdAt, due, doneOn, markedFor } = value;
+    ensure(isText(kind));
+    ensure(NOTE_KINDS.includes(kind), TOO_NEW);
+    ensure(isTrimmed(text, NOTE_TEXT_LIMIT) && isTimestamp(createdAt));
+    const days = Object.entries({ due, doneOn, markedFor }).filter(([, day]) => day !== undefined);
+    ensure(days.every(([, day]) => kind === 'todo' && isDay(day)));
+    return { kind, text, createdAt, ...Object.fromEntries(days) };
   },
   monthly(value, tracker) {
     ensure(isNumberFor(value, tracker));
@@ -300,13 +325,14 @@ const valueReaders = {
   },
   routine(value, tracker, { id }) {
     ensure(isObject(value) && isHabitId(id));
-    const { name, days, steps } = value;
+    const { name, cue, days, steps } = value;
     ensure(isTrimmed(name, ROUTINE_NAME_LIMIT));
+    ensure(cue === undefined || isTrimmed(cue, ROUTINE_CUE_LIMIT));
     ensure(areWeekdays(days) && days.every((day, index) => !index || day > days[index - 1]));
     const clean = readUniqueById(steps, readStep);
-    const targets = clean.filter((step) => step.text === undefined).map((step) => step.habit ?? step.tracker);
+    const targets = clean.map((step) => step.habit ?? step.tracker).filter(Boolean);
     ensure(clean.length <= STEP_LIMIT && new Set(targets).size === targets.length);
-    return { name, days: [...days], steps: clean };
+    return { name, ...(cue && { cue }), days: [...days], steps: clean };
   },
   routineDay(value, tracker, { id, date }) {
     ensure(isObject(value));
@@ -489,7 +515,7 @@ export function parseBackup(text) {
     const file = parseJson(text);
     ensure(isObject(file) && file.app === APP, NOT_A_BACKUP);
     ensure(!(file.format > FORMAT), TOO_NEW);
-    ensure(file.format === FORMAT);
+    ensure(file.format === FORMAT || OLDER_FORMATS.includes(file.format));
     return { entries: readRecords(file.entries, readEntry), settings: readRecords(file.settings, readSetting) };
   } catch (error) {
     if (error instanceof Rejected) return { error: error.message };
