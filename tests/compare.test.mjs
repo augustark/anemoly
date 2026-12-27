@@ -99,7 +99,7 @@ test('thresholds at 13 and 14, and the three messages', () => {
   const weight = (before, after) => [...weekly('weight', '2026-10-10', before), ...weekly('weight', AFTER, after)];
   assert.deepEqual(linesOf('weight', weight(3, 4)), [FEW_BEFORE]);
   assert.deepEqual(linesOf('weight', weight(4, 3)), [FEW_SO_FAR]);
-  assert.deepEqual(linesOf('weight', weight(4, 4)), ['70 before, 70 after, on average.', 'About the same on average.']);
+  assert.deepEqual(linesOf('weight', weight(4, 4)), ['70 kg before, 70 kg after, on average.', 'About the same on average.']);
 
   for (const [id, value] of [['training', true], ['people', ['Family']], ['income', 5]]) {
     const logged = (before, after) => [...run('mood', BEFORE, before, 'Okay'), ...run('mood', AFTER, after, 'Okay'), reading(id, BEFORE, value)];

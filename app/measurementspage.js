@@ -9,7 +9,6 @@ import {
 import { el, button, field, say, note, reconcile, twoStep, isRepeatTap, saveThenRefresh } from './ui.js';
 import { changeTracker } from './store.js';
 import { figure, forgetFigures, rangePicker } from './chartspage.js';
-import { lengthControl } from './unitspanel.js';
 
 const SAVE_FAILED = "Couldn't save that measurement. Try again.";
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
@@ -212,16 +211,16 @@ export function measurementsView(refresh) {
     })), section.heading);
   }
 
-  const units = lengthControl(refresh);
+  const noUnit = el('p', { className: 'hint' }, 'Choose cm or inches in ', el('a', { href: '#/units' }, 'Settings'), ' first.');
   const body = el('div', {}, lastDate, chooser, form, range.element,
     ...[...sections.values()].map(({ element }) => element));
 
   return {
-    element: el('div', {}, body, units.element),
+    element: el('div', {}, noUnit, body),
     show(saved) {
       records = saved;
-      unit = preferenceOf(records)?.length;
-      units.show(records);
+      unit = preferenceOf(records).length;
+      noUnit.hidden = Boolean(unit);
       body.hidden = !unit;
       if (!unit) return;
       const today = localDate();

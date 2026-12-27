@@ -5,7 +5,7 @@ import {
   planEditMeasurement, shownLength, measurementId,
 } from '../app/measurements.js';
 import {
-  CM_PER_IN, convertLength, inShownUnit, planUnit, planLength, restoredUnits, savedWeight, shownWeight,
+  CM_PER_IN, convertLength, inShownUnit, planUnit, planLength, restoredUnits,
 } from '../app/units.js';
 import { buildBackup, parseBackup, DAMAGED, TOO_NEW } from '../app/backup.js';
 
@@ -60,18 +60,16 @@ test('a part turned off keeps its readings and does not count as last measured',
   assert.equal(lastMeasured(after, [], TODAY), undefined);
 });
 
-test('a length choice alone leaves weights without a unit', () => {
+test('a length choice alone leaves weights in kg', () => {
   const [length] = planLength([], 'in', '2026-12-01');
   assert.deepEqual(length.value, { length: 'in' });
   const weight = { id: `${TODAY}/weight`, trackerId: 'weight', date: TODAY, value: 70 };
   const records = [length, weight];
-  assert.equal(inShownUnit(records), records);
-  assert.equal(shownWeight(70, length.value), 70);
-  assert.equal(savedWeight(70, length.value), 70);
+  assert.deepEqual(inShownUnit(records), records);
   const [both] = planUnit(records, 'lb', TODAY);
-  assert.deepEqual([both.date, both.value], [TODAY, { length: 'in', weight: 'lb', unlabelledWeight: 'lb' }]);
+  assert.deepEqual([both.date, both.value], [TODAY, { length: 'in', weight: 'lb', unlabelledWeight: 'kg' }]);
   const [switched] = planLength([both], 'cm', TODAY);
-  assert.deepEqual(switched.value, { length: 'cm', weight: 'lb', unlabelledWeight: 'lb' });
+  assert.deepEqual(switched.value, { length: 'cm', weight: 'lb', unlabelledWeight: 'kg' });
 });
 
 test('restoring keeps the weight choice when only one side has one', () => {

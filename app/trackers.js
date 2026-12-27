@@ -113,11 +113,20 @@ const toCents = (amount) => Math.round(amount * 100);
 
 export const sumMoney = (amounts) => amounts.reduce((cents, amount) => cents + toCents(amount), 0) / 100;
 
-const moneyFormat = new Intl.NumberFormat(undefined, {
+const makeMoneyFormat = (currency) => new Intl.NumberFormat(undefined, {
+  ...(currency && { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }),
   minimumFractionDigits: 2, maximumFractionDigits: 2, trailingZeroDisplay: 'stripIfInteger',
 });
 
+const numberFormat = makeMoneyFormat();
+let moneyFormat = numberFormat;
+
+export const setCurrency = (currency) => {
+  moneyFormat = makeMoneyFormat(currency);
+};
+
 export const formatAmount = (amount) => moneyFormat.format(amount);
+export const formatNumber = (number) => numberFormat.format(number);
 
 export function stepValue({ step, start, min = 0, max = Infinity }, current, direction, previous) {
   if (current == null) return previous ?? start;

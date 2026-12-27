@@ -8,10 +8,15 @@ export const CM_PER_IN = 2.54;
 
 const WEIGHT_ID = 'weight';
 
-export const preferenceOf = (records) =>
-  records.find(({ id, deleted }) => id === UNITS.id && !deleted)?.value ?? null;
+const DEFAULTS = { weight: 'kg', unlabelledWeight: 'kg' };
 
-export const weightUnit = (records) => preferenceOf(records)?.weight;
+const savedPreference = (records) => records.find(({ id, deleted }) => id === UNITS.id && !deleted)?.value;
+
+export const preferenceOf = (records) => ({ ...DEFAULTS, ...savedPreference(records) });
+
+export const weightUnit = (records) => preferenceOf(records).weight;
+
+export const currencyOf = (records) => preferenceOf(records).currency ?? '';
 
 const toTenth = (number) => Math.round(number * 10) / 10;
 
@@ -42,7 +47,6 @@ const shownSet = ({ unit, ...set }, preference) => (set.weight === undefined
 // For reading only. Anything written back must start from the saved record.
 export function inShownUnit(records) {
   const preference = preferenceOf(records);
-  if (!preference?.weight) return records;
   return records.map((record) => {
     const { trackerId, value } = record;
     if (!value) return record;
@@ -61,27 +65,25 @@ export const withWeightUnit = (tracker, records) => {
 
 export const nameWithUnit = (name, unit) => (unit ? `${name}, ${unit}` : name);
 
-export const hasUnlabelledWeights = (records) => records.some(({ trackerId, value, deleted }) => {
-  if (deleted) return false;
-  if (trackerId === WEIGHT_ID) return typeof value === 'number';
-  return trackerId === WORKOUT.id && value.exercises.some(({ sets }) =>
-    sets.some(({ weight, unit }) => weight !== undefined && !unit));
-});
+function planPreference(records, change, today) {
+  const existing = records.find(({ id }) => id === UNITS.id);
+  return [{ id: UNITS.id, trackerId: UNITS.id, date: existing?.date ?? today, value: { ...savedPreference(records), ...change } }];
+}
 
 export function planUnit(records, weight, today) {
-  const existing = records.find(({ id }) => id === UNITS.id);
   const saved = preferenceOf(records);
-  if (saved?.weight === weight) return [];
-  const value = { ...saved, weight, unlabelledWeight: saved?.unlabelledWeight ?? weight };
-  return [{ id: UNITS.id, trackerId: UNITS.id, date: saved?.weight ? existing.date : today, value }];
+  if (saved.weight === weight) return [];
+  // The date of the first weight choice decides whose unlabelled unit wins a restore.
+  const isFirstChoice = !savedPreference(records)?.weight;
+  const [write] = planPreference(records, { weight, unlabelledWeight: saved.unlabelledWeight }, today);
+  return [isFirstChoice ? { ...write, date: today } : write];
 }
 
-export function planLength(records, length, today) {
-  const existing = records.find(({ id }) => id === UNITS.id);
-  const saved = preferenceOf(records);
-  if (saved?.length === length) return [];
-  return [{ id: UNITS.id, trackerId: UNITS.id, date: existing?.date ?? today, value: { ...saved, length } }];
-}
+export const planLength = (records, length, today) =>
+  (preferenceOf(records).length === length ? [] : planPreference(records, { length }, today));
+
+export const planCurrency = (records, currency, today) =>
+  (currencyOf(records) === currency ? [] : planPreference(records, { currency }, today));
 
 // `from` is the day of the reading being edited; without `value` its saved weight moves unchanged.
 export function planSaveWeight(records, { date, value, from }) {

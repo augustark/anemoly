@@ -1,4 +1,4 @@
-import { TRACKERS, shiftDay, sumMoney, formatAmount, amountOf } from './trackers.js';
+import { TRACKERS, shiftDay, sumMoney, formatAmount, formatNumber, amountOf } from './trackers.js';
 import { addMonths, daysUntil, monthStart, fullDate, monthName } from './due.js';
 import { KINDS, historyOf } from './workout.js';
 import { withWeightUnit, nameWithUnit, weightUnit } from './units.js';
@@ -105,7 +105,12 @@ function dayGrid(tracker, entries, axis) {
   return { form: 'grid', rows, cells, readings };
 }
 
-const withUnit = (value, unit) => (unit ? `${formatAmount(value)} ${unit}` : formatAmount(value));
+const MONEY_TYPES = ['amount', 'monthly'];
+
+const shownValue = (value, { type, unit }) => {
+  if (MONEY_TYPES.includes(type)) return formatAmount(value);
+  return unit ? `${formatNumber(value)} ${unit}` : formatNumber(value);
+};
 
 function plot(tracker, entries, axis, everything, today) {
   const bars = tracker.type === 'amount';
@@ -116,7 +121,7 @@ function plot(tracker, entries, axis, everything, today) {
   const ticks = bars
     ? niceTicks(0, Math.max(...spread))
     : niceTicks(Math.min(...spread), Math.max(...spread), tracker);
-  const readings = points.map(({ date, value }) => ({ date, text: withUnit(value, tracker.unit) }));
+  const readings = points.map(({ date, value }) => ({ date, text: shownValue(value, tracker) }));
   if (bars) return { form: 'bars', points, ticks, readings };
   return {
     form: 'line',
@@ -127,7 +132,7 @@ function plot(tracker, entries, axis, everything, today) {
     normal,
     normalText: normal === null
       ? null
-      : `Dashed line: your normal, ${withUnit(normal, tracker.unit)}, from your first two weeks.`,
+      : `Dashed line: your normal, ${shownValue(normal, tracker)}, from your first two weeks.`,
   };
 }
 

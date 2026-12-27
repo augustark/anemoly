@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  KG_PER_LB, convertWeight, inShownUnit, planUnit, planSaveWeight, withSetUnit, hasUnlabelledWeights, restoredUnits,
+  KG_PER_LB, convertWeight, inShownUnit, planUnit, planSaveWeight, withSetUnit, restoredUnits, preferenceOf, planCurrency,
 } from '../app/units.js';
 import { STARTERS, lastSets, planLogSet, planRemoveSet, setText } from '../app/workout.js';
 import { averagePoints, exerciseCharts, weightChart } from '../app/charts.js';
@@ -37,8 +37,7 @@ test('converts both ways and leaves the same unit exactly as saved', () => {
 });
 
 test('the first choice fixes what unlabelled weights are, through later switches', () => {
-  const [first] = planUnit([], 'lb', '2026-12-01');
-  assert.deepEqual(first.value, { weight: 'lb', unlabelledWeight: 'lb' });
+  const first = { ...units('lb'), date: '2026-12-01' };
   assert.deepEqual(planUnit([first], 'lb', TODAY), []);
   const [later] = planUnit([first], 'kg', TODAY);
   assert.deepEqual([later.id, later.date, later.value], ['units', '2026-12-01', { weight: 'kg', unlabelledWeight: 'lb' }]);
@@ -46,10 +45,10 @@ test('the first choice fixes what unlabelled weights are, through later switches
   assert.deepEqual(shown.slice(1).map(({ value }) => value), [68, 70]);
 });
 
-test('with no choice, records and wording are as before', () => {
+test('with no choice, weights are read as kg and saved records are unchanged', () => {
   const records = [reading(TODAY, 72.35), workout('w', TODAY, [{ weight: 60, reps: 5 }])];
-  assert.equal(inShownUnit(records), records);
-  assert.equal(latestReading(WEIGHT, records, TODAY).latest.text, '72.35');
+  assert.deepEqual(inShownUnit(records), records);
+  assert.equal(latestReading(WEIGHT, records, TODAY).latest.text, '72.35 kg');
   assert.equal(setText({ weight: 60, reps: 8 }, 'reps'), '60 × 8');
   assert.deepEqual(withSetUnit({ weight: 60, reps: 8 }, undefined), { weight: 60, reps: 8 });
 });
@@ -81,10 +80,14 @@ test('logging, removing and switching unit leave other sets and saved records un
   assert.deepEqual([switched.id, others], ['units', []]);
 });
 
-test('only weights without a unit need confirming', () => {
-  assert.equal(hasUnlabelledWeights([reading(TODAY, 70)]), true);
-  assert.equal(hasUnlabelledWeights([workout('w', TODAY, [{ weight: 1, reps: 1 }])]), true);
-  assert.equal(hasUnlabelledWeights([workout('w', TODAY, [{ reps: 1 }]), { ...reading(TODAY, null), deleted: true }]), false);
+test('kg is the unit until another is chosen, and a currency survives a backup', () => {
+  assert.equal(preferenceOf([]).weight, 'kg');
+  assert.deepEqual(planUnit([], 'kg', TODAY), []);
+  assert.deepEqual(planUnit([], 'lb', TODAY)[0].value, { weight: 'lb', unlabelledWeight: 'kg' });
+  const [chosen] = planCurrency([], 'PHP', TODAY);
+  assert.deepEqual(chosen.value, { currency: 'PHP' });
+  const entries = [{ ...chosen, editedAt: AT }];
+  assert.deepEqual(parseBackup(JSON.stringify(buildBackup({ entries, settings: [] }))).entries, entries);
 });
 
 test('average line needs four readings in 14 days, and breaks over long gaps', () => {

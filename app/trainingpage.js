@@ -14,7 +14,6 @@ import { figure, forgetFigures } from './chartspage.js';
 import { byId, el, button, field, say, reconcile, replaceHash, isRepeatTap, twoStep, factList, note } from './ui.js';
 import { entriesOfTrackers } from './store.js';
 import { UNITS, inShownUnit, weightUnit } from './units.js';
-import { unitsControl } from './unitspanel.js';
 import { MEASUREMENT_IDS } from './measurements.js';
 import { measurementsView } from './measurementspage.js';
 import { change, openSession, sessionLink, startWorkout, STILL_UNFINISHED, TRAINING_HASH } from './workoutactions.js';
@@ -105,11 +104,9 @@ function overview(refresh) {
   const last = el('section', {});
   const weeks = el('section', {});
   const start = button('Start empty workout', () => startWorkout(refresh));
-  const units = unitsControl(refresh);
   return {
-    element: el('div', {}, next, el('div', { className: 'actions' }, start), last, weeks, programLink(), units.element),
+    element: el('div', {}, next, el('div', { className: 'actions' }, start), last, weeks, programLink()),
     show(records) {
-      units.show(records);
       next.replaceChildren(...nextBlock(records, refresh));
       last.replaceChildren(el('h2', {}, 'Last workout'), ...lastBlock(records));
       weeks.replaceChildren(el('h2', {}, 'Past 4 weeks'), weeksBlock(records));

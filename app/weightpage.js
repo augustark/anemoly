@@ -10,7 +10,6 @@ import {
 import { el, button, field, say, factList, note, reconcile, twoStep, saveThenRefresh } from './ui.js';
 import { entriesOfTrackers, changeTracker } from './store.js';
 import { figure, forgetFigures, rangePicker } from './chartspage.js';
-import { unitsControl } from './unitspanel.js';
 import { MEASUREMENT_IDS } from './measurements.js';
 import { measurementsView } from './measurementspage.js';
 
@@ -24,7 +23,7 @@ const load = () => entriesOfTrackers([WEIGHT.id, UNITS.id, ...MEASUREMENT_IDS]);
 
 const weightText = (value, unit) => [value, unit].filter((part) => part !== undefined).join(' ');
 
-function overview(refresh) {
+function overview() {
   const latest = el('section', {});
   const chart = el('div', {});
   let shown = [];
@@ -36,9 +35,8 @@ function overview(refresh) {
       : note('Nothing to chart in this range yet.'));
   });
   const trend = el('div', {}, range.element, chart);
-  const units = unitsControl(refresh);
   return {
-    element: el('div', {}, latest, trend, units.element),
+    element: el('div', {}, latest, trend),
     show(records) {
       shown = inShownUnit(records);
       const reading = latestReading(WEIGHT, shown, localDate());
@@ -49,7 +47,6 @@ function overview(refresh) {
         : note('No weights yet. Add one in History or on the Log.'));
       trend.hidden = !reading;
       if (reading) range.show();
-      units.show(records);
     },
   };
 }

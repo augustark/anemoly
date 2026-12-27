@@ -31,8 +31,9 @@ import { MEASUREMENT, MEASURED_PARTS, PART_KEYS, measurementId, lengthRules } fr
 export const APP = 'anemoly';
 // Raise FORMAT once for each published version whose backups gain a field or record type, and add the old number to
 // OLDER_FORMATS, so older versions refuse the file instead of dropping data. 2 is taken by protected files (protect.js).
-const FORMAT = 5;
-const OLDER_FORMATS = [1, 3, 4];
+const FORMAT = 6;
+const OLDER_FORMATS = [1, 3, 4, 5];
+const CURRENCY_CODE = /^[A-Z]{3}$/;
 const NOTE_LIMIT = 500;
 const NAME_LIMIT = 40;
 const REMIND_AFTER_DAYS = 7;
@@ -430,11 +431,13 @@ const valueReaders = {
   },
   units(value, tracker, { id }) {
     ensure(isObject(value) && id === UNITS.id);
-    const { weight, unlabelledWeight, length } = value;
+    const { weight, unlabelledWeight, length, currency } = value;
     const hasWeight = weight !== undefined || unlabelledWeight !== undefined;
     ensure(!hasWeight || (WEIGHT_UNITS.includes(weight) && WEIGHT_UNITS.includes(unlabelledWeight)));
-    ensure(length === undefined ? hasWeight : LENGTH_UNITS.includes(length));
-    return { ...(hasWeight && { weight, unlabelledWeight }), ...(length !== undefined && { length }) };
+    ensure(length === undefined || LENGTH_UNITS.includes(length));
+    ensure(currency === undefined || currency === '' || CURRENCY_CODE.test(currency));
+    ensure(hasWeight || length !== undefined || currency !== undefined);
+    return { ...(hasWeight && { weight, unlabelledWeight }), ...(length !== undefined && { length }), ...(currency !== undefined && { currency }) };
   },
   measuredParts(value, tracker, { id }) {
     ensure(isObject(value) && id === MEASURED_PARTS.id);

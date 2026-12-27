@@ -57,6 +57,7 @@ import { useStepControls } from './routinepage.js';
 import { entryText } from './journal.js';
 import { PLAN, WORKOUT, PROGRAM, plansLeftOn, unfinishedWorkout } from './workout.js';
 import { WORKOUT_HASH, TRAINING_HASH } from './workoutactions.js';
+import { loadCurrency, showUnitsSettings } from './unitspanel.js';
 
 const SAVE_FAILED = "Couldn't save that reading. Try again.";
 const SETTING_FAILED = "Couldn't save that setting. Try again.";
@@ -66,6 +67,7 @@ const RESTORE_FAILED = "Couldn't restore that file. Nothing was changed.";
 const LOG_HASH = '#/log';
 const TRACKERS_HASH = '#/trackers';
 const BACKUP_HASH = '#/backup';
+const UNITS_HASH = '#/units';
 const CALENDAR_HASH = '#/calendar';
 const ADD_DATE_HASH = '#/calendar/add';
 const DECISIONS_HASH = '#/decisions';
@@ -773,6 +775,7 @@ const mergeBackup = (text) => enqueue(async () => {
   const backup = parseBackup(text);
   if (backup.error) return say(backup.error);
   const summary = restoreSummary(await mergeRecords(backup, shouldRestore));
+  await loadCurrency();
   // The readings are saved by now, so a failure here must not say that nothing was changed.
   await removePhotosOfRemovedNotes().catch(console.error);
   showLastBackup();
@@ -865,7 +868,7 @@ async function unlock(event) {
 const settingsPage = (part, show) => ({
   id: 'settings',
   show() {
-    for (const id of ['trackers', 'backup']) byId(id).hidden = id !== part;
+    for (const id of ['trackers', 'units', 'backup']) byId(id).hidden = id !== part;
     return show();
   },
 });
@@ -879,6 +882,7 @@ function showAddDate() {
 const pages = {
   [TRACKERS_HASH]: settingsPage('trackers', showTrackers),
   [BACKUP_HASH]: settingsPage('backup', showLastBackup),
+  [UNITS_HASH]: settingsPage('units', () => showUnitsSettings(byId('units'))),
   [CALENDAR_HASH]: { id: 'calendar', show: () => showCalendarPage() },
   [ADD_DATE_HASH]: { id: 'calendar', show: showAddDate },
   [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
@@ -1017,4 +1021,4 @@ if (location.hostname !== 'localhost') navigator.serviceWorker?.register('sw.js'
 renderHeader(state.date);
 useStepControls(routineControl);
 startCapture();
-route();
+loadCurrency().catch(console.error).finally(route);

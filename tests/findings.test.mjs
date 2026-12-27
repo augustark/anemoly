@@ -249,7 +249,7 @@ test('weight is compared by week', () => {
   ];
   const entry = entryOf(run('fasting', ['fasting', 'weight'], records, weeks * 7), 'weight');
   assert.equal(entry.list, 'linked');
-  assert.equal(entry.text, '0.5 down on average over 8 weeks with more, against 0.1 up over 7 with fewer');
+  assert.equal(entry.text, '0.5 kg down on average over 8 weeks with more, against 0.1 kg up over 7 with fewer');
   const early = entryOf(run('fasting', ['fasting', 'weight'], records, 35), 'weight');
   assert.equal(early.text, '2 of the 4 weeks needed');
 });

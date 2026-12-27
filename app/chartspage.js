@@ -1,4 +1,4 @@
-import { DAY_TAG, localDate, formatAmount } from './trackers.js';
+import { DAY_TAG, localDate, formatNumber } from './trackers.js';
 import { dayAndMonth, shortMonthAndYear } from './due.js';
 import { CHARTED, RANGES, MONTHS_SHOWN, chartFor } from './charts.js';
 import { DECISION } from './decisions.js';
@@ -38,7 +38,7 @@ const plotHeight = (chart) => (chart.form === 'grid' ? chart.rows.length * ROW_H
 
 const shortened = (text) => (text.length > LONGEST_ROW_LABEL ? `${text.slice(0, LONGEST_ROW_LABEL - 1)}…` : text);
 
-const sideLabels = (chart) => (chart.form === 'grid' ? chart.rows.map(shortened) : chart.ticks.map(formatAmount));
+const sideLabels = (chart) => (chart.form === 'grid' ? chart.rows.map(shortened) : chart.ticks.map(formatNumber));
 
 function dateLabels({ axis, monthly }, left, width, baseline) {
   const room = Math.floor((width - left) / DATE_LABEL_SPACING) + 1;
@@ -71,7 +71,7 @@ function scaled(chart, { left, width }) {
   const [lowest, highest] = [chart.ticks[0], chart.ticks.at(-1)];
   const y = (value) => TOP + PLOT_HEIGHT * (1 - (value - lowest) / (highest - lowest));
   const rules = chart.ticks.flatMap((tick) =>
-    [line('rule', left, y(tick), width - RIGHT, y(tick)), label(formatAmount(tick), left - 8, y(tick) + 4, 'end')]);
+    [line('rule', left, y(tick), width - RIGHT, y(tick)), label(formatNumber(tick), left - 8, y(tick) + 4, 'end')]);
   return { y, rules };
 }
 
