@@ -13,6 +13,7 @@ import { entriesWithHabits } from './habitactions.js';
 
 const LOAD_FAILED = "Couldn't open your findings. Close the app and open it again.";
 const OFF_TEXT = 'Switch on trackers to compare them. ';
+const COMPARE_HINT = 'Choose one thing, such as a habit or your sleep, to see what else moved with it.';
 const EARLIEST_DATE = '2000-01-01';
 const ROLE_GROUPS = [['did', 'What I do'], ['follows', 'What follows']];
 
@@ -72,7 +73,7 @@ export function showDaysCompared() {
       if (!chosen) {
         summary.textContent = '';
         notes.replaceChildren();
-        return results.replaceChildren();
+        return results.replaceChildren(note(COMPARE_HINT));
       }
       const found = findingsFor(chosen, data);
       summary.textContent = found.noText ? `${found.yesText}, ${found.noText}.` : found.yesText;

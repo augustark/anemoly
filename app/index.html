@@ -81,7 +81,6 @@
 
   <main id="calendar" hidden>
     <header>
-      <a class="back" href="#/">Back</a>
       <h1 tabindex="-1">Calendar</h1>
     </header>
     <div id="calendar-content"></div>
@@ -149,21 +148,54 @@
     <div id="tracker-content"></div>
   </main>
 
+  <svg class="visually-hidden" aria-hidden="true">
+    <symbol id="i-today" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4"/></symbol>
+    <symbol id="i-notes" viewBox="0 0 24 24"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h3"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M4 5h16v16H4zM4 10h16M8 3v4M16 3v4"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path stroke-width="3" d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+  </svg>
+
+  <div id="preview" aria-hidden="true" hidden>
+    <svg class="icon"><use/></svg>
+    <span></span>
+  </div>
+
   <nav id="bar" aria-label="Pages">
-    <a href="#/" data-pages="today">Today</a>
-    <a href="#/log" data-pages="log" class="narrow-only">Log</a>
+    <a href="#/" data-pages="today" data-menu="menu-today"><svg class="icon" aria-hidden="true"><use href="#i-today"/></svg>Today</a>
+    <a href="#/log" data-pages="log" data-menu="menu-log" class="narrow-only"><svg class="icon" aria-hidden="true"><use href="#i-log"/></svg>Log</a>
     <a href="#/findings" data-pages="insights" class="wide-only">Insights</a>
-    <a href="#/notes" data-pages="notes">Notes</a>
-    <a href="#/calendar" data-pages="calendar">Calendar</a>
+    <a href="#/notes" data-pages="notes" data-menu="menu-notes"><svg class="icon" aria-hidden="true"><use href="#i-notes"/></svg>Notes</a>
+    <a href="#/calendar" data-pages="calendar" data-menu="menu-calendar"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg>Calendar</a>
     <a href="#/projects" data-pages="projects" class="wide-only">Projects</a>
     <a href="#/decisions" data-pages="decisions" class="wide-only">Decisions</a>
     <a href="#/tracker/training" data-pages="training workout" class="wide-only">Training</a>
     <a href="#/tracker/people" data-pages="people" class="wide-only">People</a>
     <a href="#/trackers" data-pages="settings" class="wide-only">Settings</a>
-    <button type="button" popovertarget="more" data-pages="insights projects decisions training workout people settings">More</button>
+    <button type="button" data-menu="more" data-pages="insights projects decisions training workout people settings"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>More</button>
     <button type="button" id="capture-open" data-pages="" aria-label="Capture a note"><span class="plus" aria-hidden="true">+</span><span class="wide-only">Capture</span></button>
   </nav>
-  <div id="more" popover>
+  <div id="menu-today" class="tab-menu" hidden>
+    <a href="#/notes/todos">To-dos</a>
+    <a href="#/conditions">Latest</a>
+    <a href="#/tracker/training">Training</a>
+  </div>
+  <div id="menu-log" class="tab-menu" hidden>
+    <a href="#/trackers">Trackers</a>
+    <a href="#/tracker/habits">Habits</a>
+  </div>
+  <div id="menu-notes" class="tab-menu" hidden>
+    <a href="#/notes">Thoughts</a>
+    <a href="#/notes/todos">To-dos</a>
+    <a href="#/notes/kept">Notebook</a>
+    <a href="#/notes/wishlist">Wishlist</a>
+    <a href="#/notes/all">All</a>
+  </div>
+  <div id="menu-calendar" class="tab-menu" hidden>
+    <a href="#/calendar/add">Add a date</a>
+    <a href="#/tracker/people">People</a>
+  </div>
+  <div id="more" class="tab-menu" hidden>
     <a href="#/findings">Insights</a>
     <a href="#/projects">Projects</a>
     <a href="#/decisions">Decisions</a>

@@ -375,7 +375,8 @@ function calendarView(trackers, settings) {
   }
 
   const peopleLink = el('p', {}, el('a', { href: '#/tracker/people' }, 'People'));
-  const element = el('div', {}, controls, nav.element, todayRow, grid, heading, list, empty, showFold, ...folds(), peopleLink);
+  const [addFold, allDates] = folds();
+  const element = el('div', {}, controls, nav.element, todayRow, grid, heading, list, empty, showFold, addFold, allDates, peopleLink);
 
   return {
     element,
@@ -383,10 +384,14 @@ function calendarView(trackers, settings) {
       await refresh();
       nav.show(month);
     },
+    openAddFold() {
+      addFold.open = true;
+      addFold.scrollIntoView();
+    },
   };
 }
 
-export function showCalendarPage() {
+export function showCalendarPage({ adding = false } = {}) {
   return enqueue(async () => {
     const host = byId('calendar-content');
     host.replaceChildren();
@@ -396,5 +401,6 @@ export function showCalendarPage() {
     const view = calendarView(trackers, settings);
     await view.load();
     host.replaceChildren(view.element);
+    if (adding) view.openAddFold();
   }, LOAD_FAILED);
 }

@@ -19,6 +19,7 @@ import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalCompa
 import { byId, el, button, say, enqueue, isOn, replaceHash, isRepeatTap } from './ui.js';
 import { DUE_PAGE_IDS } from './duepage.js';
 import { showCalendarPage } from './calendarpage.js';
+import { startTabBar } from './tabbar.js';
 import { showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
 import { showDaysCompared, showSinceDate } from './findingspage.js';
@@ -66,6 +67,7 @@ const LOG_HASH = '#/log';
 const TRACKERS_HASH = '#/trackers';
 const BACKUP_HASH = '#/backup';
 const CALENDAR_HASH = '#/calendar';
+const ADD_DATE_HASH = '#/calendar/add';
 const DECISIONS_HASH = '#/decisions';
 const CHARTS_HASH = '#/charts';
 const CONDITIONS_HASH = '#/conditions';
@@ -89,7 +91,6 @@ const wideWindow = matchMedia('(min-width: 60rem)');
 
 const dayName = byId('day-name');
 const bar = byId('bar');
-const moreMenu = byId('more');
 const datePicker = byId('date-picker');
 const nextDay = byId('next-day');
 const restoreFile = byId('restore-file');
@@ -99,6 +100,8 @@ const repeatPassword = byId('repeat-password');
 const showPasswords = byId('show-passwords');
 const unlockForm = byId('unlock-form');
 const filePassword = byId('file-password');
+
+const tabBar = startTabBar(bar, wideWindow);
 
 const state = { date: localDate(), followsToday: true, panelDay: localDate() };
 
@@ -867,10 +870,17 @@ const settingsPage = (part, show) => ({
   },
 });
 
+// Swapped for the plain address at once, so reload and Back don't reopen the form and the link works again.
+function showAddDate() {
+  history.replaceState(history.state, '', CALENDAR_HASH);
+  return showCalendarPage({ adding: true });
+}
+
 const pages = {
   [TRACKERS_HASH]: settingsPage('trackers', showTrackers),
   [BACKUP_HASH]: settingsPage('backup', showLastBackup),
-  [CALENDAR_HASH]: { id: 'calendar', show: showCalendarPage },
+  [CALENDAR_HASH]: { id: 'calendar', show: () => showCalendarPage() },
+  [ADD_DATE_HASH]: { id: 'calendar', show: showAddDate },
   [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
   [PROJECTS_HASH]: { id: 'projects', show: showProjectsPage },
   [CHARTS_HASH]: { id: 'insights', show: showChartsPage },
@@ -904,7 +914,7 @@ function route() {
   byId('daily').dataset.view = dailyView();
   byId('daily').hidden = Boolean(page);
   bar.classList.toggle('off-on-phone', PAGES_WITHOUT_PHONE_BAR.includes(current));
-  moreMenu.togglePopover(false);
+  tabBar.reset();
   markBar(current);
   for (const tab of document.querySelectorAll('[data-tabs] a')) {
     if (tab.getAttribute('href') === location.hash) tab.setAttribute('aria-current', 'page');
@@ -923,11 +933,6 @@ function showRoutedPage() {
 }
 
 byId('choose-day').onclick = () => datePicker.showPicker();
-// A tap on the page already shown raises no hashchange, which would leave the menu open.
-moreMenu.onclick = () => {
-  // Not returned: a false result would cancel the tapped link.
-  moreMenu.togglePopover(false);
-};
 // From an empty hash, "#/" would add a history entry that shows the same page.
 bar.querySelector('[data-pages="today"]').onclick = (event) => {
   if (!location.hash) event.preventDefault();

@@ -5,7 +5,7 @@ const CACHE = CACHE_PREFIX + RELEASE;
 
 const FILES = [
   './', 'style.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
-  'app.js', 'backup.js', 'charts.js', 'chartspage.js', 'decisions.js', 'decisionspage.js',
+  'app.js', 'tabbar.js', 'backup.js', 'charts.js', 'chartspage.js', 'decisions.js', 'decisionspage.js',
   'due.js', 'duepage.js', 'protect.js', 'store.js', 'trackers.js', 'ui.js', 'workout.js', 'workoutpage.js',
   'workoutactions.js', 'planspage.js', 'trainingpage.js', 'rest.js', 'restbar.js', 'compare.js', 'sleep.js',
   'conditions.js', 'conditionspage.js', 'facts.js', 'trackerpage.js', 'programpage.js',

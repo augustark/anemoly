@@ -7,7 +7,7 @@
   --accent: #2d5d70;
   --on-accent: #fff;
   --target: 2.75rem;
-  --bar-height: calc(3rem + 1px + env(safe-area-inset-bottom));
+  --bar-height: calc(3.5rem + 1px + env(safe-area-inset-bottom));
 }
 
 @media (width < 60rem) {
@@ -84,6 +84,8 @@ header { padding: 0.75rem 0; border-bottom: 1px solid var(--hairline); }
 #notes .page-links { column-gap: 0.5rem; font-size: 0.9375rem; }
 .page-links a { justify-content: center; min-width: var(--target); border-block: 3px solid transparent; color: var(--muted); text-decoration: none; }
 .page-links a[aria-current="page"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 700; }
+/* Notes is a main tab; only the page of a single note, where no tab is current, needs Back. */
+#notes:has(.page-links [aria-current="page"]) .back { display: none; }
 
 .tracker { min-width: 0; margin: 0; padding: 0.4375rem 0 0.5rem; border: 0; border-bottom: 1px solid var(--hairline); }
 .tracker legend { float: left; width: 100%; margin-bottom: 0.25rem; padding: 0; font-weight: 600; }
@@ -259,11 +261,18 @@ body:has(#message:not(:empty)) { padding-bottom: calc(var(--bar-height) + 5rem);
 
 #bar { position: fixed; inset: auto 0 0; z-index: 1; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) var(--target); padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--hairline); background: var(--background); font-size: min(0.8125rem, 3.8vw); }
 #bar .plus { font-size: 1.5rem; }
-#bar > * { justify-content: center; min-height: 3rem; padding: 0; border: 0; border-top: 3px solid transparent; border-radius: 0; text-decoration: none; }
+#bar > * { justify-content: center; min-height: 3.5rem; padding: 0; border: 0; border-top: 3px solid transparent; border-radius: 0; text-decoration: none; }
 #bar > [aria-current="page"] { border-top-color: var(--accent); color: var(--accent); font-weight: 700; }
-#more { inset: auto var(--target) var(--bar-height) auto; margin: 0; padding: 0.25rem 0; border: 1px solid var(--control); border-radius: 6px; background: var(--background); color: var(--text); }
-#more:popover-open { display: grid; }
-#more a { padding: 0 1.5rem; }
+.tab-menu { position: fixed; bottom: var(--bar-height); z-index: 2; display: grid; min-width: 10rem; padding: 0.25rem 0; border: 1px solid var(--control); border-radius: 6px; background: var(--background); }
+.tab-menu a { padding: 0 1.5rem; }
+.tab-menu a.hot { background: var(--hairline); }
+.icon { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+#preview { position: fixed; inset: 0; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 0.75rem; padding-bottom: var(--bar-height); background: color-mix(in srgb, var(--background) 90%, transparent); color: var(--accent); font-size: 1.5rem; font-weight: 600; pointer-events: none; }
+#preview .icon { width: 5rem; height: 5rem; }
+@media (width < 60rem) {
+  #bar > [data-menu] { display: flex; flex-direction: column; align-items: center; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #bar.holding::before { content: ""; position: absolute; top: 0.25rem; left: 0; z-index: -1; width: 3.25rem; height: 3rem; margin-left: -1.625rem; border-radius: 1.5rem; background: var(--hairline); transform: var(--pill); }
+}
 
 #capture { width: min(33rem, 100% - 2rem); padding: 0 1rem; border: 1px solid var(--control); border-radius: 6px; background: var(--background); color: var(--text); }
 #capture::backdrop { background: rgb(0 0 0 / 0.5); }
@@ -349,7 +358,7 @@ th { color: var(--muted); font-weight: 600; }
   #bar { inset: 0 auto 0 var(--edge); display: flex; flex-direction: column; width: var(--menu-width); padding: 1rem 0; overflow-y: auto; border-top: 0; border-right: 1px solid var(--hairline); font-size: 1rem; }
   #bar > * { flex: none; justify-content: flex-start; min-height: var(--target); padding: 0 1rem; border-top: 0; border-left: 3px solid transparent; }
   #bar > [aria-current="page"] { border-left-color: var(--accent); }
-  #bar > button[popovertarget], #bar .plus, #more { display: none; }
+  #bar > button[data-menu], #bar .plus, #bar .icon, .tab-menu { display: none; }
   #bar > button { text-align: left; }
   /* The menu already leads back to the log; pages one level down keep their Back. */
   .back[href="#/"] { display: none; }
