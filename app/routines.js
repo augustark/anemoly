@@ -115,7 +115,7 @@ export function planStepAnswer(journalRecords, routineRecords, { routineId, step
   if (!trimmed) return { error: 'Write something first.' };
   if (trimmed.length > JOURNAL_LIMIT) return { error: `Use at most ${JOURNAL_LIMIT} characters.` };
   const previous = answerOn(journalRecords, stepId, date);
-  const value = { text: trimmed, question: previous?.value.question ?? step.question, step: stepId };
+  const value = { text: trimmed, question: previous?.value.question ?? step.question, step: stepId, ...(previous?.value.event && { event: previous.value.event }) };
   return { writes: [{ id: previous?.id ?? newId, trackerId: JOURNAL.id, date, value }] };
 }
 

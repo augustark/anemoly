@@ -5,8 +5,9 @@ import { DECISION } from './decisions.js';
 import { withHabits } from './habits.js';
 import { CAVEAT as SINCE_CAVEAT, trackersToRead, comparisonSince } from './compare.js';
 import { resultNodes } from './decisionspage.js';
-import { CAVEAT, findingChoices, findingSources, findingsFor } from './findings.js';
-import { byId, el, field, note, offNote, lineItem, enqueue, replaceHash, isOn } from './ui.js';
+import { CAVEAT, aboutIds, findingChoices, findingSources, findingsFor } from './findings.js';
+import { aboutNotes } from './aboutnotes.js';
+import { byId, el, field, note, offNote, lineItem, enqueue, isOn } from './ui.js';
 import { getSettings } from './store.js';
 import { entriesWithHabits } from './habitactions.js';
 
@@ -18,19 +19,8 @@ const ROLE_GROUPS = [['did', 'What I do'], ['follows', 'What follows']];
 let chosen = '';
 let changedOn = '';
 
-for (const link of byId('findings').querySelectorAll('.page-links a')) {
-  link.onclick = (event) => {
-    event.preventDefault();
-    replaceHash(link.getAttribute('href'));
-  };
-}
-
 function frame() {
-  for (const link of byId('findings').querySelectorAll('.page-links a')) {
-    if (link.getAttribute('href') === location.hash) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
-  }
-  const host = byId('findings-content');
+  const host = byId('insights-content');
   host.replaceChildren();
   return host;
 }
@@ -69,23 +59,33 @@ export function showDaysCompared() {
     select.value = chosen;
     const summary = el('p', { role: 'status' });
     const results = el('div', {});
+    const notes = el('div', {});
 
-    const compare = () => {
+    const notesOn = ({ linked }) => {
+      const own = aboutIds([chosen]);
+      const { label } = choices.find(({ id }) => id === chosen);
+      const together = { label: [label, ...linked.map((entry) => entry.label)].join(' and '), about: aboutIds([chosen, ...linked.map(({ id }) => id)]) };
+      return aboutNotes({ ids: own, choices: [...(linked.length ? [together] : []), { label, about: own }] });
+    };
+
+    const compare = async () => {
       if (!chosen) {
         summary.textContent = '';
+        notes.replaceChildren();
         return results.replaceChildren();
       }
       const found = findingsFor(chosen, data);
       summary.textContent = found.noText ? `${found.yesText}, ${found.noText}.` : found.yesText;
       results.replaceChildren(...resultSections(found));
+      notes.replaceChildren(await notesOn(found));
     };
     select.onchange = () => enqueue(() => {
       chosen = select.value;
-      compare();
+      return compare();
     }, LOAD_FAILED);
 
-    host.replaceChildren(el('div', { className: 'due-form' }, field('Compare', select)), summary, results);
-    compare();
+    host.replaceChildren(el('div', { className: 'due-form' }, field('Compare', select)), summary, results, notes);
+    await compare();
   }, LOAD_FAILED);
 }
 
@@ -126,16 +126,26 @@ export function showSinceDate() {
     };
     const period = el('p', { role: 'status' });
     const results = el('div', {});
+    const notes = el('div', {});
 
-    const compare = () => {
+    const notesOn = ({ results: found }) => {
+      const compared = found.filter(({ waiting }) => !waiting).map(({ id }) => id);
+      if (!compared.length) return [];
+      const each = compared.map((id) => ({ label: nameOf(id), about: [id] }));
+      const choices = each.length > 1 ? [...each, { label: 'Everything compared', about: compared }] : each;
+      return [aboutNotes({ ids: compared, choices, startText: `Since ${fullDate(changedOn)}: ` })];
+    };
+
+    const compare = async () => {
       if (!changedOn) return;
       const comparison = comparisonSince(changedOn, trackers.map(({ id }) => id), read, today);
       period.textContent = comparison.periodText;
       results.replaceChildren(...sinceNodes(comparison, nameOf));
+      notes.replaceChildren(...await Promise.all(notesOn(comparison)));
     };
     const choose = (next) => enqueue(() => {
       changedOn = next;
-      compare();
+      return compare();
     }, LOAD_FAILED);
     date.onchange = () => {
       // Typing a year by hand passes through values such as 0002; wait for a plausible one.
@@ -150,7 +160,7 @@ export function showSinceDate() {
 
     matchDecision();
     host.replaceChildren(el('div', { className: 'due-form' }, field('Date I changed something', date),
-      ...(decisions.length ? [field('Or start from a decision', select)] : [])), period, results);
-    compare();
+      ...(decisions.length ? [field('Or start from a decision', select)] : [])), period, results, notes);
+    await compare();
   }, LOAD_FAILED);
 }

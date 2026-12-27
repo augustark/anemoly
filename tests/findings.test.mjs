@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findingChoices, findingSources, findingsFor, CAVEAT } from '../app/findings.js';
+import { aboutIds, findingChoices, findingSources, findingsFor, CAVEAT } from '../app/findings.js';
 import { TRACKERS, shiftDay } from '../app/trackers.js';
 import { clockText } from '../app/sleep.js';
 
@@ -280,4 +280,8 @@ test('a full page over a year is quick', () => {
   const took = performance.now() - started;
   console.log(`${linked.length + none.length + waiting.length} results, ${none.length + linked.length} tested, ${Math.round(took)} ms`);
   assert.ok(took < 1000, String(took));
+});
+
+test('a note about bedtime is a note about Sleep, once', () => {
+  assert.deepEqual(aboutIds(['bedtime', 'sleep', 'mood']), ['sleep', 'mood']);
 });

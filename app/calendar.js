@@ -5,6 +5,24 @@ import { DECISION, openDecisions } from './decisions.js';
 import { EVENT, occurrences } from './events.js';
 import { NOTE, shortened } from './notes.js';
 import { PEOPLE_DETAILS, personList, namesOf } from './people.js';
+import { readingsByDate } from './conditions.js';
+import { withWeightUnit } from './units.js';
+
+export const SORTS = { earliest: 'Earliest first', latest: 'Latest first', tracker: 'By tracker' };
+const DEFAULT_OPTIONS = { view: 'month', sort: 'earliest', history: false };
+
+export function calendarOptions(saved) {
+  try {
+    const { view, sort, history } = JSON.parse(saved);
+    return {
+      view: view === 'list' ? view : DEFAULT_OPTIONS.view,
+      sort: Object.hasOwn(SORTS, sort) ? sort : DEFAULT_OPTIONS.sort,
+      history: history === true,
+    };
+  } catch {
+    return { ...DEFAULT_OPTIONS };
+  }
+}
 
 export function hiddenKinds(saved) {
   try {
@@ -30,12 +48,29 @@ function repeatDates(record, tracker, today, until) {
 const byTimeThenName = (a, b) =>
   (a.value.time ?? '').localeCompare(b.value.time ?? '') || a.value.name.localeCompare(b.value.name);
 
+// The past readings of one month. A habit's kind is the tracker that switches it.
+function historyItems({ trackers, records }, month, until, today) {
+  const last = until < today ? until : today;
+  const inMonth = records.filter(({ date, deleted }) => !deleted && date >= month && date <= last);
+  return trackers.flatMap((tracker) => {
+    const entries = inMonth.filter(({ trackerId }) => trackerId === tracker.id);
+    return readingsByDate(withWeightUnit(tracker, records), entries).map(({ date, text }, index) => ({
+      date,
+      item: {
+        key: `history ${tracker.id} ${index}`, kind: tracker.switchId ?? tracker.id, reading: true,
+        text: `${tracker.label}: ${shortened(text)}`,
+      },
+    }));
+  });
+}
+
 // What is on each day of one month, by date. Open due items come first on every day.
-export function calendarItems(records, { trackers, month, today, hidden = new Set() }) {
+// With `only`, everything of that kind shows, past readings included, whatever is hidden.
+export function calendarItems(records, { trackers, month, today, hidden = new Set(), only = '', history }) {
   const until = shiftDay(addMonths(month, 1), -1);
   const byDate = new Map();
   const add = (date, item) => {
-    if (date < month || date > until || hidden.has(item.kind)) return;
+    if (date < month || date > until || (only ? item.kind !== only : hidden.has(item.kind))) return;
     if (!byDate.has(date)) byDate.set(date, []);
     byDate.get(date).push(item);
   };
@@ -94,5 +129,21 @@ export function calendarItems(records, { trackers, month, today, hidden = new Se
     const date = doneOn ?? dueOn;
     if (date) add(date, { key: `todo ${id}`, id, kind: NOTE.id, text: `${doneOn ? 'Done: ' : ''}${shortened(text)}` });
   }
+  if (history) for (const { date, item } of historyItems(history, month, until, today)) add(date, item);
   return byDate;
+}
+
+// The month as one list, in groups of one day or, sorted by tracker, of one kind in the order of `kinds`.
+export function calendarList(byDate, { month, sort, kinds }) {
+  const dates = [...byDate.keys()].sort();
+  // An event of several days is listed once, on the first of them in this month.
+  const isRepeated = ({ event }, date) => event && date !== (event.start < month ? month : event.start);
+  const rows = dates.flatMap((date) => byDate.get(date)
+    .filter((item) => !isRepeated(item, date)).map((item) => ({ date, item })));
+  if (sort === 'tracker') {
+    return kinds.map(({ kind, label }) => ({ label, rows: rows.filter(({ item }) => item.kind === kind) }))
+      .filter((group) => group.rows.length);
+  }
+  const groups = [...Map.groupBy(rows, ({ date }) => date)].map(([date, onDay]) => ({ date, rows: onDay }));
+  return sort === 'latest' ? groups.reverse() : groups;
 }

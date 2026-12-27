@@ -20,7 +20,7 @@
   </div>
   <p id="rest-announcement" class="visually-hidden" role="status"></p>
 
-  <main id="daily">
+  <main id="daily" data-view="today">
     <header class="day-nav">
       <button type="button" id="previous-day" aria-label="Previous day">‹</button>
       <div class="day-heading">
@@ -30,46 +30,52 @@
       <button type="button" id="next-day" aria-label="Next day">›</button>
     </header>
     <div id="readings"></div>
-    <aside id="latest" aria-labelledby="latest-title">
-      <h2 id="latest-title">Latest readings</h2>
-      <div id="latest-content"></div>
+    <aside id="today" aria-labelledby="today-title">
+      <header><h1 id="today-title" tabindex="-1">Today<span id="today-date" class="narrow-only"></span></h1></header>
+      <div id="today-content"></div>
     </aside>
   </main>
 
-  <main id="trackers" hidden>
+  <main id="settings" hidden>
     <header>
       <a class="back" href="#/">Back</a>
-      <h1 tabindex="-1">Trackers</h1>
+      <h1 tabindex="-1">Settings</h1>
+      <nav class="page-links" data-tabs aria-label="Settings pages">
+        <a href="#/trackers">Trackers</a>
+        <a href="#/backup">Backup</a>
+      </nav>
+    </header>
+    <div id="trackers">
       <p class="intro">Switch on what you want to log. Switching a tracker off only hides it; its readings stay.</p>
-    </header>
-    <div id="tracker-list"></div>
-  </main>
-
-  <main id="backup" hidden>
-    <header>
-      <a class="back" href="#/">Back</a>
-      <h1 tabindex="-1">Backup</h1>
+      <div id="tracker-list"></div>
+    </div>
+    <div id="backup">
       <p class="intro">The backup file holds all your readings, health and money included. Without a password, anyone who has the file can read it. Keep it somewhere private, with a copy off the phone.</p>
-    </header>
-    <form class="backup-action" id="save-form">
-      <label class="field">Password (optional)<input type="password" id="new-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
-      <label class="field">Repeat password<input type="password" id="repeat-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
-      <p>Without the password, a protected file can't be opened. Nobody can recover it, so keep the password somewhere safe.</p>
-      <label class="check"><input type="checkbox" id="show-passwords">Show passwords</label>
-      <button type="submit">Save backup file</button>
-      <p id="last-backup"></p>
-    </form>
-    <div class="backup-action">
-      <button type="button" id="choose-restore">Restore from file</button>
-      <input type="file" id="restore-file" accept=".json,application/json" hidden>
-      <form id="unlock-form" hidden>
-        <label class="field">Password for this file<input type="password" id="file-password" autocomplete="current-password" autocapitalize="off" spellcheck="false"></label>
-        <div class="actions">
-          <button type="submit">Restore</button>
-          <button type="button" id="cancel-restore">Cancel</button>
+      <form class="backup-action" id="save-form">
+        <label class="field">Password (optional)<input type="password" id="new-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+        <label class="field">Repeat password<input type="password" id="repeat-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+        <p>Without the password, a protected file can't be opened. Nobody can recover it, so keep the password somewhere safe.</p>
+        <label class="check"><input type="checkbox" id="show-passwords">Show passwords</label>
+        <button type="submit">Save backup file</button>
+        <p id="last-backup"></p>
+        <div id="photo-backup" hidden>
+          <p id="photo-count"></p>
+          <button type="button" id="save-photos">Save photo file</button>
+          <p id="last-photo-file"></p>
         </div>
       </form>
-      <p>Restoring adds what is in the file. Where both have a reading, the most recently edited one is kept.</p>
+      <div class="backup-action">
+        <button type="button" id="choose-restore">Restore from file</button>
+        <input type="file" id="restore-file" hidden>
+        <form id="unlock-form" hidden>
+          <label class="field">Password for this file<input type="password" id="file-password" autocomplete="current-password" autocapitalize="off" spellcheck="false"></label>
+          <div class="actions">
+            <button type="submit">Restore</button>
+            <button type="button" id="cancel-restore">Cancel</button>
+          </div>
+        </form>
+        <p>Restoring adds what is in the file. Where both have a reading, the most recently edited one is kept.</p>
+      </div>
     </div>
   </main>
 
@@ -89,46 +95,41 @@
     <div id="decisions-content"></div>
   </main>
 
-  <main id="charts" hidden>
+  <main id="projects" hidden>
     <header>
       <a class="back" href="#/">Back</a>
-      <h1 tabindex="-1">Charts</h1>
+      <h1 tabindex="-1">Projects</h1>
     </header>
-    <div id="charts-content"></div>
+    <div id="projects-content"></div>
   </main>
 
-  <main id="findings" hidden>
+  <main id="insights" hidden>
     <header>
       <a class="back" href="#/">Back</a>
-      <h1 tabindex="-1">Findings</h1>
-      <nav class="page-links" aria-label="Findings pages">
-        <a href="#/findings">Days compared</a>
+      <h1 tabindex="-1">Insights</h1>
+      <nav class="page-links" data-tabs aria-label="Insights pages">
+        <a href="#/findings">Findings</a>
         <a href="#/findings/since">Since a date</a>
+        <a href="#/charts">Charts</a>
+        <a href="#/conditions">Latest</a>
       </nav>
     </header>
-    <div id="findings-content"></div>
+    <div id="insights-content"></div>
   </main>
 
   <main id="notes" hidden>
     <header>
       <a class="back" href="#/">Back</a>
       <h1 tabindex="-1">Notes</h1>
-      <nav class="page-links" aria-label="Notes pages">
-        <a href="#/notes">Inbox</a>
+      <nav class="page-links" data-tabs aria-label="Notes pages">
+        <a href="#/notes">Thoughts</a>
         <a href="#/notes/todos">To-dos</a>
-        <a href="#/notes/kept">Notes</a>
+        <a href="#/notes/kept">Notebook</a>
+        <a href="#/notes/wishlist">Wishlist</a>
+        <a href="#/notes/all">All</a>
       </nav>
     </header>
     <div id="notes-content"></div>
-  </main>
-
-  <main id="conditions" hidden>
-    <header>
-      <a class="back" href="#/">Back</a>
-      <h1 tabindex="-1">Conditions</h1>
-      <p class="intro">Your latest reading from each tracker, and the one before it.</p>
-    </header>
-    <div id="conditions-content"></div>
   </main>
 
   <main id="workout" hidden>
@@ -149,33 +150,33 @@
   </main>
 
   <nav id="bar" aria-label="Pages">
-    <a href="#/" data-pages="daily">Log</a>
-    <a href="#/conditions" data-pages="conditions" class="wide-only">Conditions</a>
-    <a href="#/findings" data-pages="findings">Findings</a>
+    <a href="#/" data-pages="today">Today</a>
+    <a href="#/log" data-pages="log" class="narrow-only">Log</a>
+    <a href="#/findings" data-pages="insights" class="wide-only">Insights</a>
     <a href="#/notes" data-pages="notes">Notes</a>
     <a href="#/calendar" data-pages="calendar">Calendar</a>
+    <a href="#/projects" data-pages="projects" class="wide-only">Projects</a>
     <a href="#/decisions" data-pages="decisions" class="wide-only">Decisions</a>
-    <a href="#/charts" data-pages="charts" class="wide-only">Charts</a>
     <a href="#/tracker/training" data-pages="training workout" class="wide-only">Training</a>
     <a href="#/tracker/people" data-pages="people" class="wide-only">People</a>
-    <a href="#/trackers" data-pages="trackers" class="wide-only">Trackers</a>
-    <a href="#/backup" data-pages="backup" class="wide-only">Backup</a>
-    <button type="button" popovertarget="more" data-pages="decisions charts conditions training workout people trackers backup">More</button>
+    <a href="#/trackers" data-pages="settings" class="wide-only">Settings</a>
+    <button type="button" popovertarget="more" data-pages="insights projects decisions training workout people settings">More</button>
     <button type="button" id="capture-open" data-pages="" aria-label="Capture a note"><span class="plus" aria-hidden="true">+</span><span class="wide-only">Capture</span></button>
   </nav>
   <div id="more" popover>
+    <a href="#/findings">Insights</a>
+    <a href="#/projects">Projects</a>
     <a href="#/decisions">Decisions</a>
-    <a href="#/charts">Charts</a>
-    <a href="#/conditions">Conditions</a>
     <a href="#/tracker/training">Training</a>
     <a href="#/tracker/people">People</a>
-    <a href="#/trackers">Trackers</a>
-    <a href="#/backup">Backup</a>
+    <a href="#/trackers">Settings</a>
   </div>
+
+  <datalist id="notebooks"></datalist>
 
   <dialog id="capture" aria-label="Capture a note">
     <form id="capture-form" class="due-form" novalidate>
-      <label class="field">Capture<textarea id="capture-text" rows="5" maxlength="2000"></textarea></label>
+      <label class="field">Capture<textarea id="capture-text" rows="5" maxlength="10000"></textarea></label>
       <p id="capture-problem" class="hint" role="status"></p>
       <div class="actions">
         <button type="submit">Save</button>

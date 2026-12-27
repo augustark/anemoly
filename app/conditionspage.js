@@ -12,15 +12,16 @@ import { entriesWithHabits } from './habitactions.js';
 import { trackerName } from './trackerpage.js';
 
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
+const INTRO = 'Your latest reading from each tracker, and the one before it.';
 
-function runningNow(records) {
+export function runningNow(records) {
   const sleepStartedAt = localStorage.getItem(SLEEP_STARTED_KEY);
   const fastStartedAt = localStorage.getItem(FASTING_STARTED_KEY);
   const session = runningText(projectList(records));
   const running = [
-    sleepStartedAt && el('a', { href: '#/' }, `Sleep timer, since ${clockTime(sleepStartedAt)}`),
-    fastStartedAt && el('a', { href: '#/' }, `Fast timer, since ${startText(fastStartedAt)}`),
-    session && el('a', { href: '#/' }, session),
+    sleepStartedAt && el('a', { href: '#/log' }, `Sleep timer, since ${clockTime(sleepStartedAt)}`),
+    fastStartedAt && el('a', { href: '#/log' }, `Fast timer, since ${startText(fastStartedAt)}`),
+    session && el('a', { href: '#/log' }, session),
     unfinishedWorkout(records) && el('a', { href: '#/workout' }, 'Workout, not finished yet'),
   ].filter(Boolean);
   if (!running.length) return [];
@@ -54,18 +55,13 @@ const readingList = (rows) => el('ul', { className: 'due-items' }, ...rows.map((
 
 const noReadings = () => el('p', { className: 'empty' }, 'No readings yet.');
 
-export async function fillLatest() {
-  const rows = await readingRows();
-  byId('latest-content').replaceChildren(rows.length ? readingList(rows) : noReadings());
-}
-
 export function showConditionsPage() {
   return enqueue(async () => {
-    const host = byId('conditions-content');
+    const host = byId('insights-content');
     host.replaceChildren();
     const rows = await readingRows();
     const sections = [...Map.groupBy(rows, ({ domain }) => domain)].map(([domain, inDomain]) =>
       el('section', {}, el('h2', {}, domain), readingList(inDomain)));
-    host.append(...runningNow(await entriesOfTrackers([WORKOUT.id, PROJECT.id])), ...(sections.length ? sections : [noReadings()]));
+    host.append(el('p', { className: 'intro' }, INTRO), ...runningNow(await entriesOfTrackers([WORKOUT.id, PROJECT.id])), ...(sections.length ? sections : [noReadings()]));
   }, LOAD_FAILED);
 }

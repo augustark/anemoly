@@ -23,13 +23,15 @@ const readingRecordId = (date, of) => (isOneADay(of) ? readingId({ id: of }, dat
 
 const liveById = (records, id) => records.find((record) => record.id === id && !record.deleted);
 
+export const hasReading = (records, date, of) => Boolean(liveById(records, readingRecordId(date, of)));
+
 const removed = (record) => ({ ...record, value: null, deleted: true });
 
 export const detailsOn = (records, date, of) => liveById(records, dayDetailsId(date, of))?.value;
 
 // Records hold the details and the target's readings, so nothing is written once the reading has been cleared.
 export function planDayDetails(records, date, of, patch) {
-  if (!liveById(records, readingRecordId(date, of))) return { writes: [] };
+  if (!hasReading(records, date, of)) return { writes: [] };
   const id = dayDetailsId(date, of);
   const previous = liveById(records, id);
   const { minutes = null, note = '' } = { ...previous?.value, ...patch };

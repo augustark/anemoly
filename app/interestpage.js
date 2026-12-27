@@ -9,15 +9,16 @@ import {
   projectFacts, monthTime, projectTime, usualSessionMinutes,
 } from './interests.js';
 import {
-  saveSession, removeSession, saveProject, putProjectAway, removeProject, runningSession, fillProjects,
+  saveSession, removeSession, saveProject, runningSession, fillProjects,
   sessionPanel,
 } from './sessiontimer.js';
 import {
-  el, button, field, say, note, factList, table, reconcile, twoStep, replaceHash, isOn, isRepeatTap,
+  el, button, field, say, note, factList, table, reconcile, twoStep, isOn,
   nameForm, lineItem, guarded,
 } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 import { saveChange } from './fastingpage.js';
+import { projectHash } from './projects.js';
 
 const PAGE_HASH = '#/tracker/interests';
 const EARLIEST_DATE = '2000-01-01';
@@ -46,7 +47,7 @@ function showKinds(select, labelled, on) {
 
 const itemKey = ({ date, tracker, entry }) => entry?.id ?? `${date}/${tracker}`;
 
-const projectLink = ({ id, name }) => el('a', { href: `${PAGE_HASH}/project/${encodeURIComponent(id)}` }, name);
+const projectLink = ({ id, name }) => el('a', { href: projectHash(id) }, name);
 
 function overview(refresh) {
   let projects = [];
@@ -311,60 +312,6 @@ function patternsView() {
   };
 }
 
-function projectView(itemId, refresh) {
-  let project;
-  const title = el('h2', { className: 'person-name' });
-  const edit = button('Edit', showForm);
-  const away = button('Put away', () => {
-    if (!isRepeatTap('put away project')) saveChange(() => putProjectAway(project.id, !project.away), refresh);
-  });
-  const remove = twoStep({
-    action: 'remove project', trigger: 'Remove', confirm: 'Remove', className: 'remove',
-    question: 'Remove this project? Its sessions stay, without a project.',
-    run: () => saveChange(() => removeProject(project.id), refresh),
-  });
-  const actions = el('div', { className: 'actions' }, edit, away, remove);
-  const body = el('div', {});
-
-  function showForm() {
-    const close = () => {
-      form.replaceWith(actions);
-      edit.focus();
-    };
-    const form = nameForm({
-      limit: PROJECT_NAME_LIMIT,
-      value: project.name,
-      buttons: [
-        el('button', { type: 'submit', 'aria-label': `Save ${project.name}` }, 'Save'),
-        button('Cancel', close, { 'aria-label': `Cancel editing ${project.name}` }),
-      ],
-    }, async (name) => {
-      if (await saveChange(() => saveProject({ id: project.id, name }), refresh) && form.isConnected) close();
-    });
-    actions.replaceWith(form);
-    form.querySelector('input').focus();
-  }
-
-  return {
-    element: el('div', {}, title, actions, body),
-    show({ records }) {
-      project = projectList(records).find(({ id }) => encodeURIComponent(id) === itemId);
-      if (!project) return replaceHash(`${PAGE_HASH}/projects`);
-      const today = localDate();
-      const { sessions, minutes } = projectFacts(records, project.id, today);
-      title.textContent = project.name;
-      edit.setAttribute('aria-label', `Edit ${project.name}`);
-      away.textContent = project.away ? 'Bring back' : 'Put away';
-      away.setAttribute('aria-label', `${away.textContent}: ${project.name}`);
-      remove.querySelector('button').setAttribute('aria-label', `Remove ${project.name}`);
-      body.replaceChildren(
-        el('p', {}, sessions.length ? `${lengthText(minutes)} in total` : 'No sessions yet.'),
-        el('ul', { className: 'due-items' }, ...sessions.map((entry) => lineItem(
-          datedText({ date: entry.date, tracker: entry.value.tracker, entry }, today), entry.value.note))));
-    },
-  };
-}
-
 export const INTEREST_PAGES = {
   load,
   pages: [
@@ -372,6 +319,5 @@ export const INTEREST_PAGES = {
     { path: 'projects', label: 'Projects', view: (refresh) => onlyWhenOn(projectsView(refresh)) },
     { path: 'history', label: 'History', view: (refresh) => onlyWhenOn(historyView(refresh)) },
     { path: 'patterns', label: 'Patterns', view: () => onlyWhenOn(patternsView()) },
-    { path: 'project', backPath: 'projects', itemView: (itemId, refresh) => onlyWhenOn(projectView(itemId, refresh)) },
   ],
 };

@@ -171,7 +171,7 @@ export function rangePicker(show) {
 
 export function showChartsPage() {
   return enqueue(async () => {
-    const host = byId('charts-content');
+    const host = byId('insights-content');
     observer.disconnect();
     host.replaceChildren();
     const settings = await getSettings();

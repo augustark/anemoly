@@ -56,6 +56,9 @@ function thingsOf({ settings, records, today }) {
   });
 }
 
+// What a note about a finding is about: bedtime is part of Sleep.
+export const aboutIds = (ids) => [...new Set(ids.map((id) => (id === BEDTIME.id ? 'sleep' : id)))];
+
 const canBeChosen = ({ id }) => id !== 'weight';
 
 export const findingChoices = (data) => thingsOf(data)

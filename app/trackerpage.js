@@ -9,6 +9,7 @@ import {
 } from './facts.js';
 import { NOTED, detailsOn, minuteSums } from './daydetails.js';
 import { detailFields, saveDayDetails } from './daypanel.js';
+import { trackerNotes } from './aboutnotes.js';
 import { JOURNAL_PAGES } from './journalpage.js';
 import { saveChange } from './fastingpage.js';
 import { byId, el, enqueue, factList, note, replaceHash, table, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
@@ -34,6 +35,9 @@ const PAGE_IDS = ['meditation', 'medication', 'spiritual', 'helping', 'food', 'w
 const HASH_PREFIX = '#/tracker/';
 const MARK = '●';
 const EARLIEST_DATE = '2000-01-01';
+const PATHS_WITH_NOTES = ['', 'patterns'];
+// Journal is writing already.
+const PAGE_WITHOUT_NOTES = 'journal';
 const NAMED_PAGES = {
   training: { title: 'Training', trackerIds: ['training'], ...TRAINING_PAGES },
   sleep: { title: 'Sleep', trackerIds: ['sleep'], ...SLEEP_PAGES },
@@ -64,11 +68,14 @@ const pageIdOf = (trackerId) => (PAGE_IDS.includes(trackerId)
   ? trackerId
   : Object.keys(NAMED_PAGES).find((id) => NAMED_PAGES[id].trackerIds.includes(trackerId)));
 
+export function trackerHash(trackerId) {
+  const pageId = pageIdOf(trackerId);
+  return pageId && pageHash({ id: pageId }, NAMED_PAGES[pageId]?.trackerPaths?.[trackerId] ?? '');
+}
+
 export function trackerName({ id, switchId = id, label }) {
-  const pageId = pageIdOf(switchId);
-  if (!pageId) return label;
-  const path = NAMED_PAGES[pageId]?.trackerPaths?.[switchId] ?? '';
-  return el('a', { className: 'tracker-link', href: pageHash({ id: pageId }, path) }, label);
+  const href = trackerHash(switchId);
+  return href ? el('a', { className: 'tracker-link', href }, label) : label;
 }
 
 const days = (count) => `${count} ${count === 1 ? 'day' : 'days'}`;
@@ -245,16 +252,21 @@ function showTrackerPage(tracker) {
   const host = frame(tracker, '#/');
   return enqueue(async () => {
     byId('tracker-title').textContent = tracker.label;
-    if (NOTED.includes(tracker.id)) return notedPage(tracker, host);
+    const notes = await trackerNotes(tracker.label, [tracker.id]);
+    if (NOTED.includes(tracker.id)) {
+      await notedPage(tracker, host);
+      return host.append(...notes);
+    }
     const records = await entriesOfTrackers([tracker.id]);
     const today = localDate();
     const page = tracker.id === HOURS_PAGE ? hoursPage : simplePage;
-    host.replaceChildren(...page(tracker, readingsOf(records, tracker.id, today), today));
+    host.replaceChildren(...page(tracker, readingsOf(records, tracker.id, today), today), ...notes);
   }, LOAD_FAILED);
 }
 
 // An item page has no page links: switching from it would leave its list behind it in the history.
-function showNamedPage(tracker, { pages, load }, page, itemId) {
+function showNamedPage(tracker, { pages, load, trackerIds }, page, itemId) {
+  const hasNotes = itemId === undefined && PATHS_WITH_NOTES.includes(page.path) && tracker.id !== PAGE_WITHOUT_NOTES;
   const tabs = pages.filter(({ view }) => view);
   const links = itemId === undefined && tabs.length > 1 ? tabs.map((other) => pageLink(tracker, other, page.path)) : [];
   const host = frame(tracker, itemId === undefined ? '#/' : pageHash(tracker, page.backPath ?? page.path), links);
@@ -272,7 +284,7 @@ function showNamedPage(tracker, { pages, load }, page, itemId) {
     };
     const view = itemId === undefined ? page.view(refresh) : page.itemView(itemId, refresh);
     await refresh();
-    host.replaceChildren(view.element);
+    host.replaceChildren(view.element, ...(hasNotes ? await trackerNotes(tracker.label, trackerIds) : []));
   }, LOAD_FAILED);
 }
 

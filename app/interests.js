@@ -60,8 +60,9 @@ export function planProject(records, { id, name, tracker }, today, newId) {
   if (trimmed.length > PROJECT_NAME_LIMIT) return { error: `Use at most ${PROJECT_NAME_LIMIT} characters.` };
   const taken = projects.find((other) => other.id !== id && other.name.toLowerCase() === trimmed.toLowerCase());
   if (taken) return { error: `There is already a project called ${taken.name}.` };
-  if (!previous && !INTEREST_IDS.includes(tracker)) return { error: 'Choose hobby or learning.' };
-  const value = previous ? { ...previous.value, name: trimmed } : { name: trimmed, tracker };
+  // A project for anything else has no tracker, and so no sessions.
+  if (!previous && tracker && !INTEREST_IDS.includes(tracker)) return { error: 'Choose hobby or learning.' };
+  const value = previous ? { ...previous.value, name: trimmed } : { name: trimmed, ...(tracker && { tracker }) };
   return { writes: [{ id: id ?? newId, trackerId: PROJECT.id, date: previous?.date ?? today, value }] };
 }
 

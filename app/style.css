@@ -9,10 +9,10 @@
   --target: 2.75rem;
   --bar-height: calc(3rem + 1px + env(safe-area-inset-bottom));
 }
-#latest { display: none; }
 
 @media (width < 60rem) {
   .wide-only, #bar.off-on-phone { display: none; }
+  #daily[data-view="today"] > :not(#today), #daily[data-view="log"] > #today { display: none; }
   :root:has(#bar.off-on-phone) { --bar-height: env(safe-area-inset-bottom); }
 }
 html { scroll-padding-bottom: calc(var(--bar-height) + 0.5rem); }
@@ -80,6 +80,8 @@ header { padding: 0.75rem 0; border-bottom: 1px solid var(--hairline); }
 #date-picker { position: absolute; bottom: 0; left: 50%; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .intro { margin: 0.5rem 0 0; color: var(--muted); }
 .page-links { display: flex; flex-wrap: wrap; column-gap: 1.25rem; margin-bottom: -0.75rem; }
+/* Five tabs fit on one line of a 375px phone. */
+#notes .page-links { column-gap: 0.5rem; font-size: 0.9375rem; }
 .page-links a { justify-content: center; min-width: var(--target); border-block: 3px solid transparent; color: var(--muted); text-decoration: none; }
 .page-links a[aria-current="page"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 700; }
 
@@ -274,7 +276,7 @@ ol { margin: 0; padding-left: 1.5rem; }
 .comparison h3 { margin: 0.75rem 0 0; font-size: 1rem; font-weight: 600; }
 .comparison p { margin: 0.25rem 0 0.5rem; }
 /* A decision's long text must not widen the select past the screen. */
-#findings-content .field { grid-template-columns: minmax(0, 1fr); }
+#insights-content .field { grid-template-columns: minmax(0, 1fr); }
 .watch-picker { min-width: 0; margin: 0; padding: 0; border: 0; color: var(--muted); }
 .watch-picker legend { padding: 0; }
 .watch-picker label, .check { display: flex; align-items: center; gap: 0.625rem; min-height: var(--target); color: var(--text); cursor: pointer; }
@@ -303,6 +305,12 @@ html:has(#rest:not([hidden])) { scroll-padding-top: calc(5rem + env(safe-area-in
 
 .range { display: flex; gap: 0.5rem; margin-top: 0.875rem; }
 .range button { padding: 0 1rem; }
+#save-photos { margin-block: 0.5rem; }
+.photos img { display: block; max-width: 100%; height: auto; max-height: 80vh; margin-bottom: 0.5rem; border-radius: 6px; }
+.organizer button { min-width: 0; padding: 0.5rem 0.75rem; overflow-wrap: anywhere; text-align: left; }
+.calendar-options { flex-wrap: wrap; justify-content: space-between; }
+.calendar-options .actions { margin-top: 0; }
+.pair:has(> [hidden]) { grid-template-columns: minmax(0, 1fr); }
 figure { min-width: 0; margin: 0; padding-bottom: 0.25rem; border-bottom: 1px solid var(--hairline); }
 .plot { overflow: hidden; margin-top: 0.5rem; }
 .plot svg { display: block; font-size: 12px; }
@@ -326,17 +334,17 @@ th { color: var(--muted); font-weight: 600; }
     --menu-width: 12rem;
     --gap: 2.5rem;
     --log-width: 35rem;
-    --latest-width: 20rem;
-    --layout-width: calc(var(--menu-width) + var(--log-width) + var(--latest-width) + 3 * var(--gap));
+    --today-width: 20rem;
+    --layout-width: calc(var(--menu-width) + var(--log-width) + var(--today-width) + 3 * var(--gap));
     --edge: max(0px, (100vw - var(--layout-width)) / 2);
   }
 
   body { max-width: none; padding: 1rem var(--gap) 2rem calc(var(--edge) + var(--menu-width) + var(--gap)); }
   main, #rest { max-width: var(--log-width); }
-  #daily { display: grid; grid-template: auto 1fr / minmax(0, 7fr) minmax(0, 4fr); column-gap: var(--gap); max-width: calc(var(--log-width) + var(--gap) + var(--latest-width)); }
+  #daily { display: grid; grid-template: auto 1fr / minmax(0, 7fr) minmax(0, 4fr); column-gap: var(--gap); max-width: calc(var(--log-width) + var(--gap) + var(--today-width)); }
   #daily > header, #readings { grid-column: 1; }
-  #latest { display: block; grid-area: 1 / 2 / span 2; }
-  #latest h2 { margin-top: 0.875rem; }
+  .narrow-only { display: none; }
+  #today { grid-area: 1 / 2 / span 2; }
 
   #bar { inset: 0 auto 0 var(--edge); display: flex; flex-direction: column; width: var(--menu-width); padding: 1rem 0; overflow-y: auto; border-top: 0; border-right: 1px solid var(--hairline); font-size: 1rem; }
   #bar > * { flex: none; justify-content: flex-start; min-height: var(--target); padding: 0 1rem; border-top: 0; border-left: 3px solid transparent; }

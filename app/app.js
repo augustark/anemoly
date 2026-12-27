@@ -3,30 +3,37 @@ import {
   sumMoney, formatAmount, stepValue, toggleOption, amountOf,
 } from './trackers.js';
 import {
-  buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary, lastBackupText, isBackupDue,
+  buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary, lastBackupText, lastPhotoFileText, isBackupDue,
 } from './backup.js';
 import {
   protect, unprotect, isProtected, canProtect, readJson, WRONG_PASSWORD, NEEDS_SECURE_CONNECTION,
 } from './protect.js';
 import {
   putEntry, putSetting, entriesOn, latestValueBefore, getSettings, readEverything, mergeRecords,
-  entriesOfTrackers, changeTracker, onUpgradeBlocked, savedValue, saveValue,
+  entriesOfTrackers, changeTracker, onUpgradeBlocked, savedValue, saveValue, countPhotos, allPhotos, mergePhotos,
+  removePhotosOfRemovedNotes,
 } from './store.js';
 import { UNITS, preferenceOf, shownWeight, savedWeight } from './units.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
 import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalComparison } from './balances.js';
 import { byId, el, button, say, enqueue, isOn, replaceHash, isRepeatTap } from './ui.js';
-import { dueBlock, DUE_PAGE_IDS } from './duepage.js';
+import { DUE_PAGE_IDS } from './duepage.js';
 import { showCalendarPage } from './calendarpage.js';
-import { revisitBlock, showDecisionsPage } from './decisionspage.js';
+import { showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
 import { showDaysCompared, showSinceDate } from './findingspage.js';
-import { showNotesPage, startCapture, todosBlock } from './notespage.js';
-import { NOTE } from './notes.js';
-import { fillLatest, showConditionsPage } from './conditionspage.js';
+import { showNotesPage, startCapture } from './notespage.js';
+import { notePageFor } from './notepage.js';
+import { showProjectsPage, projectPageFor } from './projectspage.js';
+import { PROJECTS_HASH } from './projects.js';
+import {
+  buildPhotoFile, isPhotoFile, photoFileName, photoRestoreSummary, readPhotoHeader, readPhotos,
+} from './photofile.js';
+import { photoCountText } from './photos.js';
+import { todayPanel } from './todaypage.js';
+import { showConditionsPage } from './conditionspage.js';
 import { showWorkoutPage } from './workoutpage.js';
 import { trackerName, trackerPageFor } from './trackerpage.js';
-import { DECISION } from './decisions.js';
 import { FEELINGS, planClearing, reasonChoices } from './feelings.js';
 import { addDetails } from './feelingpanel.js';
 import { NOTED, planDayReading, isDetailOf } from './daydetails.js';
@@ -55,6 +62,7 @@ const SETTING_FAILED = "Couldn't save that setting. Try again.";
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
 const EXPORT_FAILED = "Couldn't make the backup file. Try again.";
 const RESTORE_FAILED = "Couldn't restore that file. Nothing was changed.";
+const LOG_HASH = '#/log';
 const TRACKERS_HASH = '#/trackers';
 const BACKUP_HASH = '#/backup';
 const CALENDAR_HASH = '#/calendar';
@@ -66,8 +74,11 @@ const SINCE_HASH = '#/findings/since';
 const NOTES_HASH = '#/notes';
 const TODOS_HASH = '#/notes/todos';
 const KEPT_HASH = '#/notes/kept';
+const WISHLIST_HASH = '#/notes/wishlist';
+const ALL_NOTES_HASH = '#/notes/all';
 const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const LAST_BACKUP_KEY = 'anemoly.lastBackupAt';
+const LAST_PHOTO_FILE_KEY = 'anemoly.lastPhotoFileAt';
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
 const DAY_CHECK_MS = 20_000;
 const PASSWORD_MIN_LENGTH = 8;
@@ -89,7 +100,7 @@ const showPasswords = byId('show-passwords');
 const unlockForm = byId('unlock-form');
 const filePassword = byId('file-password');
 
-const state = { date: localDate(), followsToday: true };
+const state = { date: localDate(), followsToday: true, panelDay: localDate() };
 
 let refreshSummaries = async () => {};
 
@@ -496,29 +507,19 @@ function monthlyControl(tracker, month) {
   };
 }
 
-function summaries(date, shown, redrawSpending) {
+function monthlyControls(date, shown) {
   const month = monthStart(date);
-  const dueTrackers = date === localDate() ? shown.filter(({ type }) => type === 'due') : [];
-  const due = dueTrackers.length ? dueBlock(dueTrackers) : null;
   const monthly = shown.filter(({ type }) => type === 'monthly').map((tracker) => monthlyControl(tracker, month));
-  const revisit = date === localDate() ? revisitBlock() : null;
-  const todos = date === localDate() ? todosBlock() : null;
-  const needed = [...dueTrackers, ...monthly.map(({ tracker }) => tracker)].map(({ id }) => id);
-  if (todos) needed.push(NOTE.id);
-  if (revisit) needed.push(DECISION.id);
+  const needed = monthly.map(({ tracker }) => tracker.id);
   if (monthly.some(({ tracker }) => tracker.limit)) needed.push('spending', 'bills');
-  if (monthly.some(({ tracker }) => BALANCE_TYPES.includes(tracker.id))) needed.push(BALANCE.id, BALANCE_AMOUNT.id);
+  if (needed.some((id) => BALANCE_TYPES.includes(id))) needed.push(BALANCE.id, BALANCE_AMOUNT.id);
 
   async function refresh() {
+    if (!monthly.length) return;
     const records = await entriesOfTrackers([...new Set(needed)]);
-    due?.show(records, refresh);
-    todos?.show(records, refresh);
-    // Undoing a done mark can take its cost out of the day's Spending list.
-    if (dueTrackers.some(({ hasCost }) => hasCost)) await redrawSpending?.();
-    revisit?.show(records);
     for (const control of monthly) control.summarise(records);
   }
-  return { due, todos, revisit, month, monthly, refresh };
+  return { month, monthly, refresh };
 }
 
 function foldedDayTag(date, entries) {
@@ -541,9 +542,10 @@ async function workoutLink(date, underTraining) {
   return link(TRAINING_HASH, planned.length ? `Log a workout: ${planned.join(', ')}` : 'Log a workout');
 }
 
-function backupReminder(date) {
+function backupReminder() {
+  const today = localDate();
   const savedAt = localStorage.getItem(LAST_BACKUP_KEY);
-  if (date !== localDate() || !isBackupDue(savedAt, date)) return null;
+  if (!isBackupDue(savedAt, today)) return null;
   return el('p', { className: 'backup-reminder' }, el('span', {}, lastBackupText(savedAt)), el('a', { href: BACKUP_HASH }, 'Back up'));
 }
 
@@ -554,10 +556,6 @@ function renderHeader(date) {
   datePicker.value = date;
   nextDay.setAttribute('aria-disabled', String(date >= today));
 }
-
-const fillLatestIfShown = async () => {
-  if (wideWindow.matches) await fillLatest();
-};
 
 function showDay() {
   const { date } = state;
@@ -601,12 +599,9 @@ function showDay() {
       if (!shown.length) {
         elements.unshift(el('p', { className: 'empty' }, 'All trackers are off. ', el('a', { href: TRACKERS_HASH }, 'Choose trackers')));
       }
-      const view = summaries(date, shown, redrawSpending);
-      const reminder = backupReminder(date);
-      if (reminder) elements.unshift(reminder);
-      if (view.revisit) elements.unshift(view.revisit.element);
-      if (view.todos) elements.unshift(view.todos.element);
-      if (view.due) elements.unshift(view.due.element);
+      const view = monthlyControls(date, shown);
+      const panel = todayPanel(settings, () => refreshSummaries());
+      const reminder = backupReminder();
       if (link && training < 0) elements.unshift(link);
       if (view.monthly.length) {
         const monthEntries = await entriesOn(view.month);
@@ -615,19 +610,27 @@ function showDay() {
       }
       refreshSummaries = async () => {
         await view.refresh();
-        await fillLatestIfShown();
+        // Undoing a done mark can take its cost out of the day's Spending list.
+        await redrawSpending?.();
+        await panel.refresh();
+        state.panelDay = localDate();
       };
       await refreshSummaries();
       renderHeader(date);
       host.replaceChildren(...elements);
+      byId('today-content').replaceChildren(...(reminder ? [reminder] : []), ...panel.elements);
     } catch (error) {
       refreshSummaries = async () => {};
       renderHeader(date);
       host.replaceChildren();
+      byId('today-content').replaceChildren();
       throw error;
     }
   }, LOAD_FAILED);
 }
+
+// With a past day in the log, midnight changes only the Today panel.
+const refreshToday = () => enqueue(() => refreshSummaries(), LOAD_FAILED);
 
 function goToDay(date) {
   const today = localDate();
@@ -676,11 +679,17 @@ function showTrackers() {
 }
 
 function showLastBackup() {
-  byId('last-backup').textContent = lastBackupText(localStorage.getItem(LAST_BACKUP_KEY));
+  return enqueue(async () => {
+    const photos = await countPhotos();
+    byId('last-backup').textContent = lastBackupText(localStorage.getItem(LAST_BACKUP_KEY));
+    byId('last-photo-file').textContent = lastPhotoFileText(localStorage.getItem(LAST_PHOTO_FILE_KEY));
+    byId('photo-count').textContent = `The backup file leaves out your ${photoCountText(photos)}. Save them in their own file. The password above protects that file too.`;
+    byId('photo-backup').hidden = !photos;
+  }, LOAD_FAILED);
 }
 
-function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+function download(name, file) {
+  const url = URL.createObjectURL(file);
   el('a', { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
 }
@@ -703,8 +712,8 @@ function passwordProblem(password, repeated) {
 
 let savingBackup = false;
 
-async function saveBackup(event) {
-  event.preventDefault();
+// `build` resolves to undefined when it has already said what went wrong.
+async function saveToFile({ build, nameOf, lastKey, label }) {
   if (savingBackup) return;
   const password = newPassword.value;
   const problem = passwordProblem(password, repeatPassword.value);
@@ -713,18 +722,14 @@ async function saveBackup(event) {
   say(password ? 'Protecting the file…' : '');
   try {
     const now = new Date();
-    let text;
-    await enqueue(async () => {
-      text = JSON.stringify(buildBackup(await readEverything(), now));
-    }, EXPORT_FAILED);
-    if (text === undefined) return;
-    // Outside the queue: deriving the key is slow and must not hold up saving readings.
-    if (password) text = JSON.stringify(await protect(text, password));
-    download(backupFileName(now, Boolean(password)), text);
-    localStorage.setItem(LAST_BACKUP_KEY, now.toISOString());
-    showLastBackup();
-    clearNewPasswords();
-    say(password ? 'Protected backup file sent to your downloads.' : 'Backup file sent to your downloads.');
+    const file = await build(now, password);
+    if (!file) return;
+    download(nameOf(now, Boolean(password)), file);
+    localStorage.setItem(lastKey, now.toISOString());
+    await showLastBackup();
+    // Kept until the page is left when there are photos, so the second file isn't saved without a password by mistake.
+    if (byId('photo-backup').hidden) clearNewPasswords();
+    say(`${password ? `Protected ${label}` : `${label[0].toUpperCase()}${label.slice(1)}`} sent to your downloads.`);
   } catch (error) {
     console.error(error);
     say(EXPORT_FAILED);
@@ -733,10 +738,49 @@ async function saveBackup(event) {
   }
 }
 
+const saveBackup = () => saveToFile({
+  nameOf: backupFileName,
+  lastKey: LAST_BACKUP_KEY,
+  label: 'backup file',
+  async build(now, password) {
+    let text;
+    await enqueue(async () => {
+      text = JSON.stringify(buildBackup({ ...await readEverything(), photosLeftOut: await countPhotos() }, now));
+    }, EXPORT_FAILED);
+    if (text === undefined) return undefined;
+    // Outside the queue: deriving the key is slow and must not hold up saving readings.
+    return new Blob([password ? JSON.stringify(await protect(text, password)) : text], { type: 'application/json' });
+  },
+});
+
+const savePhotoFile = () => saveToFile({
+  nameOf: photoFileName,
+  lastKey: LAST_PHOTO_FILE_KEY,
+  label: 'photo file',
+  async build(now, password) {
+    let photos;
+    await enqueue(async () => {
+      photos = await allPhotos();
+    }, EXPORT_FAILED);
+    return photos && buildPhotoFile(photos, now, password);
+  },
+});
+
 const mergeBackup = (text) => enqueue(async () => {
   const backup = parseBackup(text);
   if (backup.error) return say(backup.error);
-  say(restoreSummary(await mergeRecords(backup, shouldRestore)));
+  const summary = restoreSummary(await mergeRecords(backup, shouldRestore));
+  // The readings are saved by now, so a failure here must not say that nothing was changed.
+  await removePhotosOfRemovedNotes().catch(console.error);
+  showLastBackup();
+  const { photosLeftOut } = backup;
+  say(photosLeftOut ? `${summary} This file leaves out ${photoCountText(photosLeftOut)}; they are in the photo file.` : summary);
+}, RESTORE_FAILED);
+
+const mergePhotoFile = (photos) => enqueue(async () => {
+  const summary = photoRestoreSummary(await mergePhotos(photos));
+  showLastBackup();
+  say(summary);
 }, RESTORE_FAILED);
 
 let pendingRestore = null;
@@ -752,18 +796,35 @@ function closeUnlockForm() {
   byId('choose-restore').focus();
 }
 
+// `open` turns the password into what `merge` saves, or an error.
+function askPassword(open, merge) {
+  if (!canProtect()) return say(NEEDS_SECURE_CONNECTION);
+  if (location.hash !== BACKUP_HASH) return;
+  pendingRestore = { open, merge, opening: false };
+  unlockForm.hidden = false;
+  filePassword.focus();
+}
+
+async function restorePhotos(file) {
+  const header = await readPhotoHeader(file);
+  if (header.error) return say(header.error);
+  const open = (password) => readPhotos(file, header, password);
+  const merge = ({ photos }) => mergePhotoFile(photos);
+  if (header.protection) return askPassword(open, merge);
+  say('Reading the photos…');
+  const read = await open();
+  return read.error ? say(read.error) : merge(read);
+}
+
 async function restore(file) {
   say('');
   dropPendingRestore();
   try {
+    if (await isPhotoFile(file)) return await restorePhotos(file);
     const text = await file.text();
     const parsed = readJson(text);
     if (!isProtected(parsed)) return mergeBackup(text);
-    if (!canProtect()) return say(NEEDS_SECURE_CONNECTION);
-    if (location.hash !== BACKUP_HASH) return;
-    pendingRestore = { file: parsed, opening: false };
-    unlockForm.hidden = false;
-    filePassword.focus();
+    askPassword((password) => unprotect(parsed, password), (opened) => mergeBackup(opened.text));
   } catch (error) {
     console.error(error);
     say(RESTORE_FAILED);
@@ -777,19 +838,19 @@ async function unlock(event) {
   pending.opening = true;
   say('Opening the file…');
   try {
-    const { text, error } = await unprotect(pending.file, filePassword.value);
+    const opened = await pending.open(filePassword.value);
     // Cancelled, replaced or left while the key was being derived.
     if (pending !== pendingRestore) return;
-    if (error === WRONG_PASSWORD) {
-      say(error);
+    if (opened.error === WRONG_PASSWORD) {
+      say(opened.error);
       filePassword.focus();
       filePassword.select();
       return;
     }
     closeUnlockForm();
-    if (error) return say(error);
+    if (opened.error) return say(opened.error);
     say('');
-    mergeBackup(text);
+    pending.merge(opened);
   } catch (error) {
     console.error(error);
     if (pending === pendingRestore) say(RESTORE_FAILED);
@@ -798,32 +859,56 @@ async function unlock(event) {
   }
 }
 
+const settingsPage = (part, show) => ({
+  id: 'settings',
+  show() {
+    for (const id of ['trackers', 'backup']) byId(id).hidden = id !== part;
+    return show();
+  },
+});
+
 const pages = {
-  [TRACKERS_HASH]: { id: 'trackers', show: showTrackers },
-  [BACKUP_HASH]: { id: 'backup', show: showLastBackup },
+  [TRACKERS_HASH]: settingsPage('trackers', showTrackers),
+  [BACKUP_HASH]: settingsPage('backup', showLastBackup),
   [CALENDAR_HASH]: { id: 'calendar', show: showCalendarPage },
   [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
-  [CHARTS_HASH]: { id: 'charts', show: showChartsPage },
-  [CONDITIONS_HASH]: { id: 'conditions', show: showConditionsPage },
-  [FINDINGS_HASH]: { id: 'findings', show: showDaysCompared },
-  [SINCE_HASH]: { id: 'findings', show: showSinceDate },
+  [PROJECTS_HASH]: { id: 'projects', show: showProjectsPage },
+  [CHARTS_HASH]: { id: 'insights', show: showChartsPage },
+  [CONDITIONS_HASH]: { id: 'insights', show: showConditionsPage },
+  [FINDINGS_HASH]: { id: 'insights', show: showDaysCompared },
+  [SINCE_HASH]: { id: 'insights', show: showSinceDate },
   [NOTES_HASH]: { id: 'notes', show: showNotesPage },
   [TODOS_HASH]: { id: 'notes', show: showNotesPage },
   [KEPT_HASH]: { id: 'notes', show: showNotesPage },
+  [WISHLIST_HASH]: { id: 'notes', show: showNotesPage },
+  [ALL_NOTES_HASH]: { id: 'notes', show: showNotesPage },
   [WORKOUT_HASH]: { id: 'workout', show: showWorkoutPage },
 };
 
+const dailyView = () => (location.hash === LOG_HASH ? 'log' : 'today');
+
+function markBar(current) {
+  // A wide window shows the log beside Today, under one link.
+  const shown = wideWindow.matches && current === 'log' ? 'today' : current;
+  for (const item of bar.children) {
+    if (item.dataset.pages.split(' ').includes(shown)) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
+}
+
 function route() {
-  const page = pages[location.hash] ?? trackerPageFor(location.hash);
+  const page = pages[location.hash] ?? notePageFor(location.hash) ?? projectPageFor(location.hash) ?? trackerPageFor(location.hash);
   clearNewPasswords();
   dropPendingRestore();
-  const current = page?.nav ?? page?.id ?? 'daily';
+  const current = page?.nav ?? page?.id ?? dailyView();
+  byId('daily').dataset.view = dailyView();
   byId('daily').hidden = Boolean(page);
   bar.classList.toggle('off-on-phone', PAGES_WITHOUT_PHONE_BAR.includes(current));
   moreMenu.togglePopover(false);
-  for (const item of bar.children) {
-    if (item.dataset.pages.split(' ').includes(current)) item.setAttribute('aria-current', 'page');
-    else item.removeAttribute('aria-current');
+  markBar(current);
+  for (const tab of document.querySelectorAll('[data-tabs] a')) {
+    if (tab.getAttribute('href') === location.hash) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
   }
   for (const { id } of [...Object.values(pages), { id: 'tracker' }]) byId(id).hidden = id !== page?.id;
   say('');
@@ -833,7 +918,8 @@ function route() {
 
 function showRoutedPage() {
   route();
-  document.querySelector('main:not([hidden]) h1').focus({ preventScroll: true });
+  // The daily screen has two headings, and a phone shows one of them.
+  [...document.querySelectorAll('main:not([hidden]) h1')].find((heading) => heading.checkVisibility())?.focus({ preventScroll: true });
 }
 
 byId('choose-day').onclick = () => datePicker.showPicker();
@@ -843,7 +929,7 @@ moreMenu.onclick = () => {
   moreMenu.togglePopover(false);
 };
 // From an empty hash, "#/" would add a history entry that shows the same page.
-bar.querySelector('[data-pages="daily"]').onclick = (event) => {
+bar.querySelector('[data-pages="today"]').onclick = (event) => {
   if (!location.hash) event.preventDefault();
 };
 byId('previous-day').onclick = () => goToDay(shiftDay(state.date, -1));
@@ -852,6 +938,12 @@ datePicker.onchange = () => {
   // Typing a year by hand passes through values such as 0002; wait for a plausible one.
   if (datePicker.value >= datePicker.min) goToDay(datePicker.value);
 };
+for (const tab of document.querySelectorAll('[data-tabs] a')) {
+  tab.onclick = (event) => {
+    event.preventDefault();
+    replaceHash(tab.getAttribute('href'));
+  };
+}
 for (const link of document.querySelectorAll('.back')) {
   link.onclick = (event) => {
     event.preventDefault();
@@ -861,7 +953,13 @@ for (const link of document.querySelectorAll('.back')) {
     replaceHash(link.getAttribute('href'));
   };
 }
-saveForm.onsubmit = saveBackup;
+saveForm.onsubmit = (event) => {
+  event.preventDefault();
+  saveBackup();
+};
+byId('save-photos').onclick = () => {
+  savePhotoFile();
+};
 showPasswords.onchange = revealNewPasswords;
 unlockForm.onsubmit = unlock;
 byId('cancel-restore').onclick = () => {
@@ -890,16 +988,22 @@ window.addEventListener('hashchange', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (state.followsToday) goToDay(localDate());
-  else renderHeader(state.date);
+  else {
+    renderHeader(state.date);
+    if (state.panelDay !== localDate() && !byId('daily').hidden) refreshToday();
+  }
 });
 
 // Left open past midnight, the screen would keep logging to yesterday. A half-typed reading is left to finish first.
 setInterval(() => {
   const typing = document.activeElement?.matches('#readings input, #readings select');
   if (state.followsToday && state.date !== localDate() && !typing) goToDay(localDate());
+  else if (state.panelDay !== localDate() && !byId('daily').hidden) refreshToday();
 }, DAY_CHECK_MS);
 
-wideWindow.onchange = () => enqueue(fillLatestIfShown, LOAD_FAILED);
+wideWindow.onchange = () => {
+  if (!byId('daily').hidden) markBar(dailyView());
+};
 
 onUpgradeBlocked((blocked) => say(blocked ? UPGRADE_BLOCKED : ''));
 navigator.storage?.persist?.().catch(console.error);

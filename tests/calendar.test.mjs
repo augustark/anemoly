@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calendarItems, hiddenKinds } from '../app/calendar.js';
+import { calendarItems, calendarList, calendarOptions, hiddenKinds } from '../app/calendar.js';
 import { STARTERS, planSavePlan, planSaveProgram, comingWorkouts } from '../app/workout.js';
 import { TRACKERS } from '../app/trackers.js';
 
@@ -128,4 +128,51 @@ test('a dated to-do is on its date while open and on the day it was done after',
   assert.deepEqual(dates(byDate), ['2026-12-09', '2026-12-11']);
   assert.equal(byDate.get('2026-12-09')[0].text, 'open');
   assert.equal(byDate.get('2026-12-11')[0].text, 'Done: done');
+});
+
+const readable = TRACKERS.filter(({ id }) => ['mood', 'spending', 'journal'].includes(id));
+const past = [
+  record('mood', '2026-12-20', 'Good', 'm'),
+  record('mood', '2026-12-28', 'Low', 'future'),
+  record('spending', '2026-12-20', { amount: 2, category: 'Food' }, 's1'),
+  record('spending', '2026-12-20', { amount: 3, category: 'Fun' }, 's2'),
+  record('journal', '2026-12-21', 'One', 'j1'),
+  record('journal', '2026-12-21', 'Two', 'j2'),
+  { ...record('mood', '2026-12-22', null, 'gone'), deleted: true },
+];
+const history = { trackers: readable, records: past };
+const texts = (byDate, date) => byDate.get(date).map(({ text }) => text);
+
+test('past readings show only when asked for, up to today, with a day total for amounts', () => {
+  assert.equal(on([], '2026-12-01').size, 0);
+  const byDate = on([], '2026-12-01', { history });
+  assert.deepEqual(dates(byDate), ['2026-12-20', '2026-12-21']);
+  assert.deepEqual(texts(byDate, '2026-12-20'), ['Mood: Good', 'Spending: 5']);
+  assert.deepEqual(texts(byDate, '2026-12-21'), ['Journal: One', 'Journal: Two']);
+  assert.equal(new Set(byDate.get('2026-12-21').map(({ key }) => key)).size, 2);
+});
+
+test('choosing one tracker leaves out the rest and overrides what is hidden', () => {
+  const records = [record('cleaning', '2026-12-10', { name: 'Windows' })];
+  const hidden = new Set(['cleaning']);
+  assert.equal(on(records, '2026-12-01', { hidden }).size, 0);
+  assert.deepEqual(dates(on(records, '2026-12-01', { hidden, only: 'cleaning', history })), ['2026-12-10']);
+  assert.deepEqual(dates(on(records, '2026-12-01', { only: 'mood', history })), ['2026-12-20']);
+});
+
+test('the list sorts by date or by tracker, and lists a long event once', () => {
+  const records = [record('event', '2026-11-29', { name: 'Trip', endDate: '2026-12-02' }, 'e')];
+  const byDate = on(records, '2026-12-01', { history });
+  const list = (sort) => calendarList(byDate, {
+    month: '2026-12-01', sort, kinds: [{ kind: 'journal', label: 'Journal' }, { kind: 'event', label: 'Events' }],
+  });
+  assert.deepEqual(list('earliest').map(({ date, rows }) => [date, rows.length]), [['2026-12-01', 1], ['2026-12-20', 2], ['2026-12-21', 2]]);
+  assert.deepEqual(list('latest').map(({ date }) => date), ['2026-12-21', '2026-12-20', '2026-12-01']);
+  assert.deepEqual(list('tracker').map(({ label, rows }) => [label, rows.length]), [['Journal', 2], ['Events', 1]]);
+});
+
+test('unreadable or unknown calendar options fall back to the month view', () => {
+  const usual = { view: 'month', sort: 'earliest', history: false };
+  for (const saved of [null, '{', '5', '{"view":"x","sort":"toString","history":1}']) assert.deepEqual(calendarOptions(saved), usual);
+  assert.deepEqual(calendarOptions('{"view":"list","sort":"tracker","history":true}'), { view: 'list', sort: 'tracker', history: true });
 });

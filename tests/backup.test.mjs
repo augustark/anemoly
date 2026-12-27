@@ -52,11 +52,11 @@ test('unknown fields are dropped', () => {
   assert.deepEqual(entry, reading('mood', 'Good'));
 });
 
-test('new backups are format 4, and formats 1 and 3 still restore', () => {
+test('new backups are format 5, and formats 1, 3 and 4 still restore', () => {
   const entries = [reading('mood', 'Good')];
   const settings = [{ id: 'mood', on: false, editedAt: AT }];
-  assert.equal(buildBackup({ entries, settings }).format, 4);
-  for (const format of [1, 3]) assert.deepEqual(parseBackup(file(entries, settings, { format })), { entries, settings });
+  assert.equal(buildBackup({ entries, settings }).format, 5);
+  for (const format of [1, 3, 4]) assert.deepEqual(parseBackup(file(entries, settings, { format })), { entries, settings });
 });
 
 test('files that are not ours, or newer', () => {
@@ -64,7 +64,7 @@ test('files that are not ours, or newer', () => {
   rejects('null', NOT_A_BACKUP);
   rejects('[]', NOT_A_BACKUP);
   rejects(file([], [], { app: 'other' }), NOT_A_BACKUP);
-  rejects(file([], [], { format: 5 }), TOO_NEW);
+  rejects(file([], [], { format: 6 }), TOO_NEW);
   for (const format of [2, 0, '1', '3', undefined]) rejects(file([], [], { format }), DAMAGED);
   rejects(file([reading('no-such-tracker', 1)]), TOO_NEW);
   rejects(file([], [{ id: 'no-such-tracker', on: true, editedAt: AT }]), TOO_NEW);
@@ -179,7 +179,7 @@ test('every kind of note survives a backup with every field', () => {
 test('a newer kind of note is refused as too new, and damaged ones as damaged', () => {
   rejects(file([noted({ kind: 'sketch' })]), TOO_NEW);
   const bad = [
-    { kind: 3 }, { text: ' ' }, { text: ' A' }, { text: 'x'.repeat(2001) }, { createdAt: 'now' }, { createdAt: undefined },
+    { kind: 3 }, { text: ' ' }, { text: ' A' }, { text: 'x'.repeat(10_001) }, { createdAt: 'now' }, { createdAt: undefined },
     { due: 'soon' }, { doneOn: '2026-02-30' }, { markedFor: 1 }, { kind: 'note', due: '2027-01-02' },
     { kind: 'inbox', markedFor: '2026-12-26' },
   ];

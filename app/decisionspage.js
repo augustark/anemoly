@@ -41,7 +41,7 @@ export function revisitBlock() {
         el('a', { href: '#/decisions', 'aria-label': `Revisit ${due.length} decisions` }, 'Revisit')),
     };
     const items = due.length > 1 ? [folded] : due.map(single);
-    reconcile(list, items, byId('day-title'));
+    reconcile(list, items, byId('today-title'));
     element.hidden = !items.length;
   }
   return { element, show };

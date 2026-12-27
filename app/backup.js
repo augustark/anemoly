@@ -17,7 +17,7 @@ import { PROJECT, SESSION, INTEREST_IDS, PROJECT_NAME_LIMIT, SESSION_NOTE_LIMIT,
 import { FEELING_DETAILS, FEELING_NOTE_LIMIT, REASON_LIMIT } from './feelings.js';
 import { EVENT, eventProblem } from './events.js';
 import { PERSON, PEOPLE_DETAILS, PERSON_NAME_LIMIT } from './people.js';
-import { NOTE, NOTE_KINDS, NOTE_TEXT_LIMIT } from './notes.js';
+import { NOTE, NOTE_KINDS, NOTE_TEXT_LIMIT, NOTEBOOK_NAME_LIMIT, PRIORITIES } from './notes.js';
 import { UNITS, WEIGHT_UNITS, LENGTH_UNITS } from './units.js';
 import {
   HABIT, HABIT_DONE, HABIT_NAME_LIMIT, FIRST_HABIT_ID, isHabitId, isHabitWatch, habitDoneId,
@@ -31,8 +31,8 @@ import { MEASUREMENT, MEASURED_PARTS, PART_KEYS, measurementId, lengthRules } fr
 export const APP = 'anemoly';
 // Raise FORMAT once for each published version whose backups gain a field or record type, and add the old number to
 // OLDER_FORMATS, so older versions refuse the file instead of dropping data. 2 is taken by protected files (protect.js).
-const FORMAT = 4;
-const OLDER_FORMATS = [1, 3];
+const FORMAT = 5;
+const OLDER_FORMATS = [1, 3, 4];
 const NOTE_LIMIT = 500;
 const NAME_LIMIT = 40;
 const REMIND_AFTER_DAYS = 7;
@@ -47,11 +47,15 @@ const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker])
 const entryTrackers = new Map(settingTrackers);
 for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
-export const buildBackup = ({ entries, settings }, now = new Date()) =>
-  ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), entries, settings });
+// Photos have a file of their own, so this one only says how many it leaves out.
+export const buildBackup = ({ entries, settings, photosLeftOut = 0 }, now = new Date()) =>
+  ({ app: APP, format: FORMAT, exportedAt: now.toISOString(), ...(photosLeftOut && { photosLeftOut }), entries, settings });
 
 export const backupFileName = (now = new Date(), isPasswordProtected = false) =>
   `anemoly-backup-${localDate(now)}${isPasswordProtected ? '-protected' : ''}.json`;
+
+export const lastPhotoFileText = (savedAt) =>
+  (savedAt ? `Last photo file: ${fullDate(localDate(new Date(savedAt)))}` : 'No photo file saved yet');
 
 export const lastBackupText = (savedAt) =>
   (savedAt ? `Last backup file: ${fullDate(localDate(new Date(savedAt)))}` : 'No backup file saved yet');
@@ -66,9 +70,10 @@ function ensure(condition, message = DAMAGED) {
 }
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const isId = (value) => typeof value === 'string' && value !== '';
+export const isId = (value) => typeof value === 'string' && value !== '';
+const isIdList = (value) => Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every(isId);
 const isDay = (value) => typeof value === 'string' && DATE.test(value) && shiftDay(value, 0) === value;
-const isTimestamp = (value) => typeof value === 'string' && TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value));
+export const isTimestamp = (value) => typeof value === 'string' && TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value));
 const isNumberFor = (value, rules) => typeof value === 'number' && !numberError(value, rules);
 
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
@@ -227,19 +232,37 @@ const valueReaders = {
       ensure(isText(value) && value.length <= NOTE_LIMIT);
       return value;
     }
-    const { text, question, step } = value;
-    ensure(isTrimmed(text, NOTE_LIMIT) && isTrimmed(question, STEP_TEXT_LIMIT) && isHabitId(step));
-    return { text, question, step };
+    const { text, question, step, event } = value;
+    const isAnswer = question !== undefined || step !== undefined;
+    ensure(isTrimmed(text, NOTE_LIMIT) && (isAnswer || event !== undefined));
+    ensure(!isAnswer || (isTrimmed(question, STEP_TEXT_LIMIT) && isHabitId(step)));
+    ensure(event === undefined || isId(event));
+    return { text, ...(isAnswer && { question, step }), ...(event && { event }) };
   },
   noteItem(value) {
     ensure(isObject(value));
-    const { kind, text, createdAt, due, doneOn, markedFor } = value;
+    const { kind, text, createdAt, due, doneOn, markedFor, priority, need, price, about, notebook, links, partOf, project } = value;
     ensure(isText(kind));
     ensure(NOTE_KINDS.includes(kind), TOO_NEW);
     ensure(isTrimmed(text, NOTE_TEXT_LIMIT) && isTimestamp(createdAt));
     const days = Object.entries({ due, doneOn, markedFor }).filter(([, day]) => day !== undefined);
     ensure(days.every(([, day]) => kind === 'todo' && isDay(day)));
-    return { kind, text, createdAt, ...Object.fromEntries(days) };
+    if (about !== undefined) {
+      ensure(isIdList(about));
+      ensure(about.every((id) => settingTrackers.has(id) || isHabitWatch(id)), TOO_NEW);
+    }
+    ensure(priority === undefined || (kind === 'todo' && Object.hasOwn(PRIORITIES, priority)));
+    ensure(need === undefined || (kind === 'wish' && need === true));
+    ensure(price === undefined || (kind === 'wish' && isNumberFor(price, AMOUNT_RULES)));
+    ensure(notebook === undefined || (kind === 'note' && isTrimmed(notebook, NOTEBOOK_NAME_LIMIT)));
+    ensure(links === undefined || isIdList(links));
+    ensure(project === undefined || (['note', 'todo'].includes(kind) && isId(project)));
+    ensure(partOf === undefined || (kind === 'inbox' && isId(partOf)));
+    return {
+      kind, text, createdAt, ...(about && { about: [...about] }), ...Object.fromEntries(days),
+      ...(priority && { priority }), ...(need && { need }), ...(price !== undefined && { price }),
+      ...(notebook && { notebook }), ...(links && { links: [...links] }), ...(partOf && { partOf }), ...(project && { project }),
+    };
   },
   monthly(value, tracker) {
     ensure(isNumberFor(value, tracker));
@@ -346,8 +369,8 @@ const valueReaders = {
     ensure(isObject(value));
     const { name, tracker, away } = value;
     ensure(isText(name) && name === name.trim() && name.length <= PROJECT_NAME_LIMIT);
-    ensure(INTEREST_IDS.includes(tracker) && (away === undefined || away === true));
-    return { name, tracker, ...(away && { away }) };
+    ensure((tracker === undefined || INTEREST_IDS.includes(tracker)) && (away === undefined || away === true));
+    return { name, ...(tracker && { tracker }), ...(away && { away }) };
   },
   session(value) {
     ensure(isObject(value));
@@ -516,7 +539,12 @@ export function parseBackup(text) {
     ensure(isObject(file) && file.app === APP, NOT_A_BACKUP);
     ensure(!(file.format > FORMAT), TOO_NEW);
     ensure(file.format === FORMAT || OLDER_FORMATS.includes(file.format));
-    return { entries: readRecords(file.entries, readEntry), settings: readRecords(file.settings, readSetting) };
+    const { photosLeftOut } = file;
+    return {
+      entries: readRecords(file.entries, readEntry),
+      settings: readRecords(file.settings, readSetting),
+      ...(Number.isInteger(photosLeftOut) && photosLeftOut > 0 && { photosLeftOut }),
+    };
   } catch (error) {
     if (error instanceof Rejected) return { error: error.message };
     throw error;

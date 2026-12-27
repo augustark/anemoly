@@ -3,7 +3,7 @@ import { UNITS, inShownUnit, restoredUnits } from './units.js';
 import { costId } from './due.js';
 
 const DATABASE = 'anemoly';
-const VERSION = 2;
+const VERSION = 3;
 
 let connection;
 let reportBlocked = () => {};
@@ -18,6 +18,7 @@ function upgrade(database, transaction, oldVersion) {
     database.createObjectStore('settings', { keyPath: 'id' });
   }
   if (oldVersion < 2) transaction.objectStore('entries').createIndex('trackerId', 'trackerId');
+  if (oldVersion < 3) database.createObjectStore('photos', { keyPath: 'id' }).createIndex('noteId', 'noteId');
 }
 
 const forget = () => {
@@ -202,4 +203,92 @@ export async function changeLinked(id, plan) {
     linked.onsuccess = () => write(linked.result);
   };
   await done;
+}
+
+// A photo is never changed, only added and removed. A removed one keeps its id, so that a photo file cannot bring it
+// back, but has no noteId, which leaves it out of the index.
+const removedPhoto = (id) => ({ id, deleted: true });
+
+export const photosOf = async (noteId) =>
+  (await finished((await objectStore('photos')).index('noteId').getAll(noteId)))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+
+export const allPhotos = async () => finished((await objectStore('photos')).index('noteId').getAll());
+
+export const countPhotos = async () => finished((await objectStore('photos')).index('noteId').count());
+
+// By note, from the index alone, so no picture is read.
+export async function photoCounts() {
+  const request = (await objectStore('photos')).index('noteId').openKeyCursor();
+  const counts = new Map();
+  return new Promise((resolve, reject) => {
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return resolve(counts);
+      counts.set(cursor.key, (counts.get(cursor.key) ?? 0) + 1);
+      cursor.continue();
+    };
+  });
+}
+
+const NOTES_AND_PHOTOS = ['entries', 'photos'];
+
+// Resolves to false, with nothing saved, if the note was removed meanwhile.
+export async function addPhotos(noteId, photos) {
+  const transaction = (await open()).transaction(NOTES_AND_PHOTOS, 'readwrite');
+  const done = committed(transaction);
+  const lookup = transaction.objectStore('entries').get(noteId);
+  let isThere = false;
+  lookup.onsuccess = () => {
+    isThere = Boolean(lookup.result) && !lookup.result.deleted;
+    if (isThere) for (const photo of photos) transaction.objectStore('photos').put({ ...photo, noteId });
+  };
+  await done;
+  return isThere;
+}
+
+export async function removePhoto(id) {
+  const transaction = (await open()).transaction('photos', 'readwrite');
+  transaction.objectStore('photos').put(removedPhoto(id));
+  await committed(transaction);
+}
+
+// Run after anything that can remove a note, a restored backup included.
+export async function removePhotosOfRemovedNotes() {
+  const transaction = (await open()).transaction(NOTES_AND_PHOTOS, 'readwrite');
+  const done = committed(transaction);
+  const photos = transaction.objectStore('photos');
+  const request = photos.index('noteId').openKeyCursor();
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (!cursor) return;
+    const { key: noteId, primaryKey: id } = cursor;
+    const lookup = transaction.objectStore('entries').get(noteId);
+    lookup.onsuccess = () => {
+      if (lookup.result?.deleted) photos.put(removedPhoto(id));
+    };
+    cursor.continue();
+  };
+  await done;
+}
+
+export async function mergePhotos(incoming) {
+  const transaction = (await open()).transaction(NOTES_AND_PHOTOS, 'readwrite');
+  const done = committed(transaction);
+  const photos = transaction.objectStore('photos');
+  const outcome = { restored: 0, withoutNote: 0 };
+  for (const photo of incoming) {
+    const local = photos.get(photo.id);
+    const lookup = transaction.objectStore('entries').get(photo.noteId);
+    // Requests succeed in the order made, so the local photo is here too.
+    lookup.onsuccess = () => {
+      if (local.result || lookup.result?.deleted) return;
+      photos.put(photo);
+      outcome.restored += 1;
+      if (!lookup.result) outcome.withoutNote += 1;
+    };
+  }
+  await done;
+  return outcome;
 }

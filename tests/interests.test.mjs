@@ -146,10 +146,10 @@ test('the Hobbies and Interests pages have addresses', async () => {
   const stub = () => new Proxy(function () {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => '' : stub()), apply: stub, construct: stub, set: () => true });
   for (const name of ['document', 'ResizeObserver', 'matchMedia', 'addEventListener']) globalThis[name] ??= stub();
   const { trackerPageFor } = await import('../app/trackerpage.js');
-  for (const path of ['', '/projects', '/history', '/patterns', '/project/a']) {
+  for (const path of ['', '/projects', '/history', '/patterns']) {
     assert.equal(trackerPageFor(`#/tracker/interests${path}`)?.nav, 'interests', path);
   }
-  for (const path of ['/project', '/history/a', '/project/a/b']) {
+  for (const path of ['/project/a', '/history/a']) {
     assert.equal(trackerPageFor(`#/tracker/interests${path}`), undefined, path);
   }
 });

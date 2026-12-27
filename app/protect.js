@@ -65,16 +65,58 @@ export async function protect(text, password) {
   };
 }
 
-function readEnvelope(file) {
-  if (!isProtected(file)) return { error: file?.format > PROTECTED_FORMAT ? TOO_NEW : DAMAGED };
-  const { kdf, cipher, iterations, salt, iv } = file.protection ?? {};
+function readKeyDetails({ kdf, cipher, iterations, salt } = {}) {
   if (typeof kdf !== 'string' || typeof cipher !== 'string') return { error: DAMAGED };
   if (kdf !== KDF || cipher !== CIPHER) return { error: TOO_NEW };
-  const bytes = { salt: fromBase64(salt), iv: fromBase64(iv), data: fromBase64(file.data) };
+  const bytes = fromBase64(salt);
   const valid = Number.isInteger(iterations)
-    && iterations >= ACCEPTED_ITERATIONS.min && iterations <= ACCEPTED_ITERATIONS.max
-    && bytes.salt?.length === SALT_BYTES && bytes.iv?.length === IV_BYTES && bytes.data?.length >= TAG_BYTES;
-  return valid ? { iterations, ...bytes } : { error: DAMAGED };
+    && iterations >= ACCEPTED_ITERATIONS.min && iterations <= ACCEPTED_ITERATIONS.max && bytes?.length === SALT_BYTES;
+  return valid ? { iterations, salt: bytes } : { error: DAMAGED };
+}
+
+const isWrongKey = (failure) => failure.name === 'OperationError';
+
+// For a file of many parts, each sealed on its own: one key, and a new iv in front of each part.
+export async function sealer(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
+  const key = await deriveKey(password, salt, ITERATIONS, 'encrypt');
+  return {
+    protection: { kdf: KDF, iterations: ITERATIONS, cipher: CIPHER, salt: toBase64(salt) },
+    async seal(bytes, label) {
+      const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+      const additionalData = new TextEncoder().encode(label);
+      return new Blob([iv, await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, bytes)]);
+    },
+  };
+}
+
+export async function opener(protection, password) {
+  const { error, salt, iterations } = readKeyDetails(protection);
+  if (error) return { error };
+  if (!canProtect()) return { error: NEEDS_SECURE_CONNECTION };
+  const key = await deriveKey(password, salt, iterations, 'decrypt');
+  return {
+    async open(bytes, label) {
+      if (bytes.byteLength < IV_BYTES + TAG_BYTES) return { error: DAMAGED };
+      const iv = new Uint8Array(bytes, 0, IV_BYTES);
+      const additionalData = new TextEncoder().encode(label);
+      try {
+        return { opened: await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData }, key, new Uint8Array(bytes, IV_BYTES)) };
+      } catch (failure) {
+        if (!isWrongKey(failure)) throw failure;
+        return { error: WRONG_PASSWORD };
+      }
+    },
+  };
+}
+
+function readEnvelope(file) {
+  if (!isProtected(file)) return { error: file?.format > PROTECTED_FORMAT ? TOO_NEW : DAMAGED };
+  const key = readKeyDetails(file.protection ?? {});
+  if (key.error) return key;
+  const iv = fromBase64(file.protection.iv);
+  const data = fromBase64(file.data);
+  return iv?.length === IV_BYTES && data?.length >= TAG_BYTES ? { ...key, iv, data } : { error: DAMAGED };
 }
 
 export async function unprotect(file, password) {
@@ -86,7 +128,7 @@ export async function unprotect(file, password) {
   try {
     opened = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
   } catch (failure) {
-    if (failure.name !== 'OperationError') throw failure;
+    if (!isWrongKey(failure)) throw failure;
     return { error: WRONG_PASSWORD };
   }
   const text = new TextDecoder().decode(opened);

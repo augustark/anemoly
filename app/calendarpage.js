@@ -1,6 +1,10 @@
-import { TRACKERS, localDate, dayLabel, dayHeading } from './trackers.js';
+import { TRACKERS, DAY_TAG, localDate, dayLabel, dayHeading } from './trackers.js';
 import { REPEATS, monthStart } from './due.js';
-import { calendarItems, hiddenKinds } from './calendar.js';
+import { SORTS, calendarItems, calendarList, calendarOptions, hiddenKinds } from './calendar.js';
+import { READABLE } from './conditions.js';
+import { withHabits } from './habits.js';
+import { entriesWithHabits } from './habitactions.js';
+import { trackerHash } from './trackerpage.js';
 import {
   byId, el, button, field, note, say, enqueue, isOn, reconcile, saveThenRefresh, twoStep, monthNav, dayButton,
   fillMonth, pressDay,
@@ -16,11 +20,15 @@ import {
 import { PERSON, PEOPLE_DETAILS, personList, withText } from './people.js';
 import { CATEGORY } from './categories.js';
 import { NOTE } from './notes.js';
+import { JOURNAL, JOURNAL_LIMIT, entriesAbout, entryText } from './journal.js';
+import { saveEntry } from './journalpage.js';
+import { saveChange } from './fastingpage.js';
 import { peopleFold, showPeople } from './peoplepicker.js';
 
 const LOAD_FAILED = "Couldn't open your calendar. Close the app and open it again.";
 const SAVE_FAILED = "Couldn't save that. Try again.";
 const HIDDEN_KEY = 'anemoly.calendarHidden';
+const OPTIONS_KEY = 'anemoly.calendarOptions';
 const LINKS = { training: TRAINING_HASH, [DECISION.id]: '#/decisions', [NOTE.id]: '#/notes/todos' };
 const MOST_DOTS = 3;
 
@@ -28,11 +36,15 @@ const dots = (count) => '•'.repeat(Math.min(count, MOST_DOTS)) + (count > MOST
 
 const countText = (count) => (count ? `${count} ${count === 1 ? 'item' : 'items'}` : 'nothing');
 
-const textRow = ({ key, kind, text }) => ({
-  key,
-  signature: text,
-  build: () => el('li', {}, LINKS[kind] ? el('a', { href: LINKS[kind] }, text) : el('span', {}, text)),
-});
+function textRow({ key, kind, text, reading }, day) {
+  const href = (reading && trackerHash(kind)) || LINKS[kind];
+  return {
+    key,
+    signature: JSON.stringify([text, day]),
+    build: () => el('li', {}, href ? el('a', { href }, text) : el('span', {}, text),
+      ...(day ? [el('span', { className: 'detail' }, day)] : [])),
+  };
+}
 
 const act = (write, refresh) => saveThenRefresh(write, refresh, SAVE_FAILED, LOAD_FAILED);
 
@@ -93,26 +105,47 @@ function eventForm({ record, save, cancel }) {
   return form;
 }
 
-function eventRow(record, detail, refresh) {
+// Without `writeOn` the event cannot be written about: its day is still to come, or Journal is off.
+function eventRow(record, detail, { written, writeOn }, refresh) {
   const { id, value: { name, repeat } } = record;
   const row = el('li', {});
 
   const showSummary = () => {
     const edit = button('Edit', showForm, { 'aria-label': `Edit ${name}` });
-    const actions = el('div', { className: 'actions' }, edit, twoStep({
+    const write = button('Write in Journal', showWriting, { 'aria-label': `Write in Journal: ${name}` });
+    const actions = el('div', { className: 'actions' }, edit, ...(writeOn ? [write] : []), twoStep({
       action: `remove event ${id}`, trigger: 'Remove', confirm: 'Remove', className: 'remove', 'aria-label': `Remove ${name}`,
       question: repeat ? 'Remove this event and all its dates?' : 'Remove this event?',
       run: () => act(() => changeEvent(id, (current) => ({ ...current, value: null, deleted: true })), refresh),
     }));
     row.replaceChildren(el('span', { className: 'item-name' }, name),
-      ...(detail ? [el('span', { className: 'detail' }, detail)] : []), actions);
-    return edit;
+      ...(detail ? [el('span', { className: 'detail' }, detail)] : []),
+      ...written.map(({ value }) => el('span', { className: 'detail answer' }, `Journal: ${entryText(value)}`)), actions);
+    return { edit, write };
   };
+
+  function showWriting() {
+    const text = el('input', { type: 'text', maxLength: JOURNAL_LIMIT, autocomplete: 'off' });
+    const cancel = button('Cancel', () => showSummary().write.focus(), { 'aria-label': `Cancel writing: ${name}` });
+    const form = el('form', { className: 'due-form', noValidate: true }, field(`Journal entry about ${name}`, text),
+      el('div', { className: 'actions' }, el('button', { type: 'submit' }, 'Save'), cancel));
+    let saving = false;
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      saving = true;
+      const entry = { date: writeOn, text: text.value, event: id };
+      if (await saveChange(() => saveEntry(entry, crypto.randomUUID()), refresh)) say('Saved to Journal.');
+      saving = false;
+    };
+    row.replaceChildren(form);
+    text.focus();
+  }
 
   function showForm() {
     const form = eventForm({
       record,
-      cancel: () => showSummary().focus(),
+      cancel: () => showSummary().edit.focus(),
       save: (value, date) => act(() => changeEvent(id, (current) => ({ ...current, date, value })), refresh),
     });
     row.replaceChildren(form);
@@ -125,8 +158,14 @@ function eventRow(record, detail, refresh) {
 
 function calendarView(trackers, settings) {
   const due = trackers.filter(({ type }) => type === 'due');
+  const readable = [...READABLE.filter((tracker) => isOn(tracker, settings)), DAY_TAG];
+  const hasJournal = isOn(JOURNAL, settings);
   const hidden = hiddenKinds(localStorage.getItem(HIDDEN_KEY));
+  const options = calendarOptions(localStorage.getItem(OPTIONS_KEY));
+  let only = '';
+  let history = { trackers: [], records: [] };
   let records = [];
+  let journal = [];
   let byDate = new Map();
   let month = monthStart(localDate());
   let selected = localDate();
@@ -159,6 +198,19 @@ function calendarView(trackers, settings) {
     render();
   }, { future: true });
 
+  const setOption = (change) => {
+    Object.assign(options, change);
+    localStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
+    render();
+  };
+  const viewButtons = Object.entries({ month: 'Month', list: 'List' }).map(([view, label]) =>
+    ({ view, node: button(label, () => setOption({ view })) }));
+  const historyButton = button('Past readings', () => setOption({ history: !options.history }));
+  const sort = el('select', {}, ...Object.entries(SORTS).map(([value, label]) => el('option', { value }, label)));
+  sort.value = options.sort;
+  sort.onchange = () => setOption({ sort: sort.value });
+  const sortField = field('Sort', sort);
+
   const kinds = [
     { kind: EVENT.id, label: 'Events' },
     ...trackers.map((tracker) => ({
@@ -173,31 +225,72 @@ function calendarView(trackers, settings) {
       localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden]));
       render();
     });
-    return { kind, toggle };
+    return { kind, label, toggle };
   });
   const showFold = el('details', {}, el('summary', {}, 'Show'),
     el('div', { className: 'actions' }, ...kinds.map(({ toggle }) => toggle)));
+
+  const listKinds = [...kinds, ...readable.filter(({ id }) => !kinds.some(({ kind }) => kind === id))
+    .map(({ id, label }) => ({ kind: id, label }))];
+  const filter = el('select', {}, el('option', { value: '' }, 'Everything'),
+    ...listKinds.map(({ kind, label }) => el('option', { value: kind }, label)));
+  filter.onchange = () => {
+    only = filter.value;
+    render();
+  };
+  const controls = el('div', {},
+    el('div', { className: 'range calendar-options' },
+      el('div', { className: 'actions', role: 'group', 'aria-label': 'View' }, ...viewButtons.map(({ node }) => node)),
+      historyButton),
+    el('div', { className: 'pair' }, field('Filter', filter), sortField));
+
+  function rowOf(item, date, day = '') {
+    if (item.open) return dueRow(records, item.open);
+    return item.event ? eventItem(item, date, day) : textRow(item, day);
+  }
+
+  function showList() {
+    const byTracker = options.sort === 'tracker';
+    const groups = calendarList(byDate, { month, sort: options.sort, kinds: listKinds });
+    heading.textContent = '';
+    reconcile(list, groups.flatMap(({ label, date: groupDate, rows }) => {
+      const title = label ?? dayHeading(groupDate, localDate());
+      return [
+        { key: `head ${title}`, signature: title, build: () => el('li', { className: 'month-head' }, el('h2', {}, title)) },
+        ...rows.map(({ date, item }) => {
+          const row = rowOf(item, date, byTracker ? dayLabel(date, localDate()) : '');
+          return { ...row, key: item.open ? row.key : `${date} ${row.key}` };
+        }),
+      ];
+    }), filter);
+    empty.textContent = 'Nothing in this month.';
+    empty.hidden = groups.length > 0;
+  }
 
   function select(date) {
     selected = date;
     pressDay(grid, date);
     heading.textContent = dayHeading(date, localDate());
     const items = byDate.get(date) ?? [];
-    reconcile(list, items.map((item) => {
-      if (item.open) return dueRow(records, item.open);
-      return item.event ? eventItem(item, date) : textRow(item);
-    }), heading);
+    reconcile(list, items.map((item) => rowOf(item, date)), heading);
+    empty.textContent = 'Nothing on this day.';
     empty.hidden = items.length > 0;
+    useDateInForms(date);
+  }
+
+  function useDateInForms(date) {
     for (const { form } of addForms) form.querySelector('input[type="date"]').defaultValue = date;
   }
 
-  function eventItem({ key, event: { record, start } }, date) {
-    const detail = [eventDetail(record, start, date), withText(record.value.people, personList(records))]
+  function eventItem({ key, event: { record, start } }, date, day) {
+    const detail = [day, eventDetail(record, start, date), withText(record.value.people, personList(records))]
       .filter(Boolean).join(', ');
+    const written = entriesAbout(journal, record, start);
+    const writeOn = hasJournal && date <= localDate() && date;
     return {
       key,
-      signature: JSON.stringify([record.editedAt, detail]),
-      build: () => eventRow(record, detail, refresh),
+      signature: JSON.stringify([record.editedAt, detail, writeOn, written.map(({ value }) => value)]),
+      build: () => eventRow(record, detail, { written, writeOn }, refresh),
     };
   }
 
@@ -209,7 +302,9 @@ function calendarView(trackers, settings) {
   }
 
   function render() {
-    byDate = calendarItems(records, { trackers, month, today: localDate(), hidden });
+    byDate = calendarItems(records, {
+      trackers, month, today: localDate(), hidden, only, history: (options.history || only) && history,
+    });
     const focused = grid.contains(document.activeElement) && document.activeElement.value;
     fillMonth(grid, month, buildDay);
     if (focused) grid.querySelector(`[value="${focused}"]`)?.focus({ preventScroll: true });
@@ -221,13 +316,27 @@ function calendarView(trackers, settings) {
       if (kind === DECISION.id) toggle.hidden = !anyDecision;
       if (kind === NOTE.id) toggle.hidden = !anyTodo;
     }
-    select(selected);
+    const asList = options.view === 'list';
+    for (const { view, node } of viewButtons) node.setAttribute('aria-pressed', String(view === options.view));
+    historyButton.setAttribute('aria-pressed', String(options.history || Boolean(only)));
+    historyButton.disabled = Boolean(only);
+    showFold.hidden = Boolean(only);
+    sortField.hidden = !asList;
+    grid.hidden = asList;
+    heading.hidden = asList;
+    if (!asList) return select(selected);
+    showList();
+    useDateInForms(selected);
   }
 
   async function refresh() {
     records = await entriesOfTrackers(
       [...trackers.map(({ id }) => id), WORKOUT.id, PLAN.id, PROGRAM.id, DECISION.id, EVENT.id, PERSON.id, PEOPLE_DETAILS.id,
         CATEGORY.id, 'spending', NOTE.id]);
+    journal = hasJournal ? await entriesOfTrackers([JOURNAL.id]) : [];
+    // Time with people already has its own rows, with names.
+    history = withHabits(readable.filter(({ id }) => id !== 'people'),
+      await entriesWithHabits(readable.map(({ id }) => id)), settings);
     showPeople(element, records);
     render();
     for (const section of sections) section.show(records);
@@ -235,7 +344,7 @@ function calendarView(trackers, settings) {
 
   function selectAdded(id) {
     const [first] = [...byDate].filter(([, items]) => items.some((item) => item.id === id)).map(([date]) => date).sort();
-    if (first) select(first);
+    if (first && options.view === 'month') select(first);
   }
 
   async function add(tracker, fields, date) {
@@ -266,7 +375,7 @@ function calendarView(trackers, settings) {
   }
 
   const peopleLink = el('p', {}, el('a', { href: '#/tracker/people' }, 'People'));
-  const element = el('div', {}, nav.element, todayRow, grid, heading, list, empty, showFold, ...folds(), peopleLink);
+  const element = el('div', {}, controls, nav.element, todayRow, grid, heading, list, empty, showFold, ...folds(), peopleLink);
 
   return {
     element,
