@@ -2,7 +2,6 @@ import { localDate } from './trackers.js';
 import {
   SLEEP_STARTED_KEY, SLEEP_TIMES, isTooShort, isTooLong, hoursWith, hoursWithout, hoursAfterSaving, clockTime,
 } from './sleep.js';
-import { el } from './ui.js';
 import { timer } from './timer.js';
 import { changeTracker, readingId, savedValue } from './store.js';
 

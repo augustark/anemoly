@@ -1,6 +1,6 @@
 import { localDate, dayLabel } from './trackers.js';
 import { weekdaysText } from './workout.js';
-import { HABITS, doneOn } from './habits.js';
+import { doneOn } from './habits.js';
 import { tapHabit } from './habitactions.js';
 import {
   ROUTINE, ROUTINE_SOURCES, ROUTINE_NAME_LIMIT, ROUTINE_CUE_LIMIT, STEP_TEXT_LIMIT, STEP_KINDS, TYPED_KINDS, READINGS, STEP_TRACKERS, routineList,

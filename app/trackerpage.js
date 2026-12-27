@@ -11,7 +11,7 @@ import { NOTED, detailsOn, minuteSums } from './daydetails.js';
 import { detailFields, saveDayDetails } from './daypanel.js';
 import { JOURNAL_PAGES } from './journalpage.js';
 import { saveChange } from './fastingpage.js';
-import { byId, el, button, enqueue, factList, note, replaceHash, table, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
+import { byId, el, enqueue, factList, note, replaceHash, table, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
 import { entriesOfTrackers } from './store.js';
 import { TRAINING_PAGES } from './trainingpage.js';
 import { SLEEP_PAGES } from './sleeppage.js';

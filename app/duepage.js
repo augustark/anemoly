@@ -100,7 +100,7 @@ export function dueForm(tracker, { record, save, cancel }) {
     const named = tracker.phrase === 'catchUp' ? people.chosenNames().join(', ') : '';
     const chosenName = name.value.trim() || (named.length <= DUE_NAME_LIMIT ? named : '');
     const problem = (!chosenName && 'Enter a name.')
-      || (!(date.value >= EARLIEST_DATE) && 'Choose a date.')
+      || (!(date.value && date.validity.valid) && 'Choose a date.')
       || parsed.error;
     if (problem) return say(`${tracker.label}: ${problem}`);
     saving = true;

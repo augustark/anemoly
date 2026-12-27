@@ -1,6 +1,6 @@
 import { TRACKERS, localDate, shiftDay } from './trackers.js';
 import { weekdayOf } from './workout.js';
-import { HABITS, isHabitId } from './habits.js';
+import { HABITS } from './habits.js';
 import { JOURNAL, JOURNAL_LIMIT } from './journal.js';
 import { passageOn } from './passages.js';
 

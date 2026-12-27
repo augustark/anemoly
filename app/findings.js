@@ -1,4 +1,4 @@
-import { TRACKERS, DAY_TAG, shiftDay, sumMoney, formatAmount, amountOf } from './trackers.js';
+import { TRACKERS, DAY_TAG, sumMoney, formatAmount, amountOf } from './trackers.js';
 import { loggedDatesOf, measured } from './compare.js';
 import { median } from './charts.js';
 import { sleepDays } from './facts.js';

@@ -1,5 +1,5 @@
 import { shiftDay } from './trackers.js';
-import { JOURNAL, journalEntries, searchEntries } from './journal.js';
+import { journalEntries, searchEntries } from './journal.js';
 
 export const NOTE = { id: 'note', label: 'Note', type: 'noteItem', multiple: true };
 export const NOTE_KINDS = ['inbox', 'note', 'todo'];

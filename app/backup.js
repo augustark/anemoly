@@ -330,7 +330,7 @@ const valueReaders = {
     ensure(cue === undefined || isTrimmed(cue, ROUTINE_CUE_LIMIT));
     ensure(areWeekdays(days) && days.every((day, index) => !index || day > days[index - 1]));
     const clean = readUniqueById(steps, readStep);
-    const targets = clean.map((step) => step.habit ?? step.tracker).filter(Boolean);
+    const targets = clean.map((step) => step.habit ?? step.tracker ?? step.reading).filter(Boolean);
     ensure(clean.length <= STEP_LIMIT && new Set(targets).size === targets.length);
     return { name, ...(cue && { cue }), days: [...days], steps: clean };
   },

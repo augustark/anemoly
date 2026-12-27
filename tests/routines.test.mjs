@@ -180,6 +180,8 @@ test('routines survive a backup, damaged ones are refused, and older backups res
   for (const entry of bad) assert.deepEqual(restored([entry]), { error: DAMAGED }, JSON.stringify(entry));
   assert.deepEqual(restored([routine('a', 'A', [{ id: '1', tracker: 'later-tracker' }])]), { error: TOO_NEW });
   assert.deepEqual(restored([routine('a', 'A', [{ id: '1', reading: 'later-reading' }])]), { error: TOO_NEW });
+  const readTwice = [{ id: '1', reading: 'stoic' }, { id: '2', reading: 'stoic' }];
+  assert.deepEqual(restored([routine('a', 'A', readTwice)]), { error: DAMAGED });
 });
 
 test('a cue is trimmed, kept, cleared and limited', () => {
