@@ -217,16 +217,18 @@ export const allPhotos = async () => finished((await objectStore('photos')).inde
 
 export const countPhotos = async () => finished((await objectStore('photos')).index('noteId').count());
 
-// By note, from the index alone, so no picture is read.
-export async function photoCounts() {
-  const request = (await objectStore('photos')).index('noteId').openKeyCursor();
+// By note: how many photos, and how many other files.
+export async function attachmentCounts() {
+  const request = (await objectStore('photos')).index('noteId').openCursor();
   const counts = new Map();
   return new Promise((resolve, reject) => {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const cursor = request.result;
       if (!cursor) return resolve(counts);
-      counts.set(cursor.key, (counts.get(cursor.key) ?? 0) + 1);
+      const count = counts.get(cursor.key) ?? { photos: 0, files: 0 };
+      count[cursor.value.name === undefined ? 'photos' : 'files'] += 1;
+      counts.set(cursor.key, count);
       cursor.continue();
     };
   });
@@ -277,7 +279,7 @@ export async function mergePhotos(incoming) {
   const transaction = (await open()).transaction(NOTES_AND_PHOTOS, 'readwrite');
   const done = committed(transaction);
   const photos = transaction.objectStore('photos');
-  const outcome = { restored: 0, withoutNote: 0 };
+  const outcome = { restored: 0, files: 0, withoutNote: 0 };
   for (const photo of incoming) {
     const local = photos.get(photo.id);
     const lookup = transaction.objectStore('entries').get(photo.noteId);
@@ -286,6 +288,7 @@ export async function mergePhotos(incoming) {
       if (local.result || lookup.result?.deleted) return;
       photos.put(photo);
       outcome.restored += 1;
+      if (photo.name !== undefined) outcome.files += 1;
       if (!lookup.result) outcome.withoutNote += 1;
     };
   }

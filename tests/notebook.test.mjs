@@ -4,11 +4,12 @@ import {
   byNotebook, joinedText, linkable, linksOf, matchNotebook, noteHash, noteIdIn, notebookNames, planLink, planOrganize,
   planRenameNotebook, thoughtsIn,
 } from '../app/notebook.js';
-import { looseThoughts, planAddNote, planEditNote, planRemoveNote, planSetKind } from '../app/notes.js';
+import { looseThoughts, planAddNote, planWrite, planRemoveNote, planSetKind } from '../app/notes.js';
 import { allNotes } from '../app/allnotes.js';
 import { buildBackup, parseBackup } from '../app/backup.js';
 
 const TODAY = '2026-12-27';
+const planEditNote = (records, id, changes) => planWrite(records, id, changes, TODAY);
 const AT = `${TODAY}T10:00:00.000Z`;
 const item = (id, value) => ({ id, trackerId: 'note', date: TODAY, value: { kind: 'note', text: id, createdAt: AT, ...value }, editedAt: AT });
 const ids = (entries) => entries.map(({ id }) => id);

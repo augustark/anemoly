@@ -37,7 +37,7 @@ const lastTape = (records) => {
 const clockNow = () => new Date().toTimeString().slice(0, 5);
 
 // The day's weight when `from` is given, or a new one.
-function weightSheet(records, refresh, from) {
+function weightSheet(records, refresh, from, day = localDate()) {
   const today = localDate();
   const preference = preferenceOf(records);
   const unit = preference.weight;
@@ -50,7 +50,7 @@ function weightSheet(records, refresh, from) {
     title: 'Weight',
     unit,
     rules: WEIGHT,
-    draft: { date: from ?? today, time: original ? original.time ?? '' : clockNow(), typed: shown, note: original?.note ?? '' },
+    draft: { date: from ?? day, time: original ? original.time ?? '' : clockNow(), typed: shown, note: original?.note ?? '' },
     remark: (draft, value) => {
       if (value === null) {
         return latest ? `Last: ${kilos(latest[1], unit)}, ${dayLabel(latest[0], today).replace(/^(Today|Yesterday)/, (word) => word.toLowerCase())}.` : '';
@@ -74,6 +74,12 @@ function weightSheet(records, refresh, from) {
         .filter((record) => record.date === from && !record.deleted)
         .map((record) => ({ ...record, value: null, deleted: true }))), loadWeights, refresh)),
   });
+}
+
+// The day's weight if it has one, or a new one for that day.
+export async function weighNow(refresh, day = localDate()) {
+  const records = await load();
+  weightSheet(records, refresh, liveOn(records, day) ? day : undefined, day);
 }
 
 async function addSheet(refresh) {

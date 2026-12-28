@@ -6,8 +6,7 @@ import {
 } from './interests.js';
 import { NOTE, aboutText, planAddNote } from './notes.js';
 import { PROJECTS_HASH, projectHash, projectItems } from './projects.js';
-import { thoughtsIn } from './notebook.js';
-import { act, loadRowDetails, noteForm, noteRow, showNotebooks } from './noterow.js';
+import { act, detailOf, loadRowDetails, noteForm, noteRow, showNotebooks } from './noterow.js';
 import { putProjectAway, removeProject, saveProject } from './sessiontimer.js';
 import { habitList } from './habits.js';
 import { habitRecords } from './habitactions.js';
@@ -85,7 +84,7 @@ function itemPage(hash, settings) {
     run: () => saveChange(() => removeProject(project.id), refresh),
   });
   const actions = el('div', { className: 'actions' }, edit, away, remove);
-  const listOf = () => el('ul', { className: 'due-items' });
+  const listOf = () => el('ul', { className: 'item-list' });
   const lists = { open: listOf(), done: listOf(), notes: listOf() };
   const noTodos = note('No open to-dos.');
   const noNotes = note('No notes yet.');
@@ -97,7 +96,7 @@ function itemPage(hash, settings) {
   const notes = el('section', {}, el('h2', {}, 'Notes'));
 
   const addFold = (label, kind) => el('details', {}, el('summary', {}, label),
-    noteForm(null, kind, [el('button', { type: 'submit' }, 'Add')], async (fields, clear) => {
+    noteForm(kind, [el('button', { type: 'submit' }, 'Add')], async (fields, clear) => {
       const id = crypto.randomUUID();
       if (await act(() => planAddNote({ ...fields, kind }, localDate(), id), refresh)) clear();
     }, [], project.id));
@@ -154,11 +153,10 @@ function itemPage(hash, settings) {
     for (const [name, list] of Object.entries(lists)) {
       reconcile(list, items[name].map((entry) => {
         const about = aboutText(entry.value.about, habits);
-        const hasThoughts = thoughtsIn(records, entry.id).length > 0;
         return {
           key: entry.id,
-          signature: JSON.stringify([localDate(), entry.date, entry.value, about, hasThoughts]),
-          build: () => noteRow(entry, refresh, { about, hasThoughts, inProject: true }),
+          signature: JSON.stringify([localDate(), entry.date, entry.value, about]),
+          build: () => noteRow(entry, refresh, { detail: detailOf(entry, { about, inProject: true }) }),
         };
       }), title);
     }

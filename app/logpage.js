@@ -6,6 +6,7 @@ import {
   putEntry, entriesOn, latestValueBefore, getSettings, entriesOfTrackers, changeTracker, savedValue, saveValue,
 } from './store.js';
 import { UNITS, preferenceOf, shownWeight, savedWeight, weightUnit, inShownUnit } from './units.js';
+import { weighNow } from './weightpage.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
 import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalComparison } from './balances.js';
 import { byId, el, button, say, enqueue, isOn, isRepeatTap, undoToast, withUnits } from './ui.js';
@@ -593,14 +594,20 @@ function trackerCard(tracker, control, date, habits) {
   const isMoney = tracker.id === 'spending';
   const name = isMoney ? 'Money' : tracker.label;
   const card = logCard(tracker.id, name, trackerHash(tracker.id));
-  if (!control) {
+  // The same number pad as the Weight page. The redraw is not returned: the save would wait on its own queue.
+  const addWeight = () => weighNow(() => {
+    showDay().then(() => document.querySelector('[data-tracker="weight"] .card-actions button')?.focus({ preventScroll: true }));
+  }, date);
+  if (tracker.id === 'weight') {
+    card.actions.append(button('Add', addWeight, { 'aria-label': 'Add: Weight' }));
+  } else if (!control) {
     card.actions.append(el('a', { className: 'button', href: trackerHash(tracker.id), 'aria-label': `Open: ${name}` }, 'Open'));
     card.summarise = ({ records }) => card.show(dueFacts(records, tracker, localDate()));
     return card;
   }
-  hideName(control, tracker.label);
-  const panel = el('div', { className: 'log-panel' }, control.element);
-  card.element.append(panel);
+  if (control) hideName(control, tracker.label);
+  const panel = control && el('div', { className: 'log-panel' }, control.element);
+  if (panel) card.element.append(panel);
   if (tracker.id === 'training') {
     const options = control.element.querySelector('.options');
     for (const node of options.querySelectorAll('button')) node.setAttribute('aria-label', `${node.textContent}: ${tracker.label}`);
@@ -612,8 +619,8 @@ function trackerCard(tracker, control, date, habits) {
     const start = button('Start sleep', startSleep, { className: 'button' });
     start.hidden = Boolean(localStorage.getItem(SLEEP_STARTED_KEY));
     card.actions.append(start);
-  } else {
-    const labels = { [HABITS.id]: 'Log', spending: 'Add spending', weight: 'Add' };
+  } else if (control) {
+    const labels = { [HABITS.id]: 'Log', spending: 'Add spending' };
     card.actions.append(foldButton(tracker.id, panel, labels[tracker.id], name));
   }
   const workout = tracker.id === 'training' && el('a', { className: 'button' });
@@ -706,10 +713,14 @@ export function showDay() {
           cards.push(card);
           return { tracker, element: card.element };
         }
+        if (tracker.id === 'weight') {
+          const card = trackerCard(tracker, null, date);
+          cards.push(card);
+          return { tracker, element: card.element };
+        }
         const build = timedControls[tracker.id] ?? controls[tracker.type];
         let control;
-        if (tracker.id === 'weight') control = weightControl(tracker, date, preference);
-        else if (tracker.id === HABITS.id) control = habitControl(tracker, date, habits, routines);
+        if (tracker.id === HABITS.id) control = habitControl(tracker, date, habits, routines);
         else control = build(tracker, date, projects);
         if (tracker.detailsId) addDetails(control, tracker, date, reasons, commit);
         if (tracker.namesId) addNames(control, tracker, date, commit);

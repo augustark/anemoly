@@ -6,7 +6,7 @@ import { withHabits } from './habits.js';
 import { entriesWithHabits } from './habitactions.js';
 import { trackerHash } from './trackerpage.js';
 import {
-  byId, el, button, field, note, say, enqueue, isOn, reconcile, saveThenRefresh, twoStep, monthNav, dayButton, fillMonth, pressDay, saveChange,
+  byId, el, button, field, note, say, enqueue, isOn, reconcile, saveThenRefresh, twoStep, monthNav, dayButton, fillMonth, pressDay, saveChange, setPageAdd,
 } from './ui.js';
 import { dueForm, dueRows, allDueSections, addDue } from './duepage.js';
 import { entriesOfTrackers, getSettings, putEntry, changeLinked } from './store.js';
@@ -399,6 +399,7 @@ export function showCalendarPage({ adding = false } = {}) {
     const view = calendarView(trackers, settings);
     await view.load();
     host.replaceChildren(view.element);
+    setPageAdd('Add a date', () => { location.hash = '#/calendar/add'; });
     if (adding) view.openAddFold();
   }, LOAD_FAILED);
 }

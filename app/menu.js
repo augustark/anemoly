@@ -3,19 +3,34 @@ import { closesOutside } from './sheet.js';
 
 const GAP_PX = 4;
 const EDGE_PX = 8;
+const SVG = 'http://www.w3.org/2000/svg';
 const OPENING_KEYS = ['Enter', ' ', 'ArrowDown', 'ArrowUp'];
 
-// groups: [[{ name, isChosen?, isDanger?, run }]]. A choice menu opens under its field, others end with their button.
-export function openMenu(opener, { label, groups, isChoice = false }) {
+const icon = (name) => {
+  const drawn = document.createElementNS(SVG, 'svg');
+  drawn.setAttribute('class', 'icon');
+  drawn.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG, 'use');
+  use.setAttribute('href', `#${name}`);
+  drawn.append(use);
+  return drawn;
+};
+
+// groups: [[{ name, symbol?, count?, isChosen?, isDanger?, run }]]. A choice menu opens under its field, others end with their button.
+// focusTo takes the focus back in place of the opener.
+export function openMenu(opener, { label, heading, groups, isChoice = false, focusTo = opener }) {
   const dialog = el('dialog', { className: 'menu', 'aria-label': label });
-  const item = ({ name, isChosen, isDanger, run }) => {
+  const item = ({ name, symbol, count, isChosen, isDanger, run }) => {
     const node = button(name, () => {
       dialog.close();
       run();
     }, { role: isChosen === undefined ? 'menuitem' : 'menuitemradio', className: isDanger ? 'danger' : '' });
+    if (symbol) node.prepend(icon(symbol));
+    if (count !== undefined) node.append(el('span', { className: 'menu-count' }, String(count)));
     if (isChosen !== undefined) node.setAttribute('aria-checked', String(isChosen));
     return node;
   };
+  if (heading) dialog.append(el('p', {}, heading));
   dialog.append(el('div', { role: 'menu' }, ...groups.map((group) => el('div', { role: 'group' }, ...group.map(item)))));
   closesOutside(dialog);
   dialog.addEventListener('keydown', (event) => {
@@ -27,7 +42,7 @@ export function openMenu(opener, { label, groups, isChoice = false }) {
   });
   dialog.addEventListener('close', () => {
     dialog.remove();
-    if (opener.isConnected) opener.focus({ preventScroll: true });
+    if (focusTo.isConnected) focusTo.focus({ preventScroll: true });
   });
   // Inside an open sheet, or the sheet would leave the menu untouchable.
   (opener.closest('dialog') ?? document.body).append(dialog);

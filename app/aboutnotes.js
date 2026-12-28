@@ -1,7 +1,6 @@
-import { TRACKERS, localDate } from './trackers.js';
+import { TRACKERS, localDate, dayLabel } from './trackers.js';
 import { NOTE, aboutText, notesAbout, planAddNote } from './notes.js';
-import { act, loadRowDetails, noteForm, noteRow, showNotebooks } from './noterow.js';
-import { thoughtsIn } from './notebook.js';
+import { act, detailOf, loadRowDetails, noteForm, noteRow, showNotebooks } from './noterow.js';
 import { habitList } from './habits.js';
 import { habitRecords } from './habitactions.js';
 import { el, field, isOn, reconcile, say } from './ui.js';
@@ -13,7 +12,7 @@ const MOST_SHOWN = 20;
 export async function aboutNotes({ ids, choices, startText = '' }) {
   await loadRowDetails();
   const select = el('select', {}, ...choices.map(({ label }, index) => el('option', { value: String(index) }, label)));
-  const form = noteForm(null, 'note', [el('button', { type: 'submit' }, 'Add')], async (fields, clear) => {
+  const form = noteForm('note', [el('button', { type: 'submit' }, 'Add')], async (fields, clear) => {
     const { about } = choices[Number(select.value)];
     const id = crypto.randomUUID();
     if (!await act(() => planAddNote({ ...fields, kind: 'note', about }, localDate(), id), refresh)) return;
@@ -24,7 +23,7 @@ export async function aboutNotes({ ids, choices, startText = '' }) {
   // A field already given a value shows its default only after a reset.
   form.reset();
   const summary = el('summary', {}, 'Write a note');
-  const list = el('ul', { className: 'due-items' });
+  const list = el('ul', { className: 'item-list' });
   const older = el('a', { href: '#/notes/all' }, 'Older ones are in Notes');
 
   async function refresh() {
@@ -34,12 +33,8 @@ export async function aboutNotes({ ids, choices, startText = '' }) {
     showNotebooks(records);
     reconcile(list, notes.slice(0, MOST_SHOWN).map((entry) => {
       const about = aboutText(entry.value.about, habits);
-      const hasThoughts = thoughtsIn(records, entry.id).length > 0;
-      return {
-        key: entry.id,
-        signature: JSON.stringify([localDate(), entry.date, entry.value, about, hasThoughts]),
-        build: () => noteRow(entry, refresh, { about, hasThoughts }),
-      };
+      const detail = [dayLabel(entry.date, localDate()), detailOf(entry, { about })].join(', ');
+      return { key: entry.id, signature: JSON.stringify([entry.value, detail]), build: () => noteRow(entry, refresh, { detail }) };
     }), summary);
     older.hidden = notes.length <= MOST_SHOWN;
   }

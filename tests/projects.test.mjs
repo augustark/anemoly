@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { projectItems } from '../app/projects.js';
 import { PROJECT, planProject, projectList, visibleRecords } from '../app/interests.js';
-import { planAddNote, planEditNote, planSetKind } from '../app/notes.js';
+import { planAddNote, planWrite, planSetKind } from '../app/notes.js';
 import { entriesAbout, entryText, eventsNear, planJournalEntry } from '../app/journal.js';
 import { buildBackup, parseBackup } from '../app/backup.js';
 
 const TODAY = '2026-12-27';
+const planEditNote = (records, id, changes) => planWrite(records, id, changes, TODAY);
 const AT = `${TODAY}T10:00:00.000Z`;
 const record = (id, trackerId, date, value) => ({ id, trackerId, date, value, editedAt: AT });
 const item = (id, value) => record(id, 'note', TODAY, { kind: 'todo', text: id, createdAt: AT, ...value });

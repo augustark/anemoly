@@ -4,6 +4,14 @@ const QUALITY = 0.8;
 
 export const photoCountText = (count) => `${count} photo${count === 1 ? '' : 's'}`;
 
+export const attachmentCountText = (photos, files) =>
+  [photos && photoCountText(photos), files && `${files} file${files === 1 ? '' : 's'}`].filter(Boolean).join(' and ') || photoCountText(0);
+
+export const FILE_SIZE_LIMIT_MB = 10;
+export const FILE_SIZE_LIMIT = FILE_SIZE_LIMIT_MB * 1024 * 1024;
+export const FILE_NAME_LIMIT = 200;
+export const FILE_TYPE_LIMIT = 100;
+
 export function fittedSize(width, height) {
   const scale = Math.min(1, LONGEST_SIDE / Math.max(width, height));
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };

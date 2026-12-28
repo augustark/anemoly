@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  NOTE_TEXT_LIMIT, notesOfKind, planAddNote, planEditNote, planSetKind, planRemoveNote,
+  NOTE_TEXT_LIMIT, notesOfKind, planAddNote, planWrite, planSetKind, planRemoveNote,
   openTodos, doneTodos, dailyTodos, planTapDone, planTapMark, shortened, wishes, pickOne, notesAbout, aboutText,
 } from '../app/notes.js';
 import { buildBackup, parseBackup } from '../app/backup.js';
@@ -11,6 +11,7 @@ import { loggedDatesOf } from '../app/compare.js';
 process.env.TZ = 'Europe/London';
 
 const TODAY = '2026-12-29';
+const planEditNote = (records, id, changes) => planWrite(records, id, changes, TODAY);
 const AT = `${TODAY}T10:00:00.000Z`;
 const item = (id, value, date = TODAY) =>
   ({ id, trackerId: 'note', date, value: { kind: 'inbox', text: id, createdAt: AT, ...value }, editedAt: AT });
@@ -101,12 +102,11 @@ test('long text is shortened, and notes do not make a day logged', () => {
   assert.equal(loggedDatesOf([todo('a', { due: TODAY, doneOn: TODAY })]).size, 0);
 });
 
-test('to-dos sort by priority then date, or by date alone, and an edit can clear a priority', () => {
+test('to-dos sort by priority then date, and an edit can clear a priority', () => {
   const records = [
     todo('low', { priority: 'low', due: '2026-12-01' }), todo('normal', { due: '2026-12-02' }), todo('high', { priority: 'high' }),
   ];
   assert.deepEqual(ids(openTodos(records)), ['high', 'normal', 'low']);
-  assert.deepEqual(ids(openTodos(records, 'date')), ['low', 'normal', 'high']);
   assert.deepEqual(ids(dailyTodos([...records, todo('marked', { markedFor: TODAY })], TODAY).rows), ['marked', 'normal', 'low']);
   assert.equal('priority' in planEditNote(records, 'high', { text: 'x', due: '', priority: '' }).writes[0].value, false);
   assert.deepEqual(planEditNote([todo('a', { markedFor: TODAY })], 'a', { text: 'a', due: '', priority: 'high' }).writes[0].value,

@@ -61,7 +61,7 @@ test('damaged photo files are refused, and newer ones say so', async () => {
     await buildPhotoFile([photo('a', new Blob(['<svg/>']))], NOW),
   ];
   for (const [index, bad] of damaged.entries()) assert.deepEqual(await read(bad), { error: DAMAGED }, String(index));
-  assert.deepEqual(await read(await replaced(file, '"format":1', '"format":2')), { error: TOO_NEW });
+  assert.deepEqual(await read(await replaced(file, '"format":2', '"format":3')), { error: TOO_NEW });
 });
 
 test('a backup says how many photos it leaves out, and a restore says which notes are missing', () => {

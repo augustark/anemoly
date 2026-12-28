@@ -1,6 +1,7 @@
 import { TRACKERS, localDate, dateLabel, nearLabel, formatAmount, amountOf, sumMoney } from './trackers.js';
 import { DECISION, dueForRevisit } from './decisions.js';
-import { NOTE, dailyTodos, shortened } from './notes.js';
+import { NOTE, dailyTodos, shortened, wishesToLookAt } from './notes.js';
+import { noteHash } from './notebook.js';
 import { HABITS, habitList, doneOn, dayHabits } from './habits.js';
 import { habitRecords, tapHabit } from './habitactions.js';
 import { ROUTINE_SOURCES, routineList, routinesOn, runHash, describeStep } from './routines.js';
@@ -97,6 +98,7 @@ export function todayPanel(settings, refreshAll) {
   const dueTrackers = TRACKERS.filter((candidate) => candidate.type === 'due' && isOn(candidate, settings));
   const due = block('Due');
   const next = block('Next', 'one-line');
+  const lookAgain = block('Look again', 'one-line');
   const readings = block("Today's readings");
   const week = weekTable();
   const later = block('Later to-dos', 'one-line');
@@ -238,6 +240,13 @@ export function todayPanel(settings, refreshAll) {
     return rows;
   }
 
+  // One wish at a time, so that they never pile up.
+  function lookAgainRows(records, today) {
+    return wishesToLookAt(records, today).slice(0, 1).map(({ id, date, value }) => line(id, [value.text, date],
+      what(shortened(value.text), noteHash(id), `Your wish from ${new Date(`${date}T12:00`).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}`),
+      link('Is it time?', '#/notes/wishlist', shortened(value.text))));
+  }
+
   async function refresh() {
     const records = await entriesOfTrackers(sources);
     const today = localDate();
@@ -248,10 +257,11 @@ export function todayPanel(settings, refreshAll) {
     due.show(dueNow);
     due.count.textContent = due.element.querySelectorAll('li:not(:has([aria-pressed="true"]))').length || '';
     next.show(nextRows(records, today));
+    lookAgain.show(lookAgainRows(records, today));
     readings.show(readingRows(records, today));
     week.show(weekRows(records, today, habits));
     later.show(laterRows(records, today));
     empty.hidden = !due.element.hidden || !next.element.hidden;
   }
-  return { elements: [due.element, next.element, empty, readings.element, week.element, later.element], refresh };
+  return { elements: [due.element, next.element, lookAgain.element, empty, readings.element, week.element, later.element], refresh };
 }

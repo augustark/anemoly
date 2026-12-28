@@ -1,4 +1,4 @@
-import { onUpgradeBlocked } from './store.js';
+import { onUpgradeBlocked, removePhotosOfRemovedNotes } from './store.js';
 import { byId, say, replaceHash, setPageAdd } from './ui.js';
 import { startDropdowns } from './menu.js';
 import { startPickers } from './pickers.js';
@@ -8,8 +8,9 @@ import { startTabBar } from './tabbar.js';
 import { showDecisionsPage } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
 import { showDaysCompared, showSinceDate } from './findingspage.js';
-import { showNotesPage, startCapture } from './notespage.js';
-import { notePageFor } from './notepage.js';
+import { showNotesPage, NOTES_HASHES } from './notespage.js';
+import { notePageFor, leaveNotePage, recoverUnsaved } from './notepage.js';
+import { startCapture, photoPageFor, stopCamera } from './capture.js';
 import { showProjectsPage, projectPageFor } from './projectspage.js';
 import { PROJECTS_HASH } from './projects.js';
 import { showConditionsPage } from './conditionspage.js';
@@ -34,11 +35,6 @@ const CHARTS_HASH = '#/charts';
 const CONDITIONS_HASH = '#/conditions';
 const FINDINGS_HASH = '#/findings';
 const SINCE_HASH = '#/findings/since';
-const NOTES_HASH = '#/notes';
-const TODOS_HASH = '#/notes/todos';
-const KEPT_HASH = '#/notes/kept';
-const WISHLIST_HASH = '#/notes/wishlist';
-const ALL_NOTES_HASH = '#/notes/all';
 const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const PAGES_WITHOUT_PHONE_BAR = ['workout'];
 
@@ -78,11 +74,7 @@ const pages = {
   [CONDITIONS_HASH]: { id: 'insights', show: showConditionsPage },
   [FINDINGS_HASH]: { id: 'insights', show: showDaysCompared },
   [SINCE_HASH]: { id: 'insights', show: showSinceDate },
-  [NOTES_HASH]: { id: 'notes', show: showNotesPage },
-  [TODOS_HASH]: { id: 'notes', show: showNotesPage },
-  [KEPT_HASH]: { id: 'notes', show: showNotesPage },
-  [WISHLIST_HASH]: { id: 'notes', show: showNotesPage },
-  [ALL_NOTES_HASH]: { id: 'notes', show: showNotesPage },
+  ...Object.fromEntries(NOTES_HASHES.map((hash) => [hash, { id: 'notes', show: showNotesPage }])),
   [WORKOUT_HASH]: { id: 'workout', full: 'forest', show: showWorkoutPage },
 };
 
@@ -95,9 +87,13 @@ function markBar(current) {
   }
 }
 
+const pageFor = (hash) => pages[hash] ?? notePageFor(hash) ?? photoPageFor(hash) ?? projectPageFor(hash) ?? trackerPageFor(hash);
+
 function route() {
-  const page = pages[location.hash] ?? notePageFor(location.hash) ?? projectPageFor(location.hash) ?? trackerPageFor(location.hash);
+  const page = pageFor(location.hash);
   leaveBackupPage();
+  leaveNotePage();
+  stopCamera();
   const own = page?.nav ?? page?.id ?? dailyView();
   // Tracker pages open from Log, so they mark its tab.
   const current = page?.id === 'tracker' && !isSideTracker(own) ? 'log' : own;
@@ -171,6 +167,12 @@ const markEntry = (fromApp) => {
 };
 markEntry(false);
 
+// Something was changed from a sheet, so the page behind it is drawn again where it is.
+window.addEventListener('redraw', () => {
+  leaveNotePage();
+  return (pageFor(location.hash)?.show ?? showDay)();
+});
+
 window.addEventListener('hashchange', () => {
   markEntry(true);
   showRoutedPage();
@@ -186,4 +188,6 @@ startDaily();
 startBackupPanel();
 useStepControls(routineControl);
 startCapture();
-Promise.all([loadCurrency(), loadAppearance()]).catch(console.error).finally(route);
+// Photos of a removed note are kept while the app is open, so that Undo can bring them back.
+removePhotosOfRemovedNotes().catch(console.error);
+Promise.all([recoverUnsaved(), loadCurrency(), loadAppearance()]).catch(console.error).finally(route);

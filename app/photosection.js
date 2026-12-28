@@ -1,17 +1,25 @@
 import { localDate, dayLabel } from './trackers.js';
 import { shrunk } from './photos.js';
+import { download } from './noteeditor.js';
 import { el, button, isRepeatTap, reconcile, say, saveThenRefresh, twoStep } from './ui.js';
 import { addPhotos, photosOf, removePhoto } from './store.js';
 
 const SAVE_FAILED = "Couldn't save that. The phone may be out of space.";
 const LOAD_FAILED = "Couldn't open the photos. Close the app and open it again.";
 
-function photoRow({ id, createdAt, image }, refresh) {
-  const day = dayLabel(localDate(new Date(createdAt)), localDate());
-  const url = URL.createObjectURL(image);
+function shownRecord(record, day) {
+  // A note turned into a to-do or a thought keeps its files.
+  if (record.name !== undefined) return button(record.name, () => download(record), { className: 'file', 'aria-label': `Download ${record.name}` });
+  const url = URL.createObjectURL(record.image);
   const release = () => URL.revokeObjectURL(url);
+  return el('img', { src: url, alt: `Photo added ${day}`, onload: release, onerror: release });
+}
+
+function photoRow(record, refresh) {
+  const { id, createdAt } = record;
+  const day = dayLabel(localDate(new Date(createdAt)), localDate());
   return el('li', {},
-    el('img', { src: url, alt: `Photo added ${day}`, onload: release, onerror: release }),
+    shownRecord(record, day),
     twoStep({
       action: `remove photo ${id}`, trigger: 'Remove', confirm: 'Remove', className: 'remove',
       question: 'Remove this photo?', 'aria-label': `Remove photo added ${day}`,
@@ -19,11 +27,12 @@ function photoRow({ id, createdAt, image }, refresh) {
     }));
 }
 
-export function photoSection(noteId) {
-  const list = el('ul', { className: 'due-items photos' });
+// ensureSaved: a note has to be saved before anything can be added to it. Resolves to false if it can't be yet.
+export function photoSection(noteId, ensureSaved) {
+  const list = el('ul', { className: 'photos' });
   const input = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true });
-  const add = button('Add photos', () => {
-    if (!isRepeatTap('add photos')) input.click();
+  const add = button('Add photos', async () => {
+    if (!isRepeatTap('add photos') && await ensureSaved()) input.click();
   });
 
   input.onchange = async () => {
@@ -56,5 +65,5 @@ export function photoSection(noteId) {
     const photos = await photosOf(noteId);
     reconcile(list, photos.map((photo) => ({ key: photo.id, signature: localDate(), build: () => photoRow(photo, refresh) })), add);
   }
-  return { element: el('section', {}, el('h2', {}, 'Photos'), list, el('div', { className: 'actions' }, add), input), refresh };
+  return { list, add, input, refresh };
 }

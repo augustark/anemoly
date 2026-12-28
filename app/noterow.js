@@ -1,16 +1,45 @@
 import { localDate, dayLabel, formatAmount } from './trackers.js';
 import {
-  NOTE, NOTE_TEXT_LIMIT, NOTEBOOK_NAME_LIMIT, PRIORITIES, planEditNote, planSetKind, planRemoveNote, planTapDone, planTapMark,
+  NOTE, NOTE_TEXT_LIMIT, NOTEBOOK_NAME_LIMIT, PRIORITIES, WISH_KINDS, WISH_ENDS, WISH_NOW, REOPENED, askLater, endWish,
+  isTimeToLook, planSetKind, planRemoveNote, planTapDone, planTapMark, planWrite, shortened, wishKind,
 } from './notes.js';
 import { matchNotebook, notebookNames, noteHash } from './notebook.js';
 import { PROJECT, projectList, projectName } from './interests.js';
-import { photoCountText } from './photos.js';
-import { byId, el, button, field, say, twoStep, isRepeatTap, enqueue, saveThenRefresh } from './ui.js';
-import { changeTracker, entriesOfTrackers, photoCounts, removePhotosOfRemovedNotes } from './store.js';
+import { timeText } from './pickers.js';
+import { openMenu } from './menu.js';
+import { byId, el, button, field, say, enqueue, saveThenRefresh, saveWithUndo, isRepeatTap } from './ui.js';
+import { changeTracker, entriesOfTrackers, attachmentCounts } from './store.js';
 
 export const SAVE_FAILED = "Couldn't save that. Try again.";
 const LOAD_FAILED = "Couldn't open your notes. Close the app and open it again.";
-const SNIPPET_LENGTH = 30;
+const CHECK_SHOWS_MS = 1200;
+const KIND_NAMES = { inbox: 'Thought', todo: 'To-do', note: 'Note', wish: 'Wish' };
+const KIND_SYMBOLS = { inbox: 'thought', todo: 'todo', note: 'note', wish: 'wish' };
+
+export const kindName = (kind) => KIND_NAMES[kind];
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+export function icon(name) {
+  const drawn = document.createElementNS(SVG, 'svg');
+  drawn.setAttribute('class', 'icon');
+  drawn.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG, 'use');
+  use.setAttribute('href', `#${name}`);
+  drawn.append(use);
+  return drawn;
+}
+
+export const iconButton = (name, label, onclick, properties = {}) => {
+  const node = button('', onclick, { className: 'icon-button', 'aria-label': label, ...properties });
+  node.append(icon(name));
+  return node;
+};
+
+// Its title, or else its first line.
+export const noteName = ({ title, text }) => title ?? shortened(text.split('\n')[0]);
+
+export const loadNotes = () => entriesOfTrackers([NOTE.id]);
 
 // Resolves to why nothing was written, if so.
 export async function change(plan) {
@@ -32,7 +61,9 @@ export async function act(plan, refresh) {
   return Boolean(saved) && !problem;
 }
 
-const textArea = (value = '') => el('textarea', { rows: 4, maxLength: NOTE_TEXT_LIMIT, value });
+export const actWithUndo = (message, plan, refresh) => saveWithUndo(message, () => change(plan), loadNotes, refresh);
+
+const textArea = () => el('textarea', { rows: 4, maxLength: NOTE_TEXT_LIMIT });
 
 const options = (labels) => Object.entries(labels).map(([value, label]) => el('option', { value }, label));
 
@@ -52,18 +83,20 @@ export const showNotebooks = (records) =>
 const shownNotebooks = () => [...byId(NOTEBOOK_LIST).options].map(({ value }) => value);
 
 let projects = [];
-let photosOn = new Map();
+let attachmentsOn = new Map();
 
-// Before any note form or row is built, because they show project names and how many photos there are.
+// Before any note form or row is built, because they show project names and what is attached.
 export async function loadRowDetails() {
-  photosOn = await photoCounts();
+  attachmentsOn = await attachmentCounts();
   projects = projectList(await entriesOfTrackers([PROJECT.id]));
 }
+
+export const offeredProjects = (chosen = '') => projects.filter(({ id, away }) => !away || id === chosen);
 
 // With inProject the project is settled, so there is no choice.
 function projectChoice(chosen = '', inProject) {
   if (inProject) return { nodes: [], read: () => inProject };
-  const offered = projects.filter(({ id, away }) => !away || id === chosen);
+  const offered = offeredProjects(chosen);
   const labels = [['', 'No project'], ...offered.map(({ id, name }) => [id, name])];
   const select = el('select', {}, ...labels.map(([value, label]) =>
     el('option', { value, defaultSelected: value === chosen }, label)));
@@ -72,10 +105,10 @@ function projectChoice(chosen = '', inProject) {
 
 // The fields a kind has beside its text, and how to read them.
 const KIND_FIELDS = {
-  todo({ due: dueOn = '', priority: chosen = '', project: projectId } = {}, inProject) {
-    const project = projectChoice(projectId, inProject);
-    const due = el('input', { type: 'date', min: '2000-01-01', max: '9999-12-31', value: dueOn });
-    const priority = choiceOf({ high: PRIORITIES.high, '': 'Normal', low: PRIORITIES.low }, chosen);
+  todo(inProject) {
+    const project = projectChoice('', inProject);
+    const due = el('input', { type: 'date', min: '2000-01-01', max: '9999-12-31' });
+    const priority = choiceOf({ high: PRIORITIES.high, '': 'Normal', low: PRIORITIES.low }, '');
     return {
       nodes: [field('Date (optional)', due), field('Priority', priority), ...project.nodes],
       // A half-typed date reads as empty, and would be dropped without a word.
@@ -83,9 +116,9 @@ const KIND_FIELDS = {
       read: () => ({ due: due.value, priority: priority.value, project: project.read() }),
     };
   },
-  note({ notebook: name = '', project: projectId } = {}, inProject) {
-    const project = projectChoice(projectId, inProject);
-    const notebook = el('input', { type: 'text', maxLength: NOTEBOOK_NAME_LIMIT, autocomplete: 'off', defaultValue: name });
+  note(inProject) {
+    const project = projectChoice('', inProject);
+    const notebook = el('input', { type: 'text', maxLength: NOTEBOOK_NAME_LIMIT, autocomplete: 'off' });
     // An input's `list` property is read-only.
     notebook.setAttribute('list', NOTEBOOK_LIST);
     return {
@@ -94,30 +127,22 @@ const KIND_FIELDS = {
       read: () => ({ notebook: matchNotebook(shownNotebooks(), notebook.value), project: project.read() }),
     };
   },
-  wish({ need: isNeed = false, price: amount = '' } = {}) {
-    const need = choiceOf({ want: 'Want', need: 'Need' }, isNeed ? 'need' : 'want');
-    const price = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off', value: String(amount) });
-    return {
-      nodes: [field('Want or need', need), field('Price (optional)', price)],
-      problem: () => '',
-      read: () => ({ need: need.value === 'need', price: price.value }),
-    };
-  },
 };
 
-export function noteForm(entry, kind, actions, save, more = [], inProject = undefined) {
-  const text = textArea(entry?.value.text);
-  const extra = KIND_FIELDS[kind]?.(entry?.value, inProject);
+// A form that adds a note or a to-do from another page.
+export function noteForm(kind, actions, save, more = [], inProject = undefined) {
+  const text = textArea();
+  const extra = KIND_FIELDS[kind](inProject);
   const form = el('form', { className: 'due-form', noValidate: true },
-    field('Text', text), ...(extra?.nodes ?? []), ...more, el('div', { className: 'actions' }, ...actions));
+    field('Text', text), ...extra.nodes, ...more, el('div', { className: 'actions' }, ...actions));
   let saving = false;
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (saving) return;
-    const problem = extra?.problem();
+    const problem = extra.problem();
     if (problem) return say(problem);
     saving = true;
-    await save({ text: text.value, ...extra?.read() }, () => form.reset());
+    await save({ text: text.value, ...extra.read() }, () => form.reset());
     saving = false;
   };
   return form;
@@ -125,102 +150,136 @@ export function noteForm(entry, kind, actions, save, more = [], inProject = unde
 
 // By action, not by entry: the next row's button can move under the same finger.
 export function tapDone(id, done, refresh) {
-  if (!isRepeatTap('done todo')) act((records) => planTapDone(records, id, done, localDate()), refresh);
+  if (!isRepeatTap(`done todo ${id}`)) actWithUndo(done ? 'Done.' : 'Open again.', (records) => planTapDone(records, id, done, localDate()), refresh);
 }
 
-export function clampedText(text) {
-  const body = el('span', { className: 'answer clamp' }, text);
-  const showAll = button('Show all', () => {
-    body.classList.remove('clamp');
-    showAll.remove();
-  }, { hidden: true });
-  // Sizes are only known once the row is on screen.
-  new ResizeObserver(() => {
-    if (body.classList.contains('clamp') && body.clientHeight) showAll.hidden = body.scrollHeight <= body.clientHeight;
-  }).observe(body);
-  return [body, showAll];
-}
+const leaving = new Map();
 
-export const wishText = ({ need, price }) => [need ? 'Need' : 'Want', price !== undefined && formatAmount(price)].filter(Boolean).join(', ');
-
-export function noteRow(entry, refresh, { what, about, hasThoughts, isPage, inProject }) {
-  const { id, date, value } = entry;
-  const element = el('li', {});
-  const day = dayLabel(date, localDate());
-  const snippet = value.text.slice(0, SNIPPET_LENGTH);
-  const named = (text) => ({ 'aria-label': `${text}: ${snippet}` });
-  const sort = (label, kind) => button(label, () => {
-    // By action: the next row's button moves under the same finger.
-    if (!isRepeatTap('sort note')) act((records) => planSetKind(records, id, kind), refresh);
-  }, named(label));
-
-  const todo = value.kind === 'todo';
-  const marked = value.markedFor === localDate();
-
-  const photos = photosOn.get(id) ?? 0;
-  // On its own page photos can come and go while this row stays.
-  const question = `Remove this${isPage || photos ? ' and any photos on it' : ''}?${hasThoughts ? ' Its thoughts go back to Thoughts.' : ''}`;
-
-  const actionsWith = (edit) => {
-    const open = isPage ? [] : [el('a', { href: noteHash(id), ...named('Open') }, 'Open')];
-    const remove = twoStep({
-      action: `remove note ${id}`, trigger: 'Remove', confirm: 'Remove', className: 'remove', ...named('Remove'),
-      question,
-      run: async () => {
-        if (await act((records) => planRemoveNote(records, id), refresh)) enqueue(removePhotosOfRemovedNotes, SAVE_FAILED);
-      },
-    });
-    if (value.doneOn) return [...open, button('Undo', () => tapDone(id, false, refresh), named('Undo'))];
-    if (todo) {
-      const mark = button('Mark for today', () => {
-        if (!isRepeatTap(`mark todo ${id}`)) act((records) => planTapMark(records, id, !marked, localDate()), refresh);
-      }, { 'aria-pressed': String(marked), ...named('Mark for today') });
-      return [button('Done', () => tapDone(id, true, refresh), named('Done')), mark, ...open, edit, sort('Make it a note', 'note'), remove];
+// The check shows for a moment before the to-do leaves the list. A second tap in that time takes it back.
+export function tick({ id, value }, refresh) {
+  const node = button('', () => {
+    if (value.doneOn) return tapDone(id, false, refresh);
+    const pending = leaving.get(id);
+    clearTimeout(pending);
+    leaving.delete(id);
+    node.setAttribute('aria-pressed', String(!pending));
+    if (!pending) {
+      leaving.set(id, setTimeout(() => {
+        leaving.delete(id);
+        tapDone(id, true, refresh);
+      }, CHECK_SHOWS_MS));
     }
-    if (value.kind === 'wish') return [...open, edit, remove];
-    const toTodo = sort('Make it a to-do', 'todo');
-    return value.kind === 'inbox'
-      ? [sort('Make it a note', 'note'), toTodo, sort('Make it a wish', 'wish'), ...open, edit, remove]
-      : [...open, edit, remove, toTodo];
-  };
-
-  const showText = () => {
-    const edit = button('Edit', showForm, named('Edit'));
-    const heading = what ? `${what}, ${day}` : !todo && day;
-    const facts = [
-      value.due && dayLabel(value.due, localDate()),
-      value.priority && `${PRIORITIES[value.priority]} priority`,
-      value.kind === 'wish' && wishText(value),
-      value.notebook && `Notebook: ${value.notebook}`,
-      !inProject && value.project && projectName(projects, value.project) && `Project: ${projectName(projects, value.project)}`,
-      about && `About ${about}`,
-      !isPage && photos > 0 && photoCountText(photos),
-    ].filter(Boolean).join(', ');
-    element.replaceChildren(
-      ...(heading ? [el('span', { className: 'detail' }, heading)] : []),
-      ...clampedText(value.text),
-      ...(facts ? [el('span', { className: 'detail' }, facts)] : []),
-      el('div', { className: 'actions' }, ...actionsWith(edit)));
-    return edit;
-  };
-
-  function showForm() {
-    const cancel = button('Cancel', () => {
-      say('');
-      showText().focus();
-    }, named('Cancel editing'));
-    const submit = el('button', { type: 'submit', ...named('Save') }, 'Save');
-    const form = noteForm(entry, value.kind, [submit, cancel], async (fields) => {
-      if (!await act((records) => planEditNote(records, id, fields), refresh)) return;
-      // A changed entry has a new row by now; an unchanged one still shows this form.
-      const stayed = element.isConnected;
-      const edit = showText();
-      if (stayed) edit.focus();
-    });
-    element.replaceChildren(form);
-    form.querySelector('textarea').focus();
-  }
-
-  showText();
-  return element;
+  }, { className: 'tick', 'aria-pressed': String(Boolean(value.doneOn) || leaving.has(id)), 'aria-label': `Done: ${shortened(value.text)}` });
+  return node;
 }
+
+export const monthAndYear = (date) => new Date(`${date}T12:00`).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+
+export const inSentence = (words) => words.replace(/^(Today|Yesterday|Tomorrow)$/, (word) => word.toLowerCase());
+
+export const dayInSentence = (date) => inSentence(dayLabel(date, localDate()));
+
+export function countText(id) {
+  const { photos = 0, files = 0 } = attachmentsOn.get(id) ?? {};
+  return [photos && `${photos} ${photos === 1 ? 'photo' : 'photos'}`, files && `${files} ${files === 1 ? 'file' : 'files'}`]
+    .filter(Boolean).join(', ');
+}
+
+export const priceText = ({ price }) => (price === undefined ? '' : formatAmount(price));
+
+const DETAILS = {
+  inbox: ({ value }) => [timeText(new Date(value.createdAt).toTimeString().slice(0, 5))],
+  todo: ({ value: { due, priority, markedFor, doneOn } }) => [
+    due && `Due ${dayInSentence(due)}`, priority && `${PRIORITIES[priority]} priority`,
+    !doneOn && markedFor === localDate() && 'Marked for today',
+  ],
+  note: ({ id, value }) => [value.notebook ?? 'No notebook', countText(id)],
+  wish: ({ value }) => [
+    WISH_KINDS[wishKind(value)], wishKind(value) === 'have' && (value.need ? 'Need' : 'Want'),
+    value.endedAs ? WISH_ENDS[value.endedAs]
+      : value.notYet && (isTimeToLook({ value }, localDate()) ? 'Time to look again' : `look again in ${monthAndYear(value.lookAgain)}`),
+  ],
+};
+
+export const projectText = ({ project }) => {
+  const name = project && projectName(projects, project);
+  return name ? `Project: ${name}` : '';
+};
+
+export function detailOf(entry, { withKind = false, about = '', inProject = false } = {}) {
+  const details = DETAILS[entry.value.kind](entry);
+  if (entry.value.kind === 'wish' && withKind) details.push(priceText(entry.value));
+  const parts = [...details, !inProject && projectText(entry.value), about && `About ${about}`].filter(Boolean);
+  if (!withKind) return parts.join(', ');
+  return [KIND_NAMES[entry.value.kind], ...parts.map((part) => part.replace(/^Due/, 'due'))].join(', ');
+}
+
+function menuGroups(entry, refresh) {
+  const { id, value } = entry;
+  const { kind } = value;
+  const today = localDate();
+  const run = (message, plan) => () => actWithUndo(message, plan, refresh);
+  const into = (other, name = KIND_NAMES[other]) =>
+    ({ name, symbol: KIND_SYMBOLS[other], run: run(`Now a ${KIND_NAMES[other].toLowerCase()}.`, (records) => planSetKind(records, id, other)) });
+  const changed = (message, changes) => run(message, (records) => planWrite(records, id, changes, today));
+  // Its photos stay until the app is next opened, so that Undo brings them back with it.
+  const remove = [{ name: 'Remove', symbol: 'trash', isDanger: true, run: run('Removed.', (records) => planRemoveNote(records, id)) }];
+  if (kind === 'inbox') return { heading: 'Make it a', groups: [[into('note'), into('todo'), into('wish')], remove] };
+  if (kind === 'note') return { groups: [[into('todo', 'Make it a to-do')], remove] };
+  if (kind === 'todo') {
+    const marked = value.markedFor === today;
+    const mark = {
+      name: marked ? 'Unmark for today' : 'Mark for today', symbol: 'today-mark',
+      run: run(marked ? 'No longer marked for today.' : 'Marked for today.', (records) => planTapMark(records, id, !marked, today)),
+    };
+    return { groups: [[...(value.doneOn ? [] : [mark]), into('note', 'Make it a note')], remove] };
+  }
+  if (value.endedAs) return { groups: [[{ name: 'Put it back', symbol: 'undo', run: changed('Back on your wishlist.', REOPENED) }], remove] };
+  const later = askLater(value, today);
+  return { groups: [[
+    { name: 'It came true', symbol: 'todo', run: changed('It came true.', endWish('came-true', today)) },
+    value.notYet
+      ? { name: 'Move to Now', symbol: 'today-mark', run: changed('Moved to Now.', WISH_NOW) }
+      : { name: 'Not yet', symbol: 'history', run: changed(`You see it again ${dayInSentence(later.lookAgain)}.`, later) },
+    { name: 'Let it go', symbol: 'let-go', run: changed('Let go.', endWish('let-go', today)) },
+  ], remove] };
+}
+
+export function moreButton(entry, refresh, label = `More for: ${shortened(entry.value.text)}`) {
+  const more = iconButton('more', label, () => openMenu(more, { label: 'More', ...menuGroups(entry, refresh) }),
+    { className: 'icon-button more', 'aria-haspopup': 'menu' });
+  return more;
+}
+
+export function openItem(href, text, detail) {
+  return el('a', { className: 'open-item', href },
+    el('span', { className: 'clamp' }, text.replace(/\n\s*\n/g, '\n')), ...(detail ? [el('span', { className: 'small-muted' }, detail)] : []));
+}
+
+export function noteRow(entry, refresh, { detail = detailOf(entry), value: shown = '', control = entry.value.kind === 'todo' } = {}) {
+  return el('li', { className: 'item' },
+    ...(control ? [tick(entry, refresh)] : []),
+    openItem(noteHash(entry.id), entry.value.text, detail),
+    ...(shown ? [el('span', { className: 'value' }, shown)] : []),
+    moreButton(entry, refresh));
+}
+
+export const runQueued = (task) => enqueue(task, LOAD_FAILED);
+
+const OPENED_KEY = 'anemoly.openedNotes';
+export const MOST_RECENT = 3;
+
+export const recentList = (key) => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    return Array.isArray(saved) ? saved.filter((item) => typeof item === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+export const remember = (key, item) =>
+  localStorage.setItem(key, JSON.stringify([item, ...recentList(key).filter((other) => other !== item)].slice(0, MOST_RECENT)));
+
+export const rememberOpened = (id) => remember(OPENED_KEY, id);
+export const openedLately = () => recentList(OPENED_KEY);

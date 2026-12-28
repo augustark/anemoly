@@ -1,6 +1,7 @@
 import {
   NOTEBOOK_NAME_LIMIT, changeNote, liveNotes, looseThoughts, notesOfKind, planAddNote, saved,
 } from './notes.js';
+import { linkedIds } from './noteblocks.js';
 
 const THOUGHTS_BETWEEN = '\n\n';
 const NOTE_PAGE = '#/notes/note/';
@@ -46,13 +47,13 @@ export function planRenameNotebook(records, name, typed) {
 
 const isNote = ({ value }) => value.kind === 'note';
 
-// Links to removed notes stay in the record but are not shown.
+// Links to removed notes stay in the record but are not shown. A link is in the list, or inside the text.
 export function linksOf(records, id) {
   const notes = liveNotes(records);
-  const linked = notes.find((note) => note.id === id)?.value.links ?? [];
+  const linked = linkedIds(notes.find((note) => note.id === id)?.value ?? {});
   return {
     to: linked.flatMap((target) => notes.find((note) => note.id === target) ?? []),
-    from: notes.filter(({ value }) => value.links?.includes(id)),
+    from: notes.filter(({ value }) => linkedIds(value).includes(id)),
   };
 }
 

@@ -17,7 +17,11 @@ import { PROJECT, SESSION, INTEREST_IDS, PROJECT_NAME_LIMIT, SESSION_NOTE_LIMIT,
 import { FEELING_DETAILS, FEELING_NOTE_LIMIT, REASON_LIMIT } from './feelings.js';
 import { EVENT, eventProblem } from './events.js';
 import { PERSON, PEOPLE_DETAILS, PERSON_NAME_LIMIT } from './people.js';
-import { NOTE, NOTE_KINDS, NOTE_TEXT_LIMIT, NOTEBOOK_NAME_LIMIT, PRIORITIES } from './notes.js';
+import {
+  NOTE, NOTE_KINDS, NOTE_TEXT_LIMIT, NOTEBOOK_NAME_LIMIT, PRIORITIES, WISH_KINDS, WISH_ENDS, ASK_AGAIN_DAYS, WAITS_FOR_LIMIT,
+  URL_LIMIT,
+} from './notes.js';
+import { TITLE_LIMIT, cleanBlocks, safeHref, textOf } from './noteblocks.js';
 import { UNITS, WEIGHT_UNITS, LENGTH_UNITS } from './units.js';
 import { APPEARANCE, WEEK_STARTS, BAR_NAMES } from './appearance.js';
 import {
@@ -75,6 +79,30 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 export const isId = (value) => typeof value === 'string' && value !== '';
 const isIdList = (value) => Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every(isId);
 const isDay = (value) => typeof value === 'string' && DATE.test(value) && shiftDay(value, 0) === value;
+
+// The formatted form of a note, whose plain text must be the one saved beside it.
+function formattedOf({ title, blocks }, text) {
+  if (title === undefined && blocks === undefined) return {};
+  const clean = cleanBlocks(blocks);
+  ensure(clean && (title === undefined || isTrimmed(title, TITLE_LIMIT)) && textOf(title, clean) === text);
+  return { ...(title && { title }), blocks: clean };
+}
+
+function wishFieldsOf(value) {
+  const { kind, wishKind, notYet, waitsFor, askEvery, lookAgain, urls, endedAs, endedOn } = value;
+  const given = Object.entries({ wishKind, notYet, waitsFor, askEvery, lookAgain, urls, endedAs, endedOn })
+    .filter(([, field]) => field !== undefined);
+  ensure(!given.length || kind === 'wish');
+  ensure(wishKind === undefined || Object.hasOwn(WISH_KINDS, wishKind));
+  ensure(notYet === undefined || notYet === true);
+  ensure(waitsFor === undefined || isTrimmed(waitsFor, WAITS_FOR_LIMIT));
+  ensure(askEvery === undefined || Object.hasOwn(ASK_AGAIN_DAYS, askEvery));
+  ensure(lookAgain === undefined || isDay(lookAgain));
+  ensure(!notYet || lookAgain !== undefined);
+  ensure(urls === undefined || (Array.isArray(urls) && urls.length > 0 && urls.length <= URL_LIMIT && urls.every((url) => safeHref(url) === url)));
+  ensure(endedAs === undefined ? endedOn === undefined : Object.hasOwn(WISH_ENDS, endedAs) && isDay(endedOn));
+  return Object.fromEntries(given.map(([key, field]) => [key, Array.isArray(field) ? [...field] : field]));
+}
 const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const isTimestamp = (value) => typeof value === 'string' && TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value));
 const isNumberFor = (value, rules) => typeof value === 'number' && !numberError(value, rules);
@@ -245,7 +273,7 @@ const valueReaders = {
   },
   noteItem(value) {
     ensure(isObject(value));
-    const { kind, text, createdAt, due, doneOn, markedFor, priority, need, price, about, notebook, links, partOf, project } = value;
+    const { kind, text, createdAt, due, doneOn, markedFor, priority, need, price, about, notebook, links, partOf, project, stepFor } = value;
     ensure(isText(kind));
     ensure(NOTE_KINDS.includes(kind), TOO_NEW);
     ensure(isTrimmed(text, NOTE_TEXT_LIMIT) && isTimestamp(createdAt));
@@ -262,7 +290,9 @@ const valueReaders = {
     ensure(links === undefined || isIdList(links));
     ensure(project === undefined || (['note', 'todo'].includes(kind) && isId(project)));
     ensure(partOf === undefined || (kind === 'inbox' && isId(partOf)));
+    ensure(stepFor === undefined || (kind === 'todo' && isId(stepFor)));
     return {
+      ...formattedOf(value, text), ...wishFieldsOf(value), ...(stepFor && { stepFor }),
       kind, text, createdAt, ...(about && { about: [...about] }), ...Object.fromEntries(days),
       ...(priority && { priority }), ...(need && { need }), ...(price !== undefined && { price }),
       ...(notebook && { notebook }), ...(links && { links: [...links] }), ...(partOf && { partOf }), ...(project && { project }),

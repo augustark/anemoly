@@ -4,9 +4,9 @@ import {
 import {
   protect, unprotect, isProtected, canProtect, readJson, WRONG_PASSWORD, NEEDS_SECURE_CONNECTION,
 } from './protect.js';
-import { readEverything, mergeRecords, countPhotos, allPhotos, mergePhotos, removePhotosOfRemovedNotes } from './store.js';
+import { readEverything, mergeRecords, countPhotos, allPhotos, mergePhotos, removePhotosOfRemovedNotes, attachmentCounts } from './store.js';
 import { buildPhotoFile, isPhotoFile, photoFileName, photoRestoreSummary, readPhotoHeader, readPhotos } from './photofile.js';
-import { photoCountText } from './photos.js';
+import { photoCountText, attachmentCountText } from './photos.js';
 import { localDate } from './trackers.js';
 import { byId, el, say, enqueue } from './ui.js';
 import { loadCurrency } from './unitspanel.js';
@@ -41,7 +41,9 @@ export function showLastBackup() {
     const photos = await countPhotos();
     byId('last-backup').textContent = lastBackupText(localStorage.getItem(LAST_BACKUP_KEY));
     byId('last-photo-file').textContent = lastPhotoFileText(localStorage.getItem(LAST_PHOTO_FILE_KEY));
-    byId('photo-count').textContent = `The backup file leaves out your ${photoCountText(photos)}. Save them in their own file. The password above protects that file too.`;
+    const counts = [...(await attachmentCounts()).values()];
+    const total = (key) => counts.reduce((sum, count) => sum + count[key], 0);
+    byId('photo-count').textContent = `The backup file leaves out your ${attachmentCountText(total('photos'), total('files'))}. Save them in their own file. The password above protects that file too.`;
     byId('photo-backup').hidden = !photos;
   }, LOAD_FAILED);
 }

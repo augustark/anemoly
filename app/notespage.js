@@ -1,409 +1,591 @@
+// The Notes pages: Thoughts, To-dos, Notebook, Wishlist, All, Search and Organize.
 import { TRACKERS, localDate, dayLabel } from './trackers.js';
 import {
-  NOTEBOOK_NAME_LIMIT, looseThoughts, openTodos, doneTodos, shortened, wishes, pickOne, TODO_SORTS, planAddNote, aboutText,
+  NOTEBOOK_NAME_LIMIT, WISH_ENDS, WISH_NOW, REOPENED, TODO_FILTERS, aboutText, askLater, doneTodos, endWish, isOpenWish,
+  liveNotes, looseThoughts, notesOfKind, pickOne, planWrite, shortened, todoGroups, wishes, wishesToLookAt, wishKind,
 } from './notes.js';
-import { byNotebook, joinedText, noteHash, notebookNames, planOrganize, planRenameNotebook, thoughtsIn } from './notebook.js';
+import { byNotebook, noteHash, notebookNames, planOrganize, planRenameNotebook } from './notebook.js';
 import {
-  SAVE_FAILED, act, change, choiceOf, clampedText, loadRowDetails, noteForm, noteRow, showNotebooks, wishText,
+  act, actWithUndo, dayInSentence, detailOf, countText, icon, iconButton, loadRowDetails, monthAndYear,
+  moreButton, noteRow, openItem, openedLately, priceText, recentList, remember, showNotebooks, tick,
 } from './noterow.js';
-import { NOTE_SOURCES, allNotes, notesFrom, sourcesIn } from './allnotes.js';
+import { NOTE_SOURCES, SOURCE_LABELS, allNotes, notesFrom, sourcesIn } from './allnotes.js';
 import { habitList } from './habits.js';
 import { habitRecords } from './habitactions.js';
 import { DECISION } from './decisions.js';
 import { trackerHash } from './trackerpage.js';
 import { JOURNAL, entryText } from './journal.js';
-import { byId, el, button, field, note, say, enqueue, reconcile, isOn, nameForm, pageAdd } from './ui.js';
+import { openMenu } from './menu.js';
+import { openSheet } from './sheet.js';
+import { byId, el, button, field, enqueue, isOn, isRepeatTap, replaceHash, setPageAdd } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 
 const LOAD_FAILED = "Couldn't open your notes. Close the app and open it again.";
 const PAGE_SIZE = 100;
-const KIND_LABELS = { inbox: 'Thought', todo: 'To-do', note: 'Note', wish: 'Wish' };
-const ALL_NOTEBOOKS = 'all';
-const NO_NOTEBOOK = 'none';
-// Before a name, so that a notebook called "all" is not taken for every notebook.
-const NAMED = 'named:';
-const TODO_SORT_KEY = 'anemoly.todoSort';
+const SEARCHES_KEY = 'anemoly.noteSearches';
+const DRAG_STARTS_PX = 6;
+const SLIDE_STARTS_PX = 8;
 
-// Set while the Notes page is open, so that a capture shows up without rebuilding half-made edits.
-let refreshNotes = async () => {};
+const HASHES = {
+  thoughts: '#/notes', todos: '#/notes/todos', kept: '#/notes/kept', wishlist: '#/notes/wishlist', all: '#/notes/all',
+  search: '#/notes/search', organize: '#/notes/organize',
+};
+export const NOTES_HASHES = Object.values(HASHES);
 
-const journalRow = ({ date, value }) => el('li', {},
-  el('span', { className: 'detail' }, `Journal, ${dayLabel(date, localDate())}`),
-  ...(value.question ? [el('span', { className: 'detail' }, value.question)] : []),
-  ...clampedText(entryText(value)),
-  el('div', { className: 'actions' }, el('a', { href: `#/tracker/${JOURNAL.id}` }, 'Open Journal')));
+const SWITCHED = [
+  { hash: HASHES.thoughts, name: 'Thoughts', symbol: 'thought', count: (records) => looseThoughts(records).length },
+  { hash: HASHES.todos, name: 'To-dos', symbol: 'todo', count: (records) => todoGroups(records, localDate()).open },
+  { hash: HASHES.kept, name: 'Notebook', symbol: 'note', count: (records) => notesOfKind(records, 'note').length },
+  { hash: HASHES.wishlist, name: 'Wishlist', symbol: 'wish', count: (records) => wishes(records).filter(isOpenWish).length },
+  { hash: HASHES.all, name: 'All', symbol: 'all' },
+];
+const ADDS = {
+  [HASHES.todos]: ['Add a to-do', 'todo'],
+  [HASHES.kept]: ['Write a note', 'note'],
+  [HASHES.wishlist]: ['Add a wish', 'wish'],
+};
 
-const linkedRow = ({ source, date, value }) => el('li', {},
-  el('span', { className: 'detail' }, `${value.question}, ${dayLabel(date, localDate())}`),
-  ...clampedText(value.text),
-  el('div', { className: 'actions' }, el('a', {
-    href: source === DECISION.id ? '#/decisions' : trackerHash(source), 'aria-label': `Open: ${value.question}`,
-  }, 'Open')));
+const heading = (title, side) => el('div', { className: 'headed' }, el('h2', {}, title),
+  ...(side === undefined ? [] : [el('span', { className: 'count' }, String(side))]));
+const muted = (text) => el('p', { className: 'small-muted' }, text);
+const rowList = (rows) => el('ul', { className: 'item-list' }, ...rows);
+const nothing = (text) => el('p', { className: 'empty' }, text);
 
-// A row is built once for each version of an entry, so a half-made edit survives being searched out of sight.
-function rowItems(refresh, extrasOf) {
-  const rows = new Map();
-  return (entry, inSearch = false) => {
-    const signature = JSON.stringify([localDate(), inSearch, entry.date, entry.value, extrasOf(entry)]);
-    const key = `${entry.id} ${signature}`;
-    return {
-      key: entry.id,
-      signature,
-      build() {
-        if (!rows.has(key)) {
-          if (entry.linked) rows.set(key, linkedRow(entry));
-          else if (entry.trackerId === JOURNAL.id) rows.set(key, journalRow(entry));
-          else rows.set(key, noteRow(entry, refresh, { what: inSearch && KIND_LABELS[entry.value.kind], ...extrasOf(entry) }));
-        }
-        return rows.get(key);
-      },
+const byDay = (entries, rowOf) => [...Map.groupBy(entries, ({ date }) => date)]
+  .flatMap(([date, ofDay]) => [el('h2', {}, dayLabel(date, localDate())), rowList(ofDay.map(rowOf))]);
+
+function switchOf(label, names, chosen, choose) {
+  const node = el('div', { className: 'switch', role: 'group', 'aria-label': label });
+  node.append(...Object.entries(names).map(([value, name]) => {
+    const option = button(name, () => {
+      for (const other of node.children) other.setAttribute('aria-pressed', String(other === option));
+      choose(value);
+    }, { 'aria-pressed': String(value === chosen) });
+    return option;
+  }));
+  return node;
+}
+
+function filterSheet(body, clear) {
+  const dialog = openSheet({ title: 'Filter', content: body, actions: [button('Done', () => dialog.close(), { className: 'main' })] });
+  const title = dialog.querySelector('h2');
+  const head = el('div', { className: 'sheet-head' });
+  title.replaceWith(head);
+  head.append(title, button('Clear', () => {
+    clear();
+    dialog.close();
+  }));
+}
+
+const filterButton = (isFiltered, onclick) => iconButton('filter', 'Filter', onclick,
+  { className: `icon-button${isFiltered ? ' active' : ''}`, 'aria-haspopup': 'dialog' });
+
+const filteredLine = (text, clear) => el('div', { className: 'filtered' },
+  el('span', { className: 'small-muted', role: 'status' }, text), button('Clear', clear));
+
+// The redraw of whichever page is open, for actions taken on its rows.
+let redrawPage = () => {};
+const redraw = () => redrawPage();
+
+const chosen = { notebook: null, wishes: 'all' };
+let query = '';
+
+function thoughtsView() {
+  return ({ records }) => {
+    const thoughts = looseThoughts(records);
+    return [
+      ...(thoughts.length ? byDay(thoughts, (entry) => noteRow(entry, redraw)) : [nothing('No thoughts to sort.')]),
+      ...(thoughts.length ? [el('div', { className: 'actions last-actions' }, el('a', { className: 'button', href: HASHES.organize }, 'Organize into a note'))] : []),
+    ];
+  };
+}
+
+function todosView(setActions) {
+  let filter = {};
+  const set = (update) => {
+    filter = { ...filter, ...update };
+    redraw();
+  };
+  const openFilter = () => filterSheet(Object.entries({ priority: 'Priority', due: 'Date' }).map(([key, title]) =>
+    el('section', { className: 'card form-group' }, el('h3', {}, title),
+      switchOf(title, { '': 'Any', ...TODO_FILTERS[key] }, filter[key] ?? '', (value) => set({ [key]: value || undefined })))),
+  () => set({ priority: undefined, due: undefined }));
+  return ({ records }) => {
+    const isFiltered = Boolean(filter.priority || filter.due);
+    setActions(filterButton(isFiltered, openFilter));
+    const { groups, matching, open } = todoGroups(records, localDate(), filter);
+    const done = doneTodos(records);
+    const summary = [filter.priority && `${TODO_FILTERS.priority[filter.priority]} priority`, filter.due && TODO_FILTERS.due[filter.due]].filter(Boolean).join(', ');
+    return [
+      ...(isFiltered ? [filteredLine(`${summary}: ${matching} of ${open}`, () => set({ priority: undefined, due: undefined }))] : []),
+      ...groups.flatMap(([title, entries]) => [heading(title, entries.length), rowList(entries.map((entry) => noteRow(entry, redraw)))]),
+      ...(matching ? [] : [nothing(isFiltered ? 'No to-dos match.' : 'Nothing to do.')]),
+      ...(done.length ? [fold('Done', done.map((entry) => el('li', { className: 'item' },
+        tick(entry, redraw), openItem(noteHash(entry.id), entry.value.text), el('span', { className: 'small-muted' }, dayLabel(entry.value.doneOn, localDate())),
+        moreButton(entry, redraw))))] : []),
+    ];
+  };
+}
+
+function fold(title, rows) {
+  const summary = el('summary', {}, el('span', {}, title), icon('down'));
+  return el('details', { className: 'fold', 'data-fold': title }, summary, rowList(rows));
+}
+
+function notebookView() {
+  const rename = (name) => {
+    const input = el('input', { type: 'text', maxLength: NOTEBOOK_NAME_LIMIT, autocomplete: 'off', value: name });
+    const save = async () => {
+      chosen.notebook = input.value.trim();
+      if (await act((all) => planRenameNotebook(all, name, input.value), redraw)) return dialog.close();
+      chosen.notebook = name;
     };
-  };
-}
-
-function entryList(pick, emptyText, item, fallback) {
-  const list = el('ul', { className: 'due-items' });
-  const empty = note(emptyText);
-  return {
-    nodes: [empty, list],
-    show(records) {
-      const entries = pick(records);
-      empty.hidden = entries.length > 0;
-      reconcile(list, entries.map((entry) => item(entry)), fallback);
-    },
-  };
-}
-
-function thoughtsView(refresh, item, fallback) {
-  const list = entryList(looseThoughts, 'No thoughts to sort.', item, fallback);
-  const organizing = organizer(refresh);
-  return {
-    element: el('div', {}, organizing.element, ...list.nodes),
-    show(records) {
-      organizing.show(looseThoughts(records));
-      list.show(records);
-    },
-  };
-}
-
-// Two steps: tap the thoughts in order, then edit what they make together.
-function organizer(refresh) {
-  let thoughts = [];
-  let chosen = [];
-  const choices = el('div', { className: 'options organizer' });
-  const next = button('Next', () => showText());
-  const pick = el('div', {}, el('p', { className: 'hint' }, 'Tap the thoughts in the order you want them.'), choices,
-    el('div', { className: 'actions' }, next));
-  const text = el('div', { hidden: true });
-  const summary = el('summary', {}, 'Organize into a note');
-  const element = el('details', {}, summary, pick, text);
-
-  function showChoices() {
-    choices.replaceChildren(...thoughts.map(({ id, value }) => {
-      const place = chosen.indexOf(id) + 1;
-      const toggle = button(`${place ? `${place}. ` : ''}${shortened(value.text)}`, () => {
-        chosen = place ? chosen.filter((other) => other !== id) : [...chosen, id];
-        showChoices();
-        choices.querySelector(`[value="${CSS.escape(id)}"]`).focus({ preventScroll: true });
-      }, { value: id, 'aria-pressed': String(place > 0) });
-      return toggle;
-    }));
-    next.disabled = !chosen.length;
-  }
-
-  function showPick() {
-    text.hidden = true;
-    pick.hidden = false;
-    showChoices();
-  }
-
-  function showText() {
-    const ids = [...chosen];
-    const joined = joinedText(ids.map((id) => thoughts.find((thought) => thought.id === id)));
-    const back = button('Back', () => {
-      showPick();
-      next.focus();
+    const form = el('form', { noValidate: true }, field('Name', input));
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      save();
+    };
+    const dialog = openSheet({
+      title: 'Rename this notebook', content: [form],
+      actions: [button('Save', save, { className: 'main' }), button('Cancel', () => dialog.close())],
     });
-    const form = noteForm({ value: { text: joined } }, 'note', [el('button', { type: 'submit' }, 'Make the note'), back], async (fields) => {
-      const id = crypto.randomUUID();
-      if (!await act((records) => planOrganize(records, ids, fields, localDate(), id), refresh)) return;
-      chosen = [];
-      element.open = false;
-      showPick();
-      location.hash = noteHash(id);
-    });
-    text.replaceChildren(form);
-    pick.hidden = true;
-    text.hidden = false;
-    form.querySelector('textarea').focus();
-  }
-
-  return {
-    element,
-    show(loose) {
-      thoughts = loose;
-      chosen = chosen.filter((id) => loose.some((thought) => thought.id === id));
-      element.hidden = !loose.length && text.hidden;
-      showChoices();
-    },
-  };
-}
-
-function addFold(label, kind, refresh) {
-  const add = noteForm(null, kind, [el('button', { type: 'submit' }, 'Add')], async (fields, clear) => {
-    const id = crypto.randomUUID();
-    if (await act(() => planAddNote({ ...fields, kind }, localDate(), id), refresh)) clear();
-  });
-  return el('details', {}, el('summary', {}, label), add);
-}
-
-function keptView(refresh, item, fallback) {
-  let records = [];
-  let shown = ALL_NOTEBOOKS;
-  const select = el('select', {});
-  const selectField = el('div', { className: 'due-form' }, field('Notebook', select));
-  const rename = el('div', {});
-  const list = el('ul', { className: 'due-items' });
-  const empty = note('No notes yet.');
-  select.onchange = () => {
-    shown = select.value;
-    showRename();
-    showList();
+    input.focus();
   };
 
-  function showRename() {
-    if ([ALL_NOTEBOOKS, NO_NOTEBOOK].includes(shown)) return rename.replaceChildren();
-    const name = shown.slice(NAMED.length);
-    const form = nameForm({ limit: NOTEBOOK_NAME_LIMIT, value: name, buttons: [el('button', { type: 'submit' }, 'Save')] }, async (typed) => {
-      const before = shown;
-      // Set first, because the refresh that follows the save looks for the new name.
-      shown = NAMED + typed.trim();
-      if (await act((all) => planRenameNotebook(all, name, typed), refresh)) return showRename();
-      shown = before;
-      show(records);
-    });
-    rename.replaceChildren(el('details', {}, el('summary', {}, 'Rename this notebook'), form));
-  }
-
-  function showList() {
-    const groups = byNotebook(records).filter(({ name }) => shown === ALL_NOTEBOOKS || shown === (name ? NAMED + name : NO_NOTEBOOK));
-    const hasNames = notebookNames(records).length > 0;
-    reconcile(list, groups.flatMap(({ name, notes }) => {
-      const title = name || 'No notebook';
-      const heading = { key: `head ${name}`, signature: title, build: () => el('li', { className: 'month-head' }, el('h2', {}, title)) };
-      return [...(hasNames && shown === ALL_NOTEBOOKS ? [heading] : []), ...notes.map((entry) => item(entry))];
-    }), fallback);
-    empty.hidden = groups.length > 0;
-  }
-
-  function show(all) {
-    records = all;
+  return ({ records }) => {
     const groups = byNotebook(records);
-    const offered = [[ALL_NOTEBOOKS, 'All notebooks'],
-      ...groups.map(({ name, notes }) => [name ? NAMED + name : NO_NOTEBOOK, `${name || 'No notebook'} (${notes.length})`])];
-    select.replaceChildren(...offered.map(([value, label]) => el('option', { value }, label)));
-    if (!offered.some(([value]) => value === shown)) {
-      shown = ALL_NOTEBOOKS;
-      showRename();
-    }
-    select.value = shown;
-    selectField.hidden = !notebookNames(records).length;
-    showList();
-  }
-
-  return { element: el('div', {}, addFold('Add a note', 'note', refresh), selectField, rename, empty, list), show };
-}
-
-function todosView(refresh, item, fallback) {
-  const saved = localStorage.getItem(TODO_SORT_KEY);
-  let records = [];
-  const sort = choiceOf(TODO_SORTS, Object.hasOwn(TODO_SORTS, saved) ? saved : 'priority');
-  const open = entryList((all) => openTodos(all, sort.value), 'No open to-dos.', item, fallback);
-  sort.onchange = () => {
-    localStorage.setItem(TODO_SORT_KEY, sort.value);
-    open.show(records);
-  };
-  const sortField = el('div', { className: 'due-form' }, field('Sort by', sort));
-  const done = el('ul', { className: 'due-items' });
-  const doneFold = el('details', {}, el('summary', {}, 'Done'), done);
-  return {
-    element: el('div', {}, addFold('Add a to-do', 'todo', refresh), sortField, ...open.nodes, doneFold),
-    show(all) {
-      records = all;
-      open.show(records);
-      sortField.hidden = openTodos(records).length < 2;
-      const entries = doneTodos(records);
-      doneFold.hidden = !entries.length;
-      reconcile(done, entries.map((entry) => item(entry)), fallback);
-    },
+    if (!groups.length) return [nothing('No notes yet. Tap + to write one.')];
+    if (chosen.notebook !== null && !groups.some(({ name }) => name === chosen.notebook)) chosen.notebook = null;
+    const label = (name) => name || 'No notebook';
+    const rowOf = (entry) => noteRow(entry, redraw,
+      { detail: [dayLabel(entry.date, localDate()), countText(entry.id)].filter(Boolean).join(', ') });
+    const chip = (name, value) => button(name, () => {
+      chosen.notebook = value;
+      redraw();
+    }, { 'aria-pressed': String(chosen.notebook === value) });
+    const shown = groups.filter(({ name }) => chosen.notebook === null || name === chosen.notebook);
+    return [
+      ...(notebookNames(records).length
+        ? [el('div', { className: 'chips', role: 'group', 'aria-label': 'Notebook' }, chip('All', null), ...groups.map(({ name }) => chip(label(name), name)))]
+        : []),
+      ...shown.flatMap(({ name, notes }) => [
+        ...(chosen.notebook === null && notebookNames(records).length ? [heading(label(name), notes.length)] : []),
+        rowList(notes.map(rowOf))]),
+      ...(chosen.notebook ? [el('div', { className: 'actions' }, button('Rename this notebook', () => rename(chosen.notebook)))] : []),
+    ];
   };
 }
 
-function wishlistView(refresh, item, fallback) {
-  const list = entryList(wishes, 'Nothing on your wishlist yet.', item, fallback);
-  let offered = [];
+const WISH_VIEWS = { all: 'All', do: 'To do', have: 'To have', dream: 'Dreams' };
+
+function wishlistView() {
   let pickedId;
-  const picked = el('p', { role: 'status' });
-  const pick = button('Pick one', () => {
-    const wish = pickOne(offered, pickedId);
-    pickedId = wish.id;
-    picked.textContent = `${shortened(wish.value.text)} (${wishText(wish.value)})`;
-  });
-  const picker = el('div', { className: 'actions' }, pick, picked);
-  return {
-    element: el('div', {}, addFold('Add a wish', 'wish', refresh), picker, ...list.nodes),
-    show(records) {
-      offered = wishes(records);
-      picker.hidden = !offered.length;
-      // The words picked may have been changed or removed since.
-      picked.textContent = '';
-      list.show(records);
-    },
+  const wishRow = (entry) => noteRow(entry, redraw, { value: priceText(entry.value) });
+  const change = (message, id, changes) => () => {
+    if (!isRepeatTap('answer wish')) actWithUndo(message, (records) => planWrite(records, id, changes, localDate()), redraw);
   };
-}
 
-// Its entries are listed by the page itself, in the same list as a search.
-function allView(refresh, item, fallback, onFilter) {
-  const select = el('select', { onchange: onFilter });
-  const empty = note('No notes yet.');
-  return {
-    element: el('div', {}, el('div', { className: 'due-form' }, field('From', select)), empty),
-    source: () => select.value,
-    show(records, entries) {
-      const chosen = select.value;
-      const offered = sourcesIn(entries);
-      select.replaceChildren(el('option', { value: '' }, 'Everything'),
-        ...offered.map(([source, label]) => el('option', { value: source }, label)));
-      select.value = offered.some(([source]) => source === chosen) ? chosen : '';
-      empty.hidden = entries.length > 0;
-    },
-  };
-}
-
-const THOUGHTS_HASH = '#/notes';
-const VIEWS = { [THOUGHTS_HASH]: thoughtsView, '#/notes/todos': todosView, '#/notes/kept': keptView, '#/notes/wishlist': wishlistView, '#/notes/all': allView };
-
-function notesPage(makeView) {
-  let records = [];
-  let everything = [];
-  let habits = [];
-  let limit = PAGE_SIZE;
-
-  const search = el('input', { type: 'search', autocomplete: 'off' });
-  const clear = button('Clear', () => {
-    search.value = '';
-    filter();
-    search.focus();
-  }, { 'aria-label': 'Clear search' });
-  const status = el('p', { className: 'hint', role: 'status' });
-  const results = el('ul', { className: 'due-items' });
-  const older = button('Show older', () => {
-    const before = results.children.length;
-    limit += PAGE_SIZE;
-    render();
-    if (older.hidden) results.children[before]?.querySelector('button, a')?.focus();
-  });
-  const extrasOf = ({ id, value }) => ({ about: aboutText(value.about, habits), hasThoughts: thoughtsIn(records, id).length > 0 });
-  const item = rowItems(refresh, extrasOf);
-  const resultItem = rowItems(refresh, extrasOf);
-  const view = makeView(refresh, item, search, filter);
-  const thoughtsLink = byId('notes').querySelector(`.page-links [href="${THOUGHTS_HASH}"]`);
-
-  function render() {
-    const searching = Boolean(search.value.trim());
-    // First, because a filter can lose its last entry.
-    view.show(records, everything);
-    const found = searching || view.source ? notesFrom(everything, view.source?.(), search.value) : [];
-    clear.hidden = !search.value;
-    view.element.hidden = searching && !view.source;
-    if (!searching) status.textContent = '';
-    else status.textContent = found.length ? `${found.length} ${found.length === 1 ? 'entry matches' : 'entries match'}.` : 'No entries match.';
-    reconcile(results, found.slice(0, limit).map((entry) => resultItem(entry, true)), search);
-    older.hidden = found.length <= limit;
-    const unsorted = looseThoughts(records).length;
-    thoughtsLink.textContent = unsorted ? `Thoughts (${unsorted})` : 'Thoughts';
+  function lookAgainCard({ id, date, value }) {
+    const later = askLater(value, localDate());
+    return el('section', { className: 'card look-again' },
+      muted('Is it time?'),
+      el('a', { className: 'again-name', href: noteHash(id) }, value.text),
+      muted([`You wrote this in ${monthAndYear(date)}.`, value.waitsFor && `It waits for ${value.waitsFor}.`].filter(Boolean).join(' ')),
+      el('div', { className: 'again-actions' },
+        button('Yes, now', change('Moved to Now.', id, WISH_NOW), { className: 'main' }),
+        button('Not yet', change(`You see it again ${dayInSentence(later.lookAgain)}.`, id, later)),
+        button('Let it go', change('Let go.', id, endWish('let-go', localDate())))));
   }
 
-  function filter() {
-    limit = PAGE_SIZE;
-    render();
-  }
-  search.oninput = filter;
-
-  async function refresh() {
-    const settings = await getSettings();
-    const ofHabits = await habitRecords();
-    habits = habitList(ofHabits, settings);
-    records = [...await entriesOfTrackers(NOTE_SOURCES), ...ofHabits];
-    showNotebooks(records);
-    everything = allNotes(records, {
-      habits,
-      today: localDate(),
-      isShown: (source) => isOn(TRACKERS.find(({ id }) => id === source), settings),
+  function picker(now) {
+    const picked = el('p', { className: 'picked', role: 'status' });
+    const pick = button('Pick one for me', () => {
+      const wish = pickOne(now, pickedId);
+      pickedId = wish.id;
+      picked.replaceChildren(el('a', { href: noteHash(wish.id) }, wish.value.text), el('span', { className: 'small-muted' }, detailOf(wish, { withKind: false })));
+      pick.textContent = 'Pick another';
     });
-    render();
+    return el('div', {}, picked, el('div', { className: 'actions' }, pick));
   }
 
-  return {
-    element: el('div', {},
-      el('div', { className: 'search-row' }, field('Search', search), clear),
-      status, view.element, results, older),
-    refresh,
+  return ({ records }) => {
+    const today = localDate();
+    const all = wishes(records);
+    const [again] = wishesToLookAt(records, today);
+    const open = all.filter(isOpenWish).filter((wish) => wish.id !== again?.id
+      && (chosen.wishes === 'all' || wishKind(wish.value) === chosen.wishes));
+    const now = open.filter(({ value }) => !value.notYet);
+    const later = open.filter(({ value }) => value.notYet).sort((a, b) => a.value.lookAgain.localeCompare(b.value.lookAgain));
+    const groupOf = (title, entries) => (entries.length ? [heading(title, entries.length), rowList(entries.map(wishRow))] : []);
+    const ended = (key) => {
+      const entries = all.filter(({ value }) => value.endedAs === key).sort((a, b) => b.value.endedOn.localeCompare(a.value.endedOn));
+      return entries.length ? [fold(WISH_ENDS[key], entries.map((entry) => el('li', { className: 'item' },
+        openItem(noteHash(entry.id), entry.value.text, dayLabel(entry.value.endedOn, today)),
+        button('Undo', change('Back on your wishlist.', entry.id, REOPENED), { 'aria-label': `Undo: ${shortened(entry.value.text)}` }))))] : [];
+    };
+    if (!all.length) return [nothing('Nothing on your wishlist yet.')];
+    return [
+      ...(again ? [lookAgainCard(again)] : []),
+      switchOf('Show', WISH_VIEWS, chosen.wishes, (value) => {
+        chosen.wishes = value;
+        redraw();
+      }),
+      ...groupOf('Now', now),
+      ...(chosen.wishes === 'all' && now.length > 1 ? [picker(now)] : []),
+      ...groupOf('Not yet', later),
+      ...(open.length ? [] : [nothing('Nothing here yet.')]),
+      ...ended('came-true'), ...ended('let-go'),
+    ];
   };
+}
+
+function anyRow(entry, habits) {
+  if (!entry.linked && entry.trackerId !== JOURNAL.id) {
+    return noteRow(entry, redraw, { detail: detailOf(entry, { withKind: true, about: aboutText(entry.value.about, habits) }) });
+  }
+  const isJournal = entry.trackerId === JOURNAL.id;
+  let href = isJournal ? `#/tracker/${JOURNAL.id}` : trackerHash(entry.source);
+  if (entry.source === DECISION.id) href = '#/decisions';
+  const text = isJournal ? entryText(entry.value) : entry.value.text;
+  const detail = isJournal ? [JOURNAL.label, entry.value.question].filter(Boolean).join(', ') : entry.value.question;
+  const open = openItem(href, text, detail);
+  open.append(icon('right'));
+  return el('li', { className: 'item onward-row' }, open);
+}
+
+// Everything written anywhere, or what of it matches a search, a page at a time.
+function foundList() {
+  let limit = PAGE_SIZE;
+  return (entries, habits) => {
+    const older = button('Show older', () => {
+      limit += PAGE_SIZE;
+      redraw();
+    });
+    return [...byDay(entries.slice(0, limit), (entry) => anyRow(entry, habits)), ...(entries.length > limit ? [older] : [])];
+  };
+}
+
+function sourceFilter() {
+  let source = '';
+  const open = (entries) => {
+    const select = el('select', { 'aria-label': 'From' }, el('option', { value: '' }, 'Everything'),
+      ...sourcesIn(entries).map(([value, label]) => el('option', { value, defaultSelected: value === source }, label)));
+    select.onchange = () => {
+      source = select.value;
+      redraw();
+    };
+    filterSheet([el('section', { className: 'card form-group' }, el('h3', {}, 'Where it was written'),
+      el('label', { className: 'form-row' }, el('span', {}, 'From'), select))], () => {
+      source = '';
+      redraw();
+    });
+  };
+  return {
+    get source() {
+      return source;
+    },
+    button: (entries) => filterButton(Boolean(source), () => open(entries)),
+    line: () => (source ? [filteredLine(`Only ${SOURCE_LABELS.get(source)}`, () => {
+      source = '';
+      redraw();
+    })] : []),
+  };
+}
+
+function allView(setActions) {
+  const filter = sourceFilter();
+  const list = foundList();
+  return ({ everything, habits }) => {
+    setActions(filter.button(everything));
+    const entries = notesFrom(everything, filter.source, '');
+    return [...filter.line(), ...(entries.length ? list(entries, habits) : [nothing('No notes yet.')])];
+  };
+}
+
+function searchView(setActions) {
+  const filter = sourceFilter();
+  const list = foundList();
+  let data;
+  const found = el('div', {});
+  const input = el('input', { type: 'search', autocomplete: 'off', placeholder: 'Search notes', 'aria-label': 'Search notes', value: query });
+  const bar = el('label', { className: 'search-bar' }, icon('search'), input);
+  const keep = () => {
+    if (input.value.trim()) remember(SEARCHES_KEY, input.value.trim());
+  };
+
+  function recents() {
+    const searches = recentList(SEARCHES_KEY);
+    const notes = liveNotes(data.records);
+    const opened = openedLately().flatMap((id) => notes.find((entry) => entry.id === id) ?? []);
+    return [
+      ...(searches.length ? [el('div', { className: 'headed' }, el('h2', {}, 'Recent searches'), button('Clear', () => {
+        localStorage.removeItem(SEARCHES_KEY);
+        show();
+      })), rowList(searches.map((words) => {
+        const again = button(words, () => {
+          input.value = query = words;
+          show();
+        }, { className: 'open-item recent' });
+        again.prepend(icon('history'));
+        return el('li', { className: 'item' }, again);
+      }))] : []),
+      ...(opened.length ? [el('h2', {}, 'Opened lately'), rowList(opened.map((entry) =>
+        noteRow(entry, redraw, { detail: detailOf(entry, { withKind: true }) })))] : []),
+    ];
+  }
+
+  function show() {
+    const searching = Boolean(query.trim());
+    const entries = searching || filter.source ? notesFrom(data.everything, filter.source, query) : null;
+    let status = '';
+    if (searching) status = entries.length ? `${entries.length} ${entries.length === 1 ? 'entry matches' : 'entries match'}.` : 'No entries match.';
+    found.replaceChildren(...filter.line(),
+      ...(searching ? [el('p', { className: 'small-muted', role: 'status' }, status)] : []),
+      ...(entries ? list(entries, data.habits) : recents()));
+  }
+
+  input.oninput = () => {
+    query = input.value;
+    show();
+  };
+  input.onchange = keep;
+  found.addEventListener('click', (event) => {
+    if (event.target.closest('a')) keep();
+  });
+  return (loaded) => {
+    data = loaded;
+    setActions(bar, filter.button(data.everything));
+    show();
+    return [found];
+  };
+}
+
+function organizeView() {
+  let inNote = [];
+  let records = [];
+  const zones = {};
+  const make = button('Make the note', async () => {
+    const ids = [...zones.note.children].map((card) => card.dataset.card);
+    if (!ids.length || isRepeatTap('organize')) return;
+    const id = crypto.randomUUID();
+    const thoughts = looseThoughts(records);
+    const text = ids.map((thought) => thoughts.find((entry) => entry.id === thought)?.value.text).filter(Boolean).join('\n\n');
+    if (await act((current) => planOrganize(current, ids, { text }, localDate(), id), async () => {})) replaceHash(noteHash(id));
+  }, { className: 'main' });
+
+  const remembered = () => {
+    inNote = [...zones.note.children].map((card) => card.dataset.card);
+    make.disabled = !inNote.length;
+  };
+  const moveToOther = (card) => {
+    zones[card.parentElement === zones.note ? 'rest' : 'note'].append(card);
+    remembered();
+  };
+
+  function card({ id, value }) {
+    const handle = button('', null, { className: 'icon-button handle', 'aria-label': `Move: ${shortened(value.text)}` });
+    handle.append(icon('handle'));
+    const node = el('li', { className: 'drag-card', 'data-card': id }, el('span', { className: 'clamp' }, value.text), handle);
+    handle.addEventListener('keydown', (event) => {
+      const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const other = step < 0 ? node.previousElementSibling : node.nextElementSibling;
+      if (other) other[step < 0 ? 'before' : 'after'](node);
+      else if ((step < 0) === (node.parentElement === zones.rest)) zones[step < 0 ? 'note' : 'rest'][step < 0 ? 'append' : 'prepend'](node);
+      handle.focus();
+      remembered();
+    });
+    let moved = false;
+    handle.onclick = () => {
+      if (!moved) moveToOther(node);
+      handle.focus();
+    };
+    // ponytail: the page doesn't scroll by itself while dragging near its edge. Add that if the list grows past one screen.
+    node.addEventListener('pointerdown', (event) => {
+      const onHandle = event.target.closest('.handle');
+      // By the handle on a phone, so that the page can still be scrolled.
+      if (event.button || (event.pointerType !== 'mouse' && !onHandle)) return;
+      let from = event.clientY;
+      moved = false;
+      const move = ({ pointerId, clientY }) => {
+        if (pointerId !== event.pointerId || (!moved && Math.abs(clientY - from) < DRAG_STARTS_PX)) return;
+        moved = true;
+        node.classList.add('dragging');
+        const zone = clientY < zones.rest.previousElementSibling.getBoundingClientRect().bottom ? zones.note : zones.rest;
+        const next = [...zone.children].find((other) => {
+          const { top, height } = other.getBoundingClientRect();
+          return other !== node && clientY < top + height / 2;
+        }) ?? null;
+        if (node.parentElement !== zone || node.nextElementSibling !== next) {
+          node.style.transform = '';
+          const before = node.getBoundingClientRect().top;
+          zone.insertBefore(node, next);
+          from += node.getBoundingClientRect().top - before;
+          remembered();
+        }
+        node.style.transform = `translateY(${clientY - from}px)`;
+      };
+      const end = ({ pointerId, type, target }) => {
+        if (pointerId !== event.pointerId) return;
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', end);
+        removeEventListener('pointercancel', end);
+        node.classList.remove('dragging');
+        node.style.transform = '';
+        // A tap on the words moves it too; the handle has its own click.
+        if (!moved && type === 'pointerup' && !onHandle && node.contains(target)) moveToOther(node);
+      };
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', end);
+      addEventListener('pointercancel', end);
+    });
+    // A tap on a touch screen moves it without dragging.
+    node.addEventListener('click', (event) => {
+      if (event.pointerType !== 'mouse' && !event.target.closest('.handle')) moveToOther(node);
+    });
+    return node;
+  }
+
+  return (data) => {
+    records = data.records;
+    const thoughts = looseThoughts(records);
+    const taken = inNote.flatMap((id) => thoughts.find((entry) => entry.id === id) ?? []);
+    zones.note = el('ol', { className: 'zone', 'data-zone': 'note', 'data-empty': 'Drag thoughts here', 'aria-label': 'The note' }, ...taken.map(card));
+    zones.rest = el('ol', { className: 'zone', 'data-zone': 'rest', 'data-empty': thoughts.length ? 'All of them are in the note' : 'No thoughts to sort.', 'aria-label': 'Thoughts' },
+      ...thoughts.filter((entry) => !taken.includes(entry)).map(card));
+    make.disabled = !taken.length;
+    return [
+      muted('Drag thoughts into the note and put them in order. Tapping one also moves it.'),
+      el('h2', {}, 'The note'), zones.note, el('h2', {}, 'Thoughts'), zones.rest,
+      el('div', { className: 'actions' }, make),
+    ];
+  };
+}
+
+const VIEWS = {
+  [HASHES.thoughts]: thoughtsView,
+  [HASHES.todos]: todosView,
+  [HASHES.kept]: notebookView,
+  [HASHES.wishlist]: wishlistView,
+  [HASHES.all]: allView,
+  [HASHES.search]: searchView,
+  [HASHES.organize]: organizeView,
+};
+const PLAIN_TITLES = { [HASHES.search]: 'Search notes', [HASHES.organize]: 'Organize' };
+
+// Tap the title and then a name, or press, slide to a name and let go.
+function titleSwitch(current, records) {
+  const view = SWITCHED.find(({ hash }) => hash === current);
+  const opener = button(view.name, null, { className: 'title-switch', 'aria-haspopup': 'menu', 'data-page': current });
+  opener.append(icon('down'));
+  const open = () => openMenu(opener, {
+    label: 'Notes pages',
+    isChoice: true,
+    groups: [SWITCHED.map(({ hash, name, symbol, count }) => ({
+      name, symbol, count: count?.(records), isChosen: hash === current, run: () => hash !== current && replaceHash(hash),
+    }))],
+  });
+  opener.addEventListener('pointerdown', (event) => {
+    if (event.button) return;
+    event.preventDefault();
+    opener.releasePointerCapture?.(event.pointerId);
+    open();
+    let slid = false;
+    const move = ({ clientX, clientY }) => {
+      slid ||= Math.hypot(clientX - event.clientX, clientY - event.clientY) > SLIDE_STARTS_PX;
+    };
+    const end = ({ clientX, clientY, type }) => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      if (slid && type === 'pointerup') document.elementFromPoint(clientX, clientY)?.closest('.menu button')?.click();
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+  });
+  // detail is 0 for the keyboard and screen readers, which no pointer press precedes.
+  opener.onclick = (event) => {
+    if (!event.detail) open();
+  };
+  return opener;
+}
+
+async function load() {
+  const settings = await getSettings();
+  const ofHabits = await habitRecords();
+  const habits = habitList(ofHabits, settings);
+  const records = [...await entriesOfTrackers(NOTE_SOURCES), ...ofHabits];
+  showNotebooks(records);
+  const everything = allNotes(records, {
+    habits,
+    today: localDate(),
+    isShown: (source) => isOn(TRACKERS.find(({ id }) => id === source), settings),
+  });
+  return { records, habits, everything };
+}
+
+// The focused control is found again in the redrawn page by its row and its name.
+function redrawKeepingPlace(host, nodes) {
+  const active = host.contains(document.activeElement) ? document.activeElement : null;
+  const nameOf = (node) => node.getAttribute('aria-label') ?? node.textContent;
+  const rows = [...host.querySelectorAll('li')];
+  const index = active ? rows.indexOf(active.closest('li')) : -1;
+  const name = active && nameOf(active);
+  const openFolds = [...host.querySelectorAll('details[open]')].map(({ dataset }) => dataset.fold);
+  host.replaceChildren(...nodes);
+  for (const details of host.querySelectorAll('details')) details.open = openFolds.includes(details.dataset.fold);
+  if (!active || host.contains(active)) return;
+  const same = [...host.querySelectorAll('button, a, select')].find((node) => nameOf(node) === name);
+  const target = same ?? host.querySelectorAll('li')[Math.max(0, index)]?.querySelector('button, a') ?? byId('notes-title');
+  target.focus({ preventScroll: true });
 }
 
 export function showNotesPage() {
-  const makeView = VIEWS[location.hash];
+  const hash = location.hash;
+  const add = ADDS[hash];
+  if (add) setPageAdd(add[0], () => { location.hash = `#/notes/new/${add[1]}`; });
+  const main = byId('notes');
+  main.dataset.view = hash === HASHES.search || hash === HASHES.organize ? hash.slice(HASHES.thoughts.length + 1) : 'list';
+  main.classList.remove('writing');
   return enqueue(async () => {
     const host = byId('notes-content');
+    const actions = byId('notes-actions');
     host.replaceChildren();
+    actions.replaceChildren();
     await loadRowDetails();
-    const page = notesPage(makeView);
-    await page.refresh();
-    host.replaceChildren(page.element);
-    refreshNotes = page.refresh;
-  }, LOAD_FAILED);
-}
-
-export function startCapture() {
-  const dialog = byId('capture');
-  const form = byId('capture-form');
-  const text = byId('capture-text');
-  const problem = byId('capture-problem');
-  const open = byId('capture-open');
-  let saving = false;
-
-  open.onclick = () => {
-    if (pageAdd.run) return pageAdd.run();
-    say('');
-    problem.textContent = '';
-    dialog.showModal();
-    text.focus();
-  };
-  byId('capture-close').onclick = () => dialog.close();
-  dialog.onclose = () => open.focus();
-
-  // The message line sits behind the modal dialog, so problems are shown inside it.
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (saving) return;
-    saving = true;
-    const sent = text.value;
-    await enqueue(async () => {
-      try {
-        const error = await change(() => planAddNote({ text: sent }, localDate(), crypto.randomUUID()));
-        problem.textContent = error ?? '';
-        if (error) return;
-      } catch (error) {
-        console.error(error);
-        problem.textContent = SAVE_FAILED;
-        return;
+    const own = [];
+    const setActions = (...nodes) => {
+      own.splice(0, own.length, ...nodes);
+    };
+    const render = VIEWS[hash](setActions);
+    const search = hash === HASHES.organize || hash === HASHES.search ? null
+      : iconButton('search', 'Search notes', () => {
+        query = '';
+        location.hash = HASHES.search;
+      });
+    const draw = async () => {
+      const data = await load();
+      const nodes = render(data);
+      const title = byId('notes-title');
+      if (PLAIN_TITLES[hash]) title.textContent = PLAIN_TITLES[hash];
+      else {
+        const shown = title.firstElementChild;
+        // The button in use stays, so that focus is not lost when the page is drawn again.
+        if (shown?.dataset.page !== hash || shown !== document.activeElement) title.replaceChildren(titleSwitch(hash, data.records));
       }
-      if (text.value === sent) text.value = '';
-      dialog.close();
-      say('Saved to Thoughts.');
-      if (!byId('notes').hidden) await refreshNotes();
-    }, LOAD_FAILED);
-    saving = false;
-  };
+      const wanted = [...own, ...(search ? [search] : [])];
+      // The search field stays as it is while its filter button changes.
+      if (wanted.some((node, index) => actions.children[index] !== node)) {
+        const typing = document.activeElement;
+        actions.replaceChildren(...wanted);
+        if (actions.contains(typing)) typing.focus();
+      }
+      redrawKeepingPlace(host, nodes);
+    };
+    redrawPage = () => enqueue(draw, LOAD_FAILED);
+    await draw();
+    if (hash === HASHES.search && !query) actions.querySelector('input').focus();
+  }, LOAD_FAILED);
 }
