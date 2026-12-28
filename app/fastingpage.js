@@ -261,6 +261,7 @@ function historyView(refresh) {
         name: nearDay(date, today),
         detail: entry ? timeRange(entry.value, today) : 'Not timed',
         value: entry ? lengthText(fastedMinutes(entry.value)) : 'Fasted',
+        was: entry?.was && lengthText(fastedMinutes(entry.was)),
         onOpen: () => (entry ? fastSheet({ records, refresh, entry }) : untimedSheet({ records, refresh, date })),
       }));
       const running = startedAt && entryRows([{

@@ -104,11 +104,11 @@ test('damaged or newer measurements are refused', () => {
   }
 });
 
-test('Weight and Training both open Measurements', async () => {
+test('Measurements opens from Weight only', async () => {
   globalThis.ResizeObserver = class {};
   globalThis.localStorage = { getItem: () => null };
   globalThis.document = { getElementById: () => ({}), addEventListener() {} };
   const { trackerPageFor } = await import('../app/trackerpage.js');
   assert.equal(trackerPageFor('#/tracker/weight/measurements').nav, 'weight');
-  assert.equal(trackerPageFor('#/tracker/training/measurements').nav, 'training');
+  assert.equal(trackerPageFor('#/tracker/training/measurements'), undefined);
 });

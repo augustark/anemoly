@@ -75,6 +75,7 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 export const isId = (value) => typeof value === 'string' && value !== '';
 const isIdList = (value) => Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every(isId);
 const isDay = (value) => typeof value === 'string' && DATE.test(value) && shiftDay(value, 0) === value;
+const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const isTimestamp = (value) => typeof value === 'string' && TIMESTAMP.test(value) && !Number.isNaN(Date.parse(value));
 const isNumberFor = (value, rules) => typeof value === 'number' && !numberError(value, rules);
 
@@ -103,8 +104,9 @@ function readSet(set, kind) {
   ensure(isNumberFor(set[field], rules));
   ensure(set.weight === undefined || isNumberFor(set.weight, WEIGHT_RULES));
   ensure(set.unit === undefined || (set.weight !== undefined && WEIGHT_UNITS.includes(set.unit)));
-  const { weight, unit } = set;
-  return { ...(weight !== undefined && { weight }), [field]: set[field], ...(unit !== undefined && { unit }) };
+  ensure(set.at === undefined || isTimestamp(set.at));
+  const { weight, unit, at } = set;
+  return { ...(weight !== undefined && { weight }), [field]: set[field], ...(unit !== undefined && { unit }), ...(at !== undefined && { at }) };
 }
 
 function readPlanned(planned, kind) {
@@ -296,7 +298,8 @@ const valueReaders = {
   },
   workout(value) {
     ensure(isObject(value));
-    const { startedAt, finishedAt, planName, program, exercises } = value;
+    const { startedAt, finishedAt, planName, program, exercises, note } = value;
+    ensure(note === undefined || isTrimmed(note, DAY_NOTE_LIMIT));
     ensure(isTimestamp(startedAt) && (finishedAt === undefined || isTimestamp(finishedAt)));
     ensure(planName === undefined || isPlanName(planName));
     return {
@@ -305,6 +308,7 @@ const valueReaders = {
       ...(planName !== undefined && { planName }),
       ...(program !== undefined && { program: readTurn(program) }),
       exercises: readUnique(exercises, readPerformed),
+      ...(note !== undefined && { note }),
     };
   },
   plan(value) {
@@ -512,7 +516,7 @@ const valueReaders = {
   },
 };
 
-function readEntry({ id, trackerId, date, value, editedAt, deleted }) {
+function readEntry({ id, trackerId, date, value, editedAt, deleted, ...extras }) {
   ensure(isId(id) && isId(trackerId));
   const tracker = entryTrackers.get(trackerId);
   ensure(tracker, TOO_NEW);
@@ -524,7 +528,15 @@ function readEntry({ id, trackerId, date, value, editedAt, deleted }) {
     ensure(deleted === true && value === null);
     return { id, trackerId, date, value, editedAt, deleted };
   }
-  return { id, trackerId, date, value: valueReaders[tracker.type](value, tracker, { id, date }), editedAt };
+  const read = (saved) => valueReaders[tracker.type](saved, tracker, { id, date });
+  return { id, trackerId, date, value: read(value), editedAt, ...readExtras(extras, read) };
+}
+
+// Beside the value: what it was before the first correction, and the time and note of a reading.
+function readExtras({ was, time, note }, read) {
+  ensure(time === undefined || CLOCK_TIME.test(time));
+  ensure(note === undefined || isTrimmed(note, DAY_NOTE_LIMIT));
+  return { ...(was !== undefined && { was: read(was) }), ...(time !== undefined && { time }), ...(note !== undefined && { note }) };
 }
 
 function readSetting({ id, on, name, editedAt }) {

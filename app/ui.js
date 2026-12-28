@@ -133,6 +133,11 @@ export async function saveChange(write, refresh) {
   return Boolean(saved) && !problem;
 }
 
+// A write for saveChange and saveWithUndo: what was written is not a problem to show.
+export const saving = (trackerId, plan) => async () => {
+  await changeTracker(trackerId, plan);
+};
+
 // Saves, then offers to put every record the write touched back as it was. load reads the records it can touch,
 // and also undoes what was kept outside them, such as a timer's start.
 export async function saveWithUndo(message, write, load, refresh, also) {
@@ -270,4 +275,14 @@ export function twoStep({ action, trigger, question, confirm, run, ...properties
   }, properties);
   host.append(ask);
   return host;
+}
+
+// What the + button adds on the page shown. Without it, + captures a thought.
+export const pageAdd = { run: null };
+
+export function setPageAdd(label, run) {
+  pageAdd.run = run ?? null;
+  const control = byId('capture-open');
+  control.setAttribute('aria-label', label ?? 'Capture a note');
+  control.querySelector('.wide-only').textContent = run ? 'Add' : 'Capture';
 }

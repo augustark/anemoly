@@ -1,4 +1,5 @@
 import { WORKOUT } from './workout.js';
+import { withWas } from './trackers.js';
 
 export const UNITS = { id: 'units', label: 'Units', type: 'units', multiple: true };
 export const WEIGHT_UNITS = ['kg', 'lb'];
@@ -86,13 +87,22 @@ export const planCurrency = (records, currency, today) =>
   (currencyOf(records) === currency ? [] : planPreference(records, { currency }, today));
 
 // `from` is the day of the reading being edited; without `value` its saved weight moves unchanged.
-export function planSaveWeight(records, { date, value, from }) {
+// `replace` writes over a weight already on the day.
+export function planSaveWeight(records, { date, value, from, time, note, replace }) {
   const live = new Map(records.filter(({ deleted }) => !deleted).map((record) => [record.date, record]));
-  if (date !== from && live.has(date)) return { clash: true, writes: [] };
+  const target = live.get(date);
+  if (date !== from && target && !replace) return { clash: true, writes: [] };
   const original = live.get(from);
+  const overwritten = target ?? original;
   const saved = value ?? original?.value;
-  if (saved === undefined || (date === from && value === undefined)) return { writes: [] };
-  const reading = { id: `${date}/${WEIGHT_ID}`, trackerId: WEIGHT_ID, date, value: saved };
+  const isUnchanged = date === from && value === undefined
+    && (time ?? original?.time) === original?.time && (note ?? original?.note ?? '') === (original?.note ?? '');
+  if (saved === undefined || isUnchanged) return { writes: [] };
+  const details = { time: time ?? original?.time, note: note ?? original?.note };
+  const reading = withWas(overwritten, {
+    id: `${date}/${WEIGHT_ID}`, trackerId: WEIGHT_ID, date, value: saved,
+    ...(details.time && { time: details.time }), ...(details.note && { note: details.note }),
+  });
   const moved = original && date !== from ? [{ ...original, value: null, deleted: true }] : [];
   return { writes: [reading, ...moved] };
 }

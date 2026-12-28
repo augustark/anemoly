@@ -212,3 +212,13 @@ test('invalid sleep alarms are refused', () => {
   for (const value of invalid) rejects(file([alarm(value)]), DAMAGED);
   rejects(file([reading('sleep-alarm', { time: '06:40', on: true })]), DAMAGED);
 });
+
+test('a corrected weight keeps its first value, time and note, and a bad one is refused', () => {
+  const entry = {
+    id: '2026-12-01/weight', trackerId: 'weight', date: '2026-12-01', value: { amount: 70, unit: 'kg' },
+    was: { amount: 72, unit: 'kg' }, time: '07:05', note: 'After a run', editedAt: '2026-12-01T07:05:00.000Z',
+  };
+  const read = (saved) => parseBackup(JSON.stringify(buildBackup({ entries: [saved], settings: [] })));
+  assert.deepEqual(read(entry).entries, [entry]);
+  for (const bad of [{ was: 'x' }, { time: '7 am' }, { note: '' }]) assert.ok(read({ ...entry, ...bad }).error);
+});

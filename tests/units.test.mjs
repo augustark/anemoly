@@ -159,3 +159,12 @@ test('restoring keeps the earliest first unit, whichever record is newer', () =>
   const other = { id: 'x', date: '2026-01-01', value: 1 };
   assert.equal(restoredUnits(other, other, other), other);
 });
+
+test('a corrected weight remembers the first value, and undoing nothing keeps none', () => {
+  const [first] = planSaveWeight([], { date: '2026-12-01', value: 70 }).writes;
+  assert.equal(first.was, undefined);
+  const [second] = planSaveWeight([first], { date: '2026-12-01', from: '2026-12-01', value: 71 }).writes;
+  const [third] = planSaveWeight([second], { date: '2026-12-01', from: '2026-12-01', value: 72, note: 'n' }).writes;
+  assert.deepEqual([second.was, third.was, third.note], [70, 70, 'n']);
+  assert.equal(planSaveWeight([first], { date: '2026-12-01', value: 69, replace: true }).writes[0].was, 70);
+});

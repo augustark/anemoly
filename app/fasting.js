@@ -1,4 +1,4 @@
-import { TRACKERS, localDate, shiftDay, dateLabel } from './trackers.js';
+import { TRACKERS, localDate, withWas, shiftDay, dateLabel } from './trackers.js';
 import { addMonths, monthStart } from './due.js';
 import { median } from './charts.js';
 import { startOfWeek } from './workout.js';
@@ -78,7 +78,7 @@ export function planSaveFast(records, fast, { id, newId, now = Date.now() }) {
   const leftEmpty = previous && previous.date !== date && !hasTimedFast(others, previous.date);
   return {
     writes: [
-      { id: id ?? newId, trackerId: FAST_TIMES.id, date, value: fast },
+      withWas(previous, { id: id ?? newId, trackerId: FAST_TIMES.id, date, value: fast }),
       ...readingAdded(records, date),
       ...(leftEmpty ? readingRemoved(records, previous.date) : []),
     ],

@@ -1,9 +1,11 @@
 import {
   PROGRAM, PROGRAM_NAME_LIMIT, PROGRAM_PLAN_LIMIT, PROGRAM_WEEKS_RULES, plansOf, programsOf, runningProgram,
   nextInProgram, weekText, weekdaysText, programProblem, planSaveProgram, planStartProgram, planStopProgram,
-  planRemoveProgram,
+  planRemoveProgram, comingWorkouts, weekdayOf, WEEKDAYS, KINDS, prefill, lastSets,
 } from './workout.js';
-import { localDate, parseNumber } from './trackers.js';
+import { localDate, parseNumber, shiftDay, dayLabel } from './trackers.js';
+import { entryRows, small, icon } from './trackerparts.js';
+import { weightUnit } from './units.js';
 import { el, button, field, say, reconcile, isRepeatTap, twoStep, note } from './ui.js';
 import { change } from './workoutactions.js';
 import { plansSection, orderedRows, dayPicker, textInput } from './planspage.js';
@@ -224,14 +226,85 @@ function programSection(refresh) {
   };
 }
 
+const NEXT_SHOWN = 3;
+const NEXT_DAYS = 28;
+
+const sizeOf = ({ exercises }) => {
+  const sets = exercises.reduce((total, exercise) => total + exercise.sets, 0);
+  return `${exercises.length} ${exercises.length === 1 ? 'exercise' : 'exercises'}, ${sets} ${sets === 1 ? 'set' : 'sets'}`;
+};
+
+// What a plan asks of one exercise, with the weight last used.
+function targetRow(records, { exerciseId, name, kind, sets, target }) {
+  const { field: countField } = KINDS[kind];
+  const weight = prefill(lastSets(records, exerciseId), [], target, countField)?.weight;
+  const asked = target === undefined ? `${sets} sets` : `${sets} × ${target}${kind === 'time' ? ' s' : ''}`;
+  return { key: exerciseId, name, value: weight === undefined ? asked : `${asked}, ${weight} ${weightUnit(records)}` };
+}
+
+// The running program: what comes next, then its workouts.
+function running(records) {
+  const program = runningProgram(records);
+  if (!program) return [];
+  const today = localDate();
+  const plans = new Map(plansOf(records).map((plan) => [plan.id, plan]));
+  const [week, of] = [weekText(program, today), program.value.startedAt];
+  const coming = comingWorkouts(records, today, shiftDay(today, NEXT_DAYS))
+    .flatMap(({ date, plans: own }) => own.filter(({ id }) => program.value.planIds.includes(id)).map((plan) => ({ date, plan })))
+    .slice(0, NEXT_SHOWN);
+  const own = program.value.planIds.flatMap((id) => (plans.has(id) ? [plans.get(id)] : []));
+  return [
+    el('p', { className: 'reading' }, program.value.name),
+    el('p', { className: 'muted' }, week),
+    el('p', { className: 'muted' }, `Since ${dayLabel(localDate(new Date(of)), today)}`),
+    el('div', { className: 'headed' }, el('h2', {}, 'Next'),
+      el('span', { className: 'muted small' }, weekdaysText(program.value.days))),
+    el('ul', { className: 'dated' }, ...coming.map(({ date, plan }, index) => el('li', {},
+      el('span', { className: index ? 'tile' : 'tile next' },
+        el('strong', {}, String(Number(date.slice(8)))), WEEKDAYS[weekdayOf(date)]),
+      el('span', {}, el('strong', {}, plan.value.name), small(sizeOf(plan.value)))))),
+    el('div', { className: 'headed' }, el('h2', {}, 'The program'),
+      el('span', { className: 'muted small' }, `${own.length} ${own.length === 1 ? 'workout' : 'workouts'}, in turn`)),
+    ...own.map(({ value }, index) => el('details', { className: 'next-fold', open: !index },
+      el('summary', {}, el('span', {}, el('strong', {}, value.name), small(sizeOf(value))), icon('down', 'icon muted')),
+      entryRows(value.exercises.map((exercise) => targetRow(records, exercise))))),
+  ];
+}
+
 export function programView(refresh) {
   const program = programSection(refresh);
   const plans = plansSection(refresh);
+  const current = el('div', {});
+  const manage = el('div', { hidden: true }, program.element, plans.element);
+  const open = () => {
+    manage.hidden = false;
+    edit.setAttribute('aria-expanded', 'true');
+  };
+  const edit = button('Edit program', () => {
+    if (!manage.hidden) {
+      manage.hidden = true;
+      return edit.setAttribute('aria-expanded', 'false');
+    }
+    open();
+    manage.querySelector('h2').focus();
+  }, { 'aria-expanded': 'false' });
+  const create = button('New program', () => {
+    open();
+    const fold = program.element.querySelector(':scope > details');
+    fold.open = true;
+    (fold.hidden ? plans.element.querySelector('summary') : fold.querySelector('input')).focus();
+  });
+  const buttons = el('div', { className: 'actions' }, edit, create);
   return {
-    element: el('div', {}, program.element, plans.element),
+    element: el('div', {}, current, buttons, manage),
     show(records) {
       program.show(records);
       plans.show(records);
+      const nodes = running(records);
+      current.replaceChildren(...nodes);
+      // Without a running program there is nothing to show above, so the editing is the page.
+      buttons.hidden = !nodes.length;
+      if (!nodes.length) manage.hidden = false;
     },
   };
 }

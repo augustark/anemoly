@@ -140,3 +140,10 @@ export function toggleOption(selected = [], option, options) {
   const next = options.filter((candidate) => selected.includes(candidate) !== (candidate === option));
   return next.length ? next : null;
 }
+
+// A changed value keeps what it was before the first change, so History can say it was corrected.
+export function withWas(previous, record) {
+  if (!previous || previous.deleted) return record;
+  const was = previous.was ?? previous.value;
+  return JSON.stringify(was) === JSON.stringify(record.value) ? record : { ...record, was };
+}

@@ -1,13 +1,17 @@
 // The parts every tracker page is built from. Sleep's History and Patterns set their layout.
 import { localDate, shiftDay, dayLabel, dateLabel } from './trackers.js';
-import { dayAndMonth, monthName } from './due.js';
+import { addMonths, daysUntil, dayAndMonth, monthName, monthStart } from './due.js';
+import { niceTicks } from './charts.js';
+import { usualBands, averageRuns } from './daily.js';
 import { WEEKDAYS, weekOrder, weekdayOf, startOfWeek } from './workout.js';
 import { lengthText, clockTime } from './sleep.js';
 import { sleepDays } from './facts.js';
-import { findingSources, findingsAbout, CAVEAT } from './findings.js';
+import { findingSources, findingsAbout, aboutIds, CAVEAT } from './findings.js';
+import { planAddNote, NOTE_TEXT_LIMIT } from './notes.js';
+import { act } from './noterow.js';
 import { entriesWithHabits } from './habitactions.js';
 import { getSettings } from './store.js';
-import { el, button, note, withUnits } from './ui.js';
+import { el, button, note, withUnits, field, say } from './ui.js';
 import { openSheet } from './sheet.js';
 import { dateSheet, timeSheet, timeText } from './pickers.js';
 
@@ -53,14 +57,26 @@ export const latestReading = (label, value, ...lines) => [
   ...lines.filter(Boolean).map((line) => el('p', { className: 'muted' }, line)),
 ];
 
-// items: { key, name, detail?, value, onOpen?, label? }. The whole row opens it.
+// "Edited" until it is tapped, then what it was before the first correction.
+export function wasChip(was) {
+  const text = el('span', {}, 'Edited');
+  const chip = button('', () => {
+    const shown = chip.getAttribute('aria-pressed') !== 'true';
+    chip.setAttribute('aria-pressed', String(shown));
+    text.textContent = shown ? `was ${was}` : 'Edited';
+  }, { className: 'was', 'aria-pressed': 'false' });
+  chip.append(icon('history'), text);
+  return chip;
+}
+
+// items: { key, name, detail?, note?, value, was?, onOpen?, label? }. The whole row opens it.
 export function entryRows(items) {
-  return el('ul', { className: 'entry-rows' }, ...items.map(({ key, name, detail, value, onOpen, label }) => el('li', {},
+  return el('ul', { className: 'entry-rows' }, ...items.map(({ key, name, detail, note: remark, value, was, onOpen, label }) => el('li', {},
     el('div', { className: 'what' },
       onOpen ? button(name, onOpen, { className: 'open-row', 'data-key': key ?? name, ...(label && { 'aria-label': label }) })
         : el('span', {}, name),
-      ...(detail ? [el('span', { className: 'detail' }, detail)] : [])),
-    el('strong', { className: 'value' }, ...withUnits(value)))));
+      ...[detail, remark].filter(Boolean).map((line) => el('span', { className: 'detail' }, line))),
+    el('span', { className: 'reading-value' }, el('strong', { className: 'value' }, ...withUnits(value)), ...(was ? [wasChip(was)] : [])))));
 }
 
 const weekName = (start, today) => {
@@ -94,7 +110,7 @@ export function weeklyCycle({ statement, values, words, peak, caption }) {
 export const weekdayName = (day) => FULL_WEEKDAYS[day];
 
 // stateOn(date) is true, false or 'running'.
-export function fourWeeks(today, stateOn, { label, caption }) {
+export function fourWeeks(today, stateOn, { label, caption, side = '' }) {
   const first = shiftDay(startOfWeek(today), -7 * (WEEKS_SHOWN - 1));
   const rows = Array.from({ length: WEEKS_SHOWN }, (_, week) => {
     const start = shiftDay(first, 7 * week);
@@ -108,7 +124,8 @@ export function fourWeeks(today, stateOn, { label, caption }) {
     return [el('span', {}, dayAndMonth(start)), ...cells];
   });
   const count = rows.flat().filter((node) => node.classList.contains('yes')).length;
-  return section('Last 4 weeks',
+  return el('section', {},
+    el('div', { className: 'headed' }, el('h2', {}, 'Last 4 weeks'), el('span', { className: 'muted small' }, side)),
     el('div', { className: 'day-grid', role: 'img', 'aria-label': `${label}: ${count} of the last ${WEEKS_SHOWN} weeks' days` },
       el('span', {}), ...weekOrder().map((day) => el('b', {}, WEEKDAYS[day][0])), ...rows.flat()),
     small(caption));
@@ -130,6 +147,64 @@ export function usualRuler({ from = 0, to, low, high, now, ticks, past = [], pas
     ...(past.length
       ? [el('div', { className: 'past-marks', 'aria-hidden': 'true' }, ...past.map((value) => el('i', { style: `left: ${at(value)}` }))), small(pastName)]
       : []));
+}
+
+// ---------------------------------------------------------------- Dots
+
+const PLOT = { left: 34, right: 343, top: 8, bottom: 152, width: 343, height: 176 };
+const LONGEST_WITH_DAY_LABELS = 100;
+
+// points and each of lines are { date, value }, bands { from, to, low, high }. isRing marks a point as outside usual.
+export function dotPlot({ label, points, from, to, lines = [], bands = [], isRing = () => false, integer = false }) {
+  const values = [...points, ...lines.flat()].map(({ value }) => value)
+    .concat(bands.flatMap(({ low, high }) => [low, high]));
+  const ticks = niceTicks(Math.min(...values), Math.max(...values), { integer });
+  const [lowest, highest] = [ticks[0], ticks.at(-1)];
+  const length = Math.max(1, daysUntil(to, from));
+  const x = (date) => PLOT.left + 6 + (daysUntil(date, from) / length) * (PLOT.right - PLOT.left - 14);
+  const y = (value) => PLOT.bottom - ((value - lowest) / (highest - lowest)) * (PLOT.bottom - PLOT.top);
+  const at = (date, value) => `${x(date)} ${y(value)}`;
+  const axisLabel = (date, anchor, text) => svg('text', { x: x(date), y: PLOT.height - 4, 'text-anchor': anchor }, text);
+  const every = length > 200 ? 3 : 1;
+  const monthStarts = [];
+  for (let date = addMonths(monthStart(from), 1); date < to; date = addMonths(date, every)) monthStarts.push(date);
+  const dates = length > LONGEST_WITH_DAY_LABELS
+    ? monthStarts.filter((date) => daysUntil(to, date) > length * 0.04).map((date) => axisLabel(date, 'middle', monthWord(date).slice(0, 3)))
+    : [axisLabel(from, 'start', dayAndMonth(from)), axisLabel(to, 'end', to === localDate() ? 'Today' : dayAndMonth(to))];
+  return svg('svg', { class: 'dot-plot', viewBox: `0 0 ${PLOT.width} ${PLOT.height}`, role: 'img', 'aria-label': label },
+    ...ticks.flatMap((tick) => [
+      svg('path', { d: `M${PLOT.left} ${y(tick)}H${PLOT.right}`, class: 'rule' }),
+      svg('text', { x: 0, y: y(tick) + 4 }, tick.toLocaleString('en-US'))]),
+    ...bands.flatMap((band) => {
+      const box = { x: x(band.from), width: x(band.to) - x(band.from) };
+      return [
+        svg('rect', { ...box, y: y(band.high), height: y(band.low) - y(band.high), class: 'band' }),
+        svg('path', { d: `M${at(band.from, band.high)}H${x(band.to)}M${at(band.from, band.low)}H${x(band.to)}`, class: 'band-edge' })];
+    }),
+    ...points.map(({ date, value }, index) => svg('circle', {
+      cx: x(date), cy: y(value), r: index === points.length - 1 ? 5 : 3, class: isRing(date, value) ? 'dot ring' : 'dot',
+    })),
+    ...lines.map((run) => svg('polyline', { points: run.map(({ date, value }) => `${x(date)},${y(value)}`).join(' '), class: 'trend' })),
+    ...dates);
+}
+
+// Weights (a Map of date to number) as dots, with the 7-day average line and the usual range behind.
+// With `usual` one range covers the chart; without it each week has the range of the 4 weeks before,
+// and only today has a dot: months of daily dots hide the line.
+export function weightPlot(readings, today, days, unit, usual) {
+  const from = shiftDay(today, 1 - days);
+  const points = [...readings].filter(([date]) => date >= from && date <= today).map(([date, value]) => ({ date, value }));
+  if (!points.length) return note('No weights in this range.');
+  const bands = usual === undefined ? usualBands(readings, from, today) : [usual].filter(Boolean).map((range) => ({ from, to: today, ...range }));
+  const ring = (date, value) => {
+    const band = bands.find((own) => date >= own.from && date <= own.to);
+    return Boolean(band) && (value < band.low || value > band.high);
+  };
+  return dotPlot({
+    label: `Weight in ${unit} over the last ${days} days, from ${points[0].value} to ${points.at(-1).value}`,
+    points: usual === undefined ? points.filter(({ date }) => date === today) : points,
+    from, to: today, bands, isRing: ring, lines: averageRuns(readings, from, today),
+  });
 }
 
 // ---------------------------------------------------------------- Findings
@@ -181,11 +256,30 @@ const comparisonBars = ({ rows, from, to }) => el('ul', { className: 'comparison
   el('li', {}, el('span', { className: 'pair-line' }, el('span', {}, name), el('strong', { className: 'value' }, ...withUnits(text))),
     el('span', { className: 'line', 'aria-hidden': 'true' }, el('i', { style: `left: ${percent((value - from) / (to - from || 1))}` })))));
 
+function findingNote({ key, sentence }) {
+  const text = el('textarea', { rows: 3, maxLength: NOTE_TEXT_LIMIT });
+  const dialog = openSheet({
+    title: 'Add a note',
+    content: [el('p', { className: 'muted' }, sentence), field('Text', text)],
+    actions: [mainButton('Add', async () => {
+      const notes = document.querySelector('main:not([hidden]) [data-about-notes]');
+      const note = { text: text.value, kind: 'note', about: aboutIds(key.split(' ')) };
+      const saved = await act(() => planAddNote(note, localDate(), crypto.randomUUID()),
+        () => notes?.dispatchEvent(new Event('note-added')));
+      if (!saved) return;
+      dialog.close();
+      say('Saved to Notes.');
+    }), button('Close', () => dialog.close())],
+  });
+  text.focus();
+}
+
 const findingCard = (finding) => el('div', { className: 'card finding' },
   el('p', {}, el('strong', {}, finding.sentence)),
   comparisonBars(finding),
   small(`Compared over ${finding.counts}.`),
-  small(CAVEAT));
+  small(CAVEAT),
+  button('Add a note', () => findingNote(finding), { 'aria-label': `Add a note about: ${finding.sentence}` }));
 
 export function findingsSection(ids, name) {
   const body = el('div', {}, el('p', { className: 'muted', role: 'status' }, 'Looking for findings...'));

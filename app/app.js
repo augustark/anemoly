@@ -1,5 +1,5 @@
 import { onUpgradeBlocked } from './store.js';
-import { byId, say, replaceHash } from './ui.js';
+import { byId, say, replaceHash, setPageAdd } from './ui.js';
 import { startDropdowns } from './menu.js';
 import { startPickers } from './pickers.js';
 import { closesOutside, makeSheet } from './sheet.js';
@@ -83,7 +83,7 @@ const pages = {
   [KEPT_HASH]: { id: 'notes', show: showNotesPage },
   [WISHLIST_HASH]: { id: 'notes', show: showNotesPage },
   [ALL_NOTES_HASH]: { id: 'notes', show: showNotesPage },
-  [WORKOUT_HASH]: { id: 'workout', show: showWorkoutPage },
+  [WORKOUT_HASH]: { id: 'workout', full: 'forest', show: showWorkoutPage },
 };
 
 const dailyView = () => (location.hash === LOG_HASH ? 'log' : 'today');
@@ -108,6 +108,7 @@ function route() {
   document.documentElement.dataset.full = full;
   bar.classList.toggle('off-on-phone', Boolean(full) || PAGES_WITHOUT_PHONE_BAR.includes(current));
   byId('capture-open').classList.toggle('narrow-hidden', current === 'training');
+  setPageAdd();
   sideMenu.close();
   tabBar.reset();
   markBar(current);

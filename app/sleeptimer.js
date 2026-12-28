@@ -1,4 +1,4 @@
-import { localDate } from './trackers.js';
+import { localDate, withWas } from './trackers.js';
 import {
   SLEEP_STARTED_KEY, SLEEP_TIMES, isTooShort, isTooLong, hoursWith, hoursWithout, hoursAfterSaving, clockTime,
 } from './sleep.js';
@@ -44,7 +44,7 @@ export async function saveSleep(tracker, sleep, entry) {
     const sameDay = records.filter((record) => !record.deleted && record.date === date);
     const replaced = sameDay.find(({ id }) => id === entry?.id)?.value;
     const newHours = hoursAfterSaving(hours, sameDay.map(({ value }) => value), sleep, replaced);
-    const times = { id: entry?.id ?? crypto.randomUUID(), trackerId: SLEEP_TIMES.id, date, value: sleep };
+    const times = withWas(entry, { id: entry?.id ?? crypto.randomUUID(), trackerId: SLEEP_TIMES.id, date, value: sleep });
     return [
       ...sleepRecords(tracker, date, newHours, times),
       ...(leavesDay ? [hoursRecord(tracker, entry.date, hoursLeft)] : []),

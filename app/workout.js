@@ -381,3 +381,45 @@ export function planStartProgram(records, id, now = new Date()) {
   const stopped = planStopProgram(records).filter((record) => record.id !== id);
   return [...stopped, { ...program, value: { ...program.value, startedAt: now.toISOString() } }];
 }
+
+export const planChangeSet = (records, workoutId, exerciseId, index, set, setsSeen) =>
+  changeExercise(records, workoutId, exerciseId, (exercise) =>
+    exercise.sets.length === setsSeen
+    && { ...exercise, sets: exercise.sets.map((old, position) => (position === index ? { ...old, ...set } : old)) });
+
+export const planWorkoutNote = (records, workoutId, text) => {
+  const workout = openWorkout(records, workoutId);
+  if (!workout) return [];
+  const { note, ...value } = workout.value;
+  return [{ ...workout, value: { ...value, ...(text.trim() && { note: text.trim() }) } }];
+};
+
+export const isExerciseDone = ({ sets, planned }) => sets.length >= (planned?.sets ?? 1);
+
+// The one chosen, else the first with sets to go, else the last.
+export const currentExercise = (exercises, chosenId) => exercises.find(({ exerciseId }) => exerciseId === chosenId)
+  ?? exercises.find((exercise) => !isExerciseDone(exercise)) ?? exercises.at(-1);
+
+export const lastSetAt = ({ value }) =>
+  value.exercises.flatMap(({ sets }) => sets).map(({ at }) => at).filter(Boolean).sort().at(-1);
+
+// A longer gap is an interruption, not a rest.
+const LONGEST_REST_SECONDS = 600;
+export const RECENT_RESTS = 10;
+
+// Seconds between one logged set and the next, newest last.
+export const recentRests = (records) => newestFirst(records).reverse().flatMap(({ value }) => {
+  const times = value.exercises.flatMap(({ sets }) => sets).map(({ at }) => Date.parse(at)).filter(Boolean).sort((a, b) => a - b);
+  return times.slice(1).map((time, index) => Math.round((time - times[index]) / 1000))
+    .filter((seconds) => seconds <= LONGEST_REST_SECONDS);
+}).slice(-RECENT_RESTS);
+
+// The heaviest set, and among equal weights the one with the most reps or seconds.
+export function bestSet(sets, kind) {
+  const { field } = KINDS[kind];
+  return [...sets].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0) || b[field] - a[field])[0];
+}
+
+// One entry for each day the exercise was done, oldest first.
+export const sessionsByDay = (records, exerciseId) => [...Map.groupBy(historyOf(records, exerciseId).reverse(), ({ date }) => date)]
+  .map(([date, own]) => ({ date, kind: own[0].kind, sets: own.flatMap(({ sets }) => sets) }));

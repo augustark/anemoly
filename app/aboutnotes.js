@@ -44,7 +44,10 @@ export async function aboutNotes({ ids, choices, startText = '' }) {
     older.hidden = notes.length <= MOST_SHOWN;
   }
   await refresh();
-  return el('section', {}, el('h2', {}, 'Notes'), el('details', {}, summary, form), list, older);
+  const section = el('section', { 'data-about-notes': '' }, el('h2', {}, 'Notes'), el('details', {}, summary, form), list, older);
+  // A note written elsewhere on the page, such as from a finding card.
+  section.addEventListener('note-added', refresh);
+  return section;
 }
 
 // For a page of one or more trackers; nothing while they are all off.

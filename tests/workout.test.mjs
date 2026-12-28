@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   STARTERS, unfinishedWorkout, lastSets, prefill, setsText, parseSet, planAddExercise, planStart, planInclude,
   planExclude, planLogSet, planRemoveSet, planFinish, planDiscard,
+  recentRests, bestSet,
 } from '../app/workout.js';
 import { buildBackup, parseBackup, DAMAGED } from '../app/backup.js';
 
@@ -122,4 +123,12 @@ test('workouts and exercises survive a backup, and bad ones are rejected', () =>
       { reps: 5, weight: 0 }, { reps: 5, weight: 1.005 }, null].map((set) => value({ exercises: [performed([set])] })),
   ];
   for (const entry of bad) assert.deepEqual(parse([entry]), { error: DAMAGED }, JSON.stringify(entry.value));
+});
+
+test('rests are the gaps between logged sets, and an interruption is not one', () => {
+  const at = (seconds) => new Date(Date.UTC(2026, 11, 1, 10, 0, seconds)).toISOString();
+  const sets = [0, 90, 210, 5000, 5100].map((seconds) => ({ reps: 5, at: at(seconds) }));
+  const records = [{ id: 'w', trackerId: 'workout', date: '2026-12-01', value: { startedAt: at(0), exercises: [{ exerciseId: 'a', sets }] } }];
+  assert.deepEqual(recentRests(records), [90, 120, 100]);
+  assert.equal(bestSet([{ weight: 60, reps: 8 }, { weight: 70, reps: 5 }, { weight: 70, reps: 6 }], 'reps').reps, 6);
 });

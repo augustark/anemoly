@@ -63,22 +63,66 @@ export function sleepFacts(records, date) {
   };
 }
 
+const meanOf = (values) => sumMoney(values) / values.length;
+
+// The values of the days up to and including `date`.
+const lastDays = (readings, date, days) => {
+  const earliest = shiftDay(date, 1 - days);
+  return [...readings].filter(([other]) => other >= earliest && other <= date).map(([, value]) => value);
+};
+
+// The average of the week up to `date`, once it has enough readings.
+export function weekAverage(readings, date) {
+  const week = lastDays(readings, date, AVERAGE_DAYS);
+  return week.length >= AVERAGE_READINGS ? meanOf(week) : null;
+}
+
+export function againstValue(value, reference, unit, name) {
+  const change = Math.round((value - reference) * 10) / 10;
+  if (!change) return `Same as ${name}`;
+  return `${Math.abs(change)} ${unit} ${change > 0 ? 'over' : 'under'} ${name}`;
+}
+
+// Stretches of the 7-day average, one point for each reading that has enough readings behind it.
+export function averageRuns(readings, from, to) {
+  const runs = [[]];
+  for (const date of readings.keys()) {
+    if (date < from || date > to) continue;
+    const value = weekAverage(readings, date);
+    if (value === null) runs.push([]);
+    else runs.at(-1).push({ date, value });
+  }
+  return runs.filter((run) => run.length > 1);
+}
+
+export const USUAL_WEIGHT_DAYS = 28;
+export const USUAL_WEIGHT_READINGS = 8;
+
+// The usual range of the 4 weeks before `date`, or nothing.
+export const usualBefore = (readings, date) =>
+  usualRange(lastDays(readings, shiftDay(date, -1), USUAL_WEIGHT_DAYS), USUAL_WEIGHT_READINGS);
+
+// One band for each week of the chart, from the 4 weeks before it.
+export function usualBands(readings, from, to) {
+  const bands = [];
+  for (let start = startOfWeek(from); start <= to; start = shiftDay(start, 7)) {
+    const range = usualBefore(readings, start);
+    const end = shiftDay(start, 7);
+    if (range) bands.push({ from: start < from ? from : start, to: end > to ? to : end, ...range });
+  }
+  return bands;
+}
+
 // Takes weights already in the shown unit.
 export function weightFacts(records, date, unit) {
   const readings = readingsOf(records, 'weight', date);
   const [day, weight] = latestOf(readings);
   if (!day) return { value: null, detail: 'No readings yet', on: null };
-  const earliest = shiftDay(day, 1 - AVERAGE_DAYS);
-  const week = [...readings].filter(([other]) => other >= earliest).map(([, value]) => value);
+  const average = weekAverage(readings, day);
   const before = [...readings.values()].at(-2);
-  const compared = (reference, name) => {
-    const change = Math.round((weight - reference) * 10) / 10;
-    if (!change) return `Same as ${name}`;
-    return `${Math.abs(change)} ${unit} ${change > 0 ? 'over' : 'under'} ${name}`;
-  };
   let detail = 'First reading';
-  if (week.length >= AVERAGE_READINGS) detail = compared(sumMoney(week) / week.length, 'your 7-day average');
-  else if (before !== undefined) detail = compared(before, 'the reading before');
+  if (average !== null) detail = againstValue(weight, average, unit, 'your 7-day average');
+  else if (before !== undefined) detail = againstValue(weight, before, unit, 'the reading before');
   return { value: `${weight} ${unit}`, on: day, detail: dated(day, date, detail) };
 }
 

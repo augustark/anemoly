@@ -12,7 +12,7 @@ import { habitRecords } from './habitactions.js';
 import { DECISION } from './decisions.js';
 import { trackerHash } from './trackerpage.js';
 import { JOURNAL, entryText } from './journal.js';
-import { byId, el, button, field, note, say, enqueue, reconcile, isOn, nameForm } from './ui.js';
+import { byId, el, button, field, note, say, enqueue, reconcile, isOn, nameForm, pageAdd } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 
 const LOAD_FAILED = "Couldn't open your notes. Close the app and open it again.";
@@ -374,6 +374,7 @@ export function startCapture() {
   let saving = false;
 
   open.onclick = () => {
+    if (pageAdd.run) return pageAdd.run();
     say('');
     problem.textContent = '';
     dialog.showModal();

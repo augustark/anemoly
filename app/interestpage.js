@@ -15,7 +15,7 @@ import {
 import { NOTE } from './notes.js';
 import { projectHash, projectItems } from './projects.js';
 import {
-  el, button, field, note, saveChange, saveWithUndo, undoToast, isOn, guarded, withUnits,
+  el, button, field, note, saveChange, saveWithUndo, undoToast, isOn, guarded, withUnits, setPageAdd
 } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 import { openSheet } from './sheet.js';
@@ -266,8 +266,8 @@ function projectsView(refresh) {
       const closed = projects.filter((project) => project.away);
       element.replaceChildren(
         open.length ? list(open) : note('No current projects.'),
-        ...(closed.length ? [el('details', {}, el('summary', {}, 'Put away'), list(closed))] : []),
-        actions(button('Add a project', () => addProjectSheet(on, refresh))));
+        ...(closed.length ? [el('details', {}, el('summary', {}, 'Put away'), list(closed))] : []));
+      setPageAdd('Add a project', () => addProjectSheet(on, refresh));
     },
   };
 }

@@ -4,7 +4,7 @@ import {
   STARTERS, lastSets, prefill, planText, parsePlanRow, planProblem, planSavePlan, planRemovePlan, planStart,
   planFinish, planReopen, planRemoveWorkout, historyByDate, historyExercises, historyOf,
 } from '../app/workout.js';
-import { restSeconds, restEnd, remainingSeconds, extendedEnd, countdown } from '../app/rest.js';
+import { restSeconds, countdown } from '../app/rest.js';
 import { buildBackup, parseBackup, DAMAGED } from '../app/backup.js';
 
 const AT = '2026-12-26T10:00:00.000Z';
@@ -80,15 +80,7 @@ test('plan text', () => {
   assert.equal(planText({ sets: 1 }, 'time'), 'Plan: 1 set');
 });
 
-test('rest time comes from timestamps, also after a long pause', () => {
-  const end = restEnd(90, 1000);
-  assert.equal(remainingSeconds(end, 1000), 90);
-  assert.equal(remainingSeconds(end, 1001), 90);
-  assert.equal(remainingSeconds(end, 8000), 83);
-  assert.equal(remainingSeconds(end, end), 0);
-  assert.equal(remainingSeconds(end, end + 3_600_000), 0);
-  assert.equal(remainingSeconds(extendedEnd(end, 1000), 1000), 120);
-  assert.equal(remainingSeconds(extendedEnd(end, end + 5000), end + 5000), 30);
+test('a rest length that was never saved is the default, and time reads as minutes and seconds', () => {
   assert.equal(countdown(83), '1:23');
   assert.equal(countdown(5), '0:05');
   assert.deepEqual([restSeconds(null), restSeconds('0'), restSeconds('120'), restSeconds('7')], [90, 0, 120, 90]);

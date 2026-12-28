@@ -229,6 +229,7 @@ function historyItems(records, refresh, today) {
     for (const nap of day?.naps ?? []) {
       items.push({
         date, key: entryOf(nap).id, name: `Nap, ${dateLabel(date, today)}`, detail: timeRange(nap), value: lengthText(sleptMinutes(nap)),
+        was: entryOf(nap).was && lengthText(sleptMinutes(entryOf(nap).was)),
         onOpen: () => sleepSheet({ records, refresh, entry: entryOf(nap) }),
       });
     }
@@ -241,6 +242,8 @@ function historyItems(records, refresh, today) {
     items.push({
       date, key: date, name: dayLabel(date, today), detail,
       value: minutes === null ? 'No reading' : lengthText(minutes), isNight: minutes !== null,
+      was: nightEntries.some(({ was }) => was)
+        ? lengthText(nightEntries.reduce((total, { value, was }) => total + sleptMinutes(was ?? value), 0)) : undefined,
       onOpen: () => nightSheet({ records, refresh, date, entries: nightEntries }),
     });
   }
