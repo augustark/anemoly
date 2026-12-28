@@ -125,15 +125,15 @@ h1:focus:not(:focus-visible), h2:focus:not(:focus-visible) { outline: none; }
 
 header { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.25rem; padding: 0.75rem 0 0.25rem; }
 header h1 { flex: 1; min-width: 0; min-height: var(--target); align-content: center; overflow-wrap: anywhere; }
+.header-date { color: var(--muted); font: var(--type-small); }
 .back, button.menu-button { flex: none; display: grid; place-items: center; width: var(--target); min-width: var(--target); height: var(--target); margin: 0 0 0 -0.625rem; padding: 0; background: none; }
 .back .icon, .menu-button .icon { width: 1.375rem; height: 1.375rem; }
 .icon { width: 1.5rem; height: 1.5rem; fill: none; pointer-events: none; }
-.day-nav { display: flex; flex-wrap: nowrap; align-items: center; }
-.day-nav > button:not(.menu-button) { flex: none; padding: 0; background: none; font-size: 1.5rem; }
+.day-nav { display: flex; flex-wrap: nowrap; flex-basis: 100%; align-items: center; }
+.day-nav > button { flex: none; padding: 0; background: none; font-size: 1.5rem; }
 .day-nav > button[aria-disabled="true"] { opacity: 0.3; cursor: default; }
 .day-heading { position: relative; flex: 1; min-width: 0; text-align: center; }
-.day-heading h1 { font-size: 1.0625rem; }
-.day-heading button { width: 100%; padding: 0; background: none; font: inherit; }
+.day-heading button { width: 100%; padding: 0; background: none; font: var(--type-value); }
 /* Kept rendered and under the title, so the date sheet's opener has a value and a range. */
 #date-picker { position: absolute; bottom: 0; left: 50%; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; pointer-events: none; }
 .intro { margin: 0.5rem 0 0; color: var(--muted); }
@@ -145,10 +145,10 @@ header h1 { flex: 1; min-width: 0; min-height: var(--target); align-content: cen
 /* Notes is a main tab; only the page of a single note, where no tab is current, needs Back. */
 #notes:has(.page-links [aria-current="page"]) .back, #notes:not(:has(.page-links [aria-current="page"])) .menu-button { display: none; }
 
-.card, .tracker, .backup-action, .exercise, figure, .due-items > li, #tracker-list ul { margin: 0.75rem 0 0; padding: 1rem; border-radius: var(--radius-panel); background: var(--card); }
-.card :is(input, select, textarea, button:not(.main, [aria-pressed="true"])), .due-items > li :is(input, select, textarea) { background-color: var(--held); }
+.card, .tracker, .exercise, figure, .due-items > li { margin: 0.75rem 0 0; padding: 1rem; border-radius: var(--radius-panel); background: var(--card); }
+.card :is(input:not([role="switch"]), select, textarea, button:not(.main, [aria-pressed="true"])), .due-items > li :is(input, select, textarea) { background-color: var(--held); }
 .tracker { min-width: 0; border: 0; }
-.tracker legend { float: left; width: 100%; margin-bottom: 0.5rem; padding: 0; font: var(--type-strong); }
+.tracker legend:not(.visually-hidden) { float: left; width: 100%; margin-bottom: 0.5rem; padding: 0; font: var(--type-strong); }
 .tracker legend + * { clear: left; }
 .due-items .due-items > li, .past > li, .answers > li, .turns > li { margin-top: 0.25rem; padding: 0; background: none; }
 
@@ -170,7 +170,7 @@ header h1 { flex: 1; min-width: 0; min-height: var(--target); align-content: cen
 .tracker .options button { flex: 1 0 auto; max-width: 100%; padding: 0 0.75rem; }
 
 .tracker.inline { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.5rem; }
-.tracker.inline legend { width: auto; max-width: 100%; margin: 0; overflow-wrap: anywhere; }
+.tracker.inline legend:not(.visually-hidden) { width: auto; max-width: 100%; margin: 0; overflow-wrap: anywhere; }
 .inline > .options, .inline > .number-row, .inline > .total { margin: 0 0 0 auto; }
 .inline .options button { padding-inline: 1.125rem; }
 .inline > .add-form, .inline > .entries, .inline > .statement, .inline > .hint { flex-basis: 100%; min-width: 0; }
@@ -239,9 +239,13 @@ button.remove { background: none; color: var(--muted); text-decoration: underlin
 .total { margin: 0.5rem 0 0; font: var(--type-value); }
 .empty { margin: 1.5rem 0; }
 
-#tracker-list ul { padding-block: 0.25rem; }
-.switch-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 3.25rem; overflow-wrap: anywhere; cursor: pointer; }
+.card > h2 { margin: 0; font: var(--type-strong); }
+.card > select { width: 100%; min-width: 0; }
+#tracker-list ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.25rem; margin-top: 0.5rem; }
+#tracker-list .both-columns { grid-column: 1 / -1; }
+.switch-row { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; min-height: var(--target); overflow-wrap: anywhere; cursor: pointer; }
 .switch-row span { min-width: 0; }
+#tracker-list .switch-row { font: var(--type-small); }
 
 /* The toggle: on or off, saved at once. */
 input[role="switch"] { appearance: none; flex: none; position: relative; width: 2.75rem; height: var(--target); margin: 0; padding: 0; background: none; cursor: pointer; }
@@ -264,16 +268,18 @@ input[role="switch"]:checked::after { translate: 0.875rem 0; background: var(--o
 .switch:has(> :nth-child(3)[aria-pressed="true"]) { --at: 2; }
 .switch:has(> :nth-child(4)[aria-pressed="true"]) { --at: 3; }
 
-.backup-action p { margin: 0.5rem 0 0; color: var(--muted); }
+.backup-action h2 { margin-bottom: 0.25rem; }
+.backup-action p { margin: 0.25rem 0 0.5rem; color: var(--muted); font-size: 0.875rem; }
 .backup-action p:empty { display: none; }
 .backup-action .field { margin-bottom: 0.5rem; }
-#unlock-form { margin-top: 0.75rem; }
+.backup-action > button.main { width: 100%; margin-top: 0.5rem; }
 .credit { margin: 2rem 0 0; color: var(--muted); font: var(--type-axis); }
 
-.due h2 { margin-top: 0.875rem; }
 .due-list li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; min-height: var(--target); margin-top: 0.25rem; }
 .due-list span { min-width: 0; overflow-wrap: anywhere; }
 .due-list button { flex: none; }
+.due-list .detail { font-size: 0.875rem; }
+#unlock-form { margin-top: 0.75rem; }
 .due-items > li { overflow-wrap: anywhere; }
 .item-name { display: block; font: var(--type-strong); }
 .detail { display: block; color: var(--muted); }
@@ -392,7 +398,6 @@ html.side-open #bar { transform-origin: 50% calc(100% - 50vh); }
 #capture form { padding: 0; }
 .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 summary { min-height: var(--target); padding: 0.625rem 0; cursor: pointer; }
-.due-list .detail { font-size: 0.875rem; }
 ol { margin: 0; padding-left: 1.5rem; }
 .comparison h3 { margin: 0.75rem 0 0; font: var(--type-strong); }
 .comparison p { margin: 0.25rem 0 0.5rem; }
@@ -422,7 +427,6 @@ html:has(#rest:not([hidden])) { scroll-padding-top: calc(5rem + env(safe-area-in
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .range { display: flex; gap: 0.5rem; margin-top: 0.875rem; }
-#save-photos { margin-block: 0.5rem; }
 .photos img { display: block; max-width: 100%; height: auto; max-height: 80vh; margin-bottom: 0.5rem; border-radius: var(--radius-field); }
 .organizer button { min-width: 0; padding: 0.5rem 0.75rem; overflow-wrap: anywhere; text-align: left; }
 .calendar-options { flex-wrap: wrap; justify-content: space-between; }
@@ -444,6 +448,115 @@ figcaption p { overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; margin-bottom: 0.5rem; }
 th, td { padding: 0.25rem 0.5rem 0.25rem 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 th { color: var(--muted); font: var(--type-small); }
+
+/* Log: cards for the main trackers, and short lines for the rest. */
+.log-list, .today-list, .live-list { margin-top: 0.25rem; }
+.row-name { min-width: 0; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+a.row-name::after { content: ""; position: absolute; inset: 0; border-radius: 1rem; }
+@media (hover: hover) { a.row-name:hover::after { background: var(--hover); } }
+.line-head, .card-head { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; min-height: var(--target); }
+.line-head { min-height: 3.25rem; font: var(--type-strong); }
+.line-head > :not(.row-name), .card-head > :not(.row-name) { position: relative; flex: none; }
+.line-head > .row-name { flex: 1 1 0; position: static; }
+.card-head > .row-name { flex: 1 1 0; position: static; display: block; min-height: 0; font: var(--type-strong); }
+.line-head button, .log-card .button, .log-card button, .today-list button:not(.tick), .today-list .button { min-width: 5rem; }
+.line-head > .options { display: flex; gap: 0.375rem; }
+.line-head > button.value { max-width: 60%; flex: 0 1 auto; padding: 0; background: none; font: var(--type-value); text-align: right; overflow-wrap: anywhere; }
+.line-head > .sleep-timer { flex: 0 1 auto; flex-basis: auto; margin: 0; }
+.button { display: inline-flex; flex: none; justify-content: center; align-items: center; min-height: var(--target); padding: 0 1rem; border-radius: var(--radius-control); background: var(--held); font: var(--type-small); text-decoration: none; }
+.value { font: var(--type-value); text-align: right; overflow-wrap: anywhere; }
+.log-card .detail, .today-list .detail { font-size: 0.875rem; }
+.card-head > .value { flex: 0 1 auto; max-width: 60%; }
+.log-card > .detail { margin: -0.25rem 0 0; min-height: 1.4em; }
+.card-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
+.card-actions { display: flex; flex: 1 0 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.5rem; }
+.card-actions > .options { display: flex; margin: 0; }
+.card-actions > .options button { flex: none; }
+.card-actions > .sleep-timer { flex: 0 1 auto; flex-basis: auto; margin: 0; }
+.card-actions > .sleep-timer:empty, .line-head > .sleep-timer:empty { display: none; }
+.week-count { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); font: var(--type-small); }
+.week-count:empty { display: none; }
+.small-week { display: flex; gap: 3px; }
+.small-week i { width: 0.5rem; height: 1rem; border-radius: 3px; background: var(--empty); }
+.small-week i.on { background: var(--text); }
+.small-week i.half { background: linear-gradient(var(--empty) 50%, var(--text) 50%); }
+.log-panel .tracker, .log-line > .tracker { margin: 0; padding: 0; background: none; }
+.log-panel { margin-top: 0.5rem; }
+.log-panel > .hint { margin: 0 0 0.25rem; }
+.log-line > .tracker { padding-bottom: 0.25rem; }
+.log-card .tracker :is(input:not([role="switch"]), select, textarea, button:not(.main, [aria-pressed="true"])) { background-color: var(--held); }
+.log-card .tracker button.remove { background: none; }
+.log-panel .tracker.inline > .number-row { margin-left: 0; width: 100%; justify-content: flex-start; }
+/* What is running is on the live card, so its row keeps only Start. */
+:is(.log-line, .log-card) .sleep-timer:has(.wake) { display: none; }
+
+/* The live card: something running sits on a Forest panel with an orange dot. */
+.live { position: relative; margin-top: 0.75rem; padding: 1rem; border-radius: var(--radius-panel); background: var(--forest); color: var(--live-text); --muted: var(--live-muted); }
+.live-name { display: flex; align-items: center; gap: 0.5rem; min-height: var(--target); margin: -0.625rem 0 0; color: var(--live-label); font: var(--type-strong); text-decoration: none; }
+.live-name::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--glow); }
+.live-number { margin: 0; font: var(--type-live); overflow-wrap: anywhere; }
+.live p { margin: 0.25rem 0 0; }
+.live p.live-number { margin: 0; }
+.live :focus-visible { outline-color: var(--live-text); }
+.live .sleep-timer, .live .sleep-timer:has(.wake) { justify-content: flex-start; margin: 0; padding: 0; background: none; }
+.live .sleep-timer > p:first-of-type { flex-basis: 100%; color: var(--live-muted); }
+.live .sleep-timer:has(.wake) > p:first-of-type::before { content: none; }
+.live .sleep-timer button, .live .sleep-timer:has(.wake) button { background: var(--live-quiet); }
+.live .sleep-timer .wake, .live .sleep-timer:has(.wake) .wake, .live .button.wake { background: var(--live-button); color: var(--forest); font-weight: 700; }
+.live .button.wake { display: flex; margin-top: 0.75rem; }
+.live .actions { margin: 0; }
+.ruler { margin-top: 0.75rem; }
+.ruler-track { position: relative; height: 1rem; }
+.ruler-track::before, .ruler-fill { content: ""; position: absolute; left: 0; top: 0.4375rem; height: 2px; }
+.ruler-track::before { right: 0; background: var(--live-quiet); }
+.ruler-fill { width: var(--now); top: 0.375rem; height: 4px; background: var(--live-text); }
+.ruler-usual { position: absolute; top: 0; bottom: 0; left: var(--low); width: calc(var(--high) - var(--low)); min-width: 0.375rem; border: 2px solid var(--live-text); border-radius: 3px; }
+.ruler-now { position: absolute; top: 0.1875rem; left: var(--now); width: 0.625rem; height: 0.625rem; margin-left: -0.3125rem; border-radius: 50%; background: var(--glow); }
+.ruler-ends { position: relative; display: flex; justify-content: space-between; color: var(--live-muted); font: var(--type-axis); }
+.ruler-ends b { position: absolute; left: calc((var(--low) + var(--high)) / 2); translate: -50%; color: var(--live-text); }
+
+/* Today. */
+.headed { display: flex; justify-content: space-between; align-items: baseline; }
+.headed .count { margin-top: 1.5rem; color: var(--muted); font: var(--type-small); }
+.today-list li { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; min-height: 3.25rem; }
+.today-list .what { flex: 1; min-width: 0; font: var(--type-strong); overflow-wrap: anywhere; }
+.today-list .what > :first-child { display: block; }
+.today-list .what > a { min-height: 0; text-decoration: none; }
+.today-list a.what, .today-list .what > a::after { border-radius: 1rem; }
+.today-list .what > a::after { content: ""; position: absolute; inset: 0; }
+.today-list .detail { font-weight: 400; }
+.today-list :is(button, .button) { position: relative; flex: none; }
+.one-line .what { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.5rem; }
+.tick { display: grid; place-items: center; width: var(--target); min-width: var(--target); margin: 0 -0.625rem; padding: 0; background: none; }
+button.tick[aria-pressed="true"] { background: none; }
+.tick::before { content: ""; width: 1.5rem; height: 1.5rem; border: 1.5px solid var(--control); border-radius: 50%; }
+.tick[aria-pressed="true"]::before { content: "\2713"; display: grid; place-items: center; border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.today-list li:has(.tick[aria-pressed="true"]) .what > :first-child { color: var(--muted); text-decoration: line-through; }
+.week-table { width: 100%; margin: 0.5rem 0 0; table-layout: fixed; border-spacing: 0; }
+.week-table thead td { width: 5rem; }
+.week-table th { padding: 0.125rem; font: var(--type-axis); text-align: center; }
+.week-table tbody th { color: var(--text); font: var(--type-small); text-align: left; }
+.week-table td { padding: 0.125rem 0.1875rem; }
+.week-table i { position: relative; display: grid; place-items: center; height: 1.25rem; border-radius: 0.375rem; background: var(--empty); }
+.week-table .mark-1 { background: var(--text); }
+.week-table .mark-half { background: linear-gradient(var(--empty) 50%, var(--text) 50%); }
+.week-table .mark-running::after { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--glow); }
+
+/* Date and time fields read as dates do elsewhere. Firefox draws nothing on a field, so it keeps its own text. */
+/* The Today column beside the log already shows what is running. */
+@media (width >= 60rem) { #readings > .live-area { display: none; } }
+
+@supports selector(::-webkit-datetime-edit) {
+  input[type="date"], input[type="time"] { display: flex; align-items: center; }
+  input[type="date"]::before, input[type="time"]::before { content: attr(data-shown); white-space: nowrap; }
+  input[type="date"]:not([data-shown])::before { content: "Choose a date"; }
+  input[type="time"]:not([data-shown])::before { content: "Choose a time"; }
+  input[type="date"]::-webkit-datetime-edit, input[type="time"]::-webkit-datetime-edit { width: 0; min-width: 0; padding: 0; overflow: hidden; opacity: 0; }
+}
+.sheet.scrolled::before { box-shadow: 0 1px 0 var(--control); }
+@media (width < 60rem) {
+  :root[data-bar-names="holding"] .tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

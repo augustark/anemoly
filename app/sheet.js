@@ -45,6 +45,7 @@ export function makeSheet(dialog) {
   dialog.classList.add('sheet');
   closesOutside(dialog);
   closesOnDragDown(dialog);
+  dialog.addEventListener('scroll', () => dialog.classList.toggle('scrolled', dialog.scrollTop > 0));
 }
 
 // Built for one use and removed on close; focus goes back to what opened it.

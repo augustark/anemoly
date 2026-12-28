@@ -1,5 +1,5 @@
 import { TRACKERS, DAY_DETAILS, localDate, shiftDay } from './trackers.js';
-import { weekdayOf } from './workout.js';
+import { startOfWeek } from './workout.js';
 import { PAST_WEEKS, readingsOf } from './facts.js';
 
 // The one-habit tracker that came first: its switch now covers every habit, and its readings are the first habit's days.
@@ -82,7 +82,7 @@ export function withHabits(trackers, records, settings) {
 }
 
 export function fourWeeks(today) {
-  const start = shiftDay(today, -weekdayOf(today) - 7 * (PAST_WEEKS - 1));
+  const start = shiftDay(startOfWeek(today), -7 * (PAST_WEEKS - 1));
   return Array.from({ length: 7 * PAST_WEEKS }, (_, index) => shiftDay(start, index));
 }
 

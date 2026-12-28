@@ -20,7 +20,7 @@ export const loadCurrency = async () => setCurrency(currencyOf(await loadRecords
 const savePreference = (plan, refresh) =>
   saveThenRefresh(() => changeTracker(UNITS.id, plan), refresh, SAVE_FAILED, LOAD_FAILED);
 
-const section = (title, hint, ...content) => el('section', {}, el('h2', {}, title), hint, ...content);
+const section = (title, hint, ...content) => el('section', { className: 'card' }, el('h2', {}, title), ...content, hint);
 
 const choices = (name, ...buttons) => el('div', { className: 'switch', role: 'group', 'aria-label': name }, ...buttons);
 

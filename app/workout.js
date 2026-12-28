@@ -195,7 +195,22 @@ export const weekdayOf = (date) => (new Date(`${date}T00:00:00Z`).getUTCDay() + 
 
 export const isPlannedOn = ({ value }, date) => Boolean(value.days?.includes(weekdayOf(date)));
 
-export const weekdaysText = (days = []) => days.map((day) => WEEKDAYS[day]).join(', ');
+
+// The weekday in the first column of a week, as a position in WEEKDAYS. Set from Settings > Appearance.
+let weekStart = 0;
+export const setWeekStart = (day) => {
+  weekStart = day;
+};
+
+export const weekOrder = () => WEEKDAYS.map((_, column) => (weekStart + column) % WEEKDAYS.length);
+
+export const columnOf = (date) => (weekdayOf(date) - weekStart + WEEKDAYS.length) % WEEKDAYS.length;
+
+export const startOfWeek = (date) => shiftDay(date, -columnOf(date));
+
+export const inWeekOrder = (days) => weekOrder().filter((day) => days.includes(day));
+
+export const weekdaysText = (days = []) => inWeekOrder(days).map((day) => WEEKDAYS[day]).join(', ');
 
 export const plansOf = (records) => liveOf(records, PLAN).sort((a, b) => a.value.name.localeCompare(b.value.name));
 

@@ -1,7 +1,7 @@
 import { shiftDay } from './trackers.js';
 import { addMonths, daysUntil, monthStart } from './due.js';
 import { chosenOptions, median } from './charts.js';
-import { WEEKDAYS, weekdayOf, historyByDate, workoutMinutes } from './workout.js';
+import { WEEKDAYS, weekdayOf, startOfWeek, historyByDate, workoutMinutes } from './workout.js';
 import { SLEEP_TIMES, splitDay, sleptMinutes, clockMinutes, clockQuantiles } from './sleep.js';
 
 export const USUAL_WINDOW_DAYS = 8 * 7;
@@ -81,7 +81,7 @@ export function usualByWeekday(readings, today) {
 }
 
 export function weekTotals(readings, today) {
-  const thisWeek = shiftDay(today, -weekdayOf(today));
+  const thisWeek = startOfWeek(today);
   const total = (start) => {
     const logged = Array.from({ length: 7 }, (_, index) => shiftDay(start, index)).filter((date) => readings.has(date));
     return logged.length ? logged.reduce((sum, date) => sum + readings.get(date), 0) : null;
@@ -97,7 +97,7 @@ export function daysPerWeek(readings, today) {
 }
 
 export function weeklyWorkoutCounts(records, today) {
-  const thisWeek = shiftDay(today, -weekdayOf(today));
+  const thisWeek = startOfWeek(today);
   const dates = historyByDate(records).map(({ date }) => date).filter((date) => date <= today);
   return Array.from({ length: PAST_WEEKS }, (_, index) => {
     const start = shiftDay(thisWeek, -7 * index);

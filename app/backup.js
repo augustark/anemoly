@@ -19,6 +19,7 @@ import { EVENT, eventProblem } from './events.js';
 import { PERSON, PEOPLE_DETAILS, PERSON_NAME_LIMIT } from './people.js';
 import { NOTE, NOTE_KINDS, NOTE_TEXT_LIMIT, NOTEBOOK_NAME_LIMIT, PRIORITIES } from './notes.js';
 import { UNITS, WEIGHT_UNITS, LENGTH_UNITS } from './units.js';
+import { APPEARANCE, WEEK_STARTS, BAR_NAMES } from './appearance.js';
 import {
   HABIT, HABIT_DONE, HABIT_NAME_LIMIT, FIRST_HABIT_ID, isHabitId, isHabitWatch, habitDoneId,
 } from './habits.js';
@@ -31,8 +32,8 @@ import { MEASUREMENT, MEASURED_PARTS, PART_KEYS, measurementId, lengthRules } fr
 export const APP = 'anemoly';
 // Raise FORMAT once for each published version whose backups gain a field or record type, and add the old number to
 // OLDER_FORMATS, so older versions refuse the file instead of dropping data. 2 is taken by protected files (protect.js).
-const FORMAT = 6;
-const OLDER_FORMATS = [1, 3, 4, 5];
+const FORMAT = 7;
+const OLDER_FORMATS = [1, 3, 4, 5, 6];
 const CURRENCY_CODE = /^[A-Z]{3}$/;
 const NOTE_LIMIT = 500;
 const NAME_LIMIT = 40;
@@ -46,7 +47,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, APPEARANCE, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 // Photos have a file of their own, so this one only says how many it leaves out.
 export const buildBackup = ({ entries, settings, photosLeftOut = 0 }, now = new Date()) =>
@@ -438,6 +439,14 @@ const valueReaders = {
     ensure(currency === undefined || currency === '' || CURRENCY_CODE.test(currency));
     ensure(hasWeight || length !== undefined || currency !== undefined);
     return { ...(hasWeight && { weight, unlabelledWeight }), ...(length !== undefined && { length }), ...(currency !== undefined && { currency }) };
+  },
+  appearance(value, tracker, { id }) {
+    ensure(isObject(value) && id === APPEARANCE.id);
+    const { weekStart, barNames } = value;
+    ensure(weekStart === undefined || WEEK_STARTS.includes(weekStart));
+    ensure(barNames === undefined || BAR_NAMES.includes(barNames));
+    ensure(weekStart !== undefined || barNames !== undefined);
+    return { ...(weekStart && { weekStart }), ...(barNames && { barNames }) };
   },
   measuredParts(value, tracker, { id }) {
     ensure(isObject(value) && id === MEASURED_PARTS.id);

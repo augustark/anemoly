@@ -1,5 +1,5 @@
 import { localDate, dayLabel } from './trackers.js';
-import { WEEKDAYS } from './workout.js';
+import { WEEKDAYS, weekOrder } from './workout.js';
 import {
   HABITS, HABIT_NAME_LIMIT, habitList, habitDays, doneOn, dayHabits, fourWeeks,
 } from './habits.js';
@@ -62,7 +62,7 @@ function weeksBlock({ name, id }, records, today) {
   return el('section', {},
     el('p', { className: 'person-name' }, `${name}: ${days(count)} in the past 4 weeks`),
     el('div', { className: 'calendar weeks', 'aria-hidden': 'true' },
-      ...WEEKDAYS.map((day) => el('span', { className: 'weekday' }, day)),
+      ...weekOrder().map((day) => el('span', { className: 'weekday' }, WEEKDAYS[day])),
       ...dates.map((date) => el('span', { className: date > today ? 'later' : '' },
         el('span', {}, String(Number(date.slice(8)))),
         el('span', { className: 'day-mark' }, done.has(date) ? MARK : '')))));

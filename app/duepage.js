@@ -1,6 +1,6 @@
 import { AMOUNT_RULES, localDate, parseNumber, formatAmount } from './trackers.js';
 import {
-  REPEATS, DUE_NAME_LIMIT, DUE_NOTE_LIMIT, dueItems, openItems, dueValue, planDone, planUndo, planCorrection, canUndo,
+  REPEATS, DUE_NAME_LIMIT, DUE_NOTE_LIMIT, openItems, dueValue, planDone, planUndo, planCorrection, canUndo,
   isOpen, fullDate, pastOccurrences, pastStatement, lastDone, costId,
 } from './due.js';
 import {
@@ -18,18 +18,18 @@ const EARLIEST_DATE = '1900-01-01';
 const BILLS_HASH = '#/tracker/money/bills';
 export const DUE_PAGE_IDS = ['checkups', 'cleaning', 'home-maintenance', 'expirations'];
 
-const act = (write, refresh) => saveThenRefresh(write, refresh, SAVE_FAILED, LOAD_FAILED);
+export const act = (write, refresh) => saveThenRefresh(write, refresh, SAVE_FAILED, LOAD_FAILED);
 
 const markDone = ({ record, tracker }, outcome) => () => changeLinked(record.id, (current, next, entry) =>
   planDone(current, tracker, localDate(), crypto.randomUUID(), outcome, entry));
 
-const undo = ({ record }) => () =>
+export const undo = ({ record }) => () =>
   changeLinked(record.id, (current, next, entry) => planUndo(current, next, localDate(), entry));
 
 const remove = ({ record }) => () =>
   changeLinked(record.id, (current) => (isOpen(current) ? [{ ...current, value: null, deleted: true }] : []));
 
-const doneButton = (item, refresh) => {
+export const doneButton = (item, refresh) => {
   const label = item.tracker.doneLabel ?? 'Done';
   const { name } = item.record.value;
   return button(label, () => {
@@ -37,31 +37,6 @@ const doneButton = (item, refresh) => {
     if (!isRepeatTap(`done due ${name}`)) act(markDone(item), refresh);
   }, { 'aria-label': `${label}: ${name}` });
 };
-
-export function dueBlock(trackers) {
-  const heading = el('h2', {}, 'Due');
-  const list = el('ul', { className: 'due-list' });
-  const element = el('section', { className: 'due', hidden: true }, heading, list);
-
-  function show(records, refresh) {
-    const items = dueItems(records, trackers, localDate()).map((item) => ({
-      key: item.record.id,
-      signature: JSON.stringify([item.text, item.done, item.undoable]),
-      build() {
-        const row = el('li', {}, el('span', {}, item.text));
-        if (item.undoable) {
-          row.append(button('Undo', () => act(undo(item), refresh), { 'aria-label': `Undo: ${item.record.value.name}` }));
-        } else if (!item.done && !item.tracker.yearly) {
-          row.append(doneButton(item, refresh));
-        }
-        return row;
-      },
-    }));
-    reconcile(list, items, byId('today-title'));
-    element.hidden = !items.length;
-  }
-  return { element, show };
-}
 
 export function dueForm(tracker, { record, save, cancel }) {
   const name = el('input', { type: 'text', maxLength: DUE_NAME_LIMIT, autocomplete: 'off', value: record?.value.name ?? '' });

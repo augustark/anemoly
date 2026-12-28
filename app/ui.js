@@ -1,7 +1,7 @@
 import { addMonths, monthStart, monthName } from './due.js';
 import { parseNumber } from './trackers.js';
 import { monthDates } from './facts.js';
-import { WEEKDAYS, weekdayOf } from './workout.js';
+import { WEEKDAYS, weekOrder, columnOf } from './workout.js';
 
 export const byId = (id) => document.getElementById(id);
 
@@ -74,8 +74,8 @@ export function dayButton(date, today, mark, onclick, properties) {
 export function fillMonth(grid, month, buildDay) {
   const dates = monthDates(month);
   grid.replaceChildren(
-    ...WEEKDAYS.map((name) => el('span', { className: 'weekday', 'aria-hidden': 'true' }, name)),
-    ...Array.from({ length: weekdayOf(dates[0]) }, () => el('span', {})),
+    ...weekOrder().map((day) => el('span', { className: 'weekday', 'aria-hidden': 'true' }, WEEKDAYS[day])),
+    ...Array.from({ length: columnOf(dates[0]) }, () => el('span', {})),
     ...dates.map(buildDay));
 }
 

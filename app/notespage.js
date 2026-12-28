@@ -1,10 +1,10 @@
 import { TRACKERS, localDate, dayLabel } from './trackers.js';
 import {
-  NOTEBOOK_NAME_LIMIT, looseThoughts, openTodos, doneTodos, dailyTodos, shortened, wishes, pickOne, TODO_SORTS, planAddNote, aboutText,
+  NOTEBOOK_NAME_LIMIT, looseThoughts, openTodos, doneTodos, shortened, wishes, pickOne, TODO_SORTS, planAddNote, aboutText,
 } from './notes.js';
 import { byNotebook, joinedText, noteHash, notebookNames, planOrganize, planRenameNotebook, thoughtsIn } from './notebook.js';
 import {
-  SAVE_FAILED, act, change, choiceOf, clampedText, loadRowDetails, noteForm, noteRow, showNotebooks, tapDone, wishText,
+  SAVE_FAILED, act, change, choiceOf, clampedText, loadRowDetails, noteForm, noteRow, showNotebooks, wishText,
 } from './noterow.js';
 import { NOTE_SOURCES, allNotes, notesFrom, sourcesIn } from './allnotes.js';
 import { habitList } from './habits.js';
@@ -282,36 +282,6 @@ function allView(refresh, item, fallback, onFilter) {
 
 const THOUGHTS_HASH = '#/notes';
 const VIEWS = { [THOUGHTS_HASH]: thoughtsView, '#/notes/todos': todosView, '#/notes/kept': keptView, '#/notes/wishlist': wishlistView, '#/notes/all': allView };
-
-export function todosBlock() {
-  const list = el('ul', { className: 'due-list' });
-  const element = el('section', { className: 'due', hidden: true }, el('h2', {}, 'To-dos'), list);
-
-  function show(records, refresh) {
-    const { rows, earlier } = dailyTodos(records, localDate());
-    const items = rows.map(({ id, value }) => {
-      const text = shortened(value.text);
-      const done = Boolean(value.doneOn);
-      return {
-        key: id,
-        signature: JSON.stringify([text, done, value.priority]),
-        build: () => el('li', {}, el('span', {}, text,
-          ...(value.priority === 'high' ? [el('span', { className: 'detail' }, 'High priority')] : [])), button('Done', () => tapDone(id, !done, refresh),
-          { 'aria-pressed': String(done), 'aria-label': `Done: ${text}` })),
-      };
-    });
-    if (earlier) {
-      items.push({
-        key: 'earlier',
-        signature: String(earlier),
-        build: () => el('li', {}, el('a', { href: '#/notes/todos' }, `${earlier} to-dos with an earlier date`)),
-      });
-    }
-    reconcile(list, items, byId('today-title'));
-    element.hidden = !items.length;
-  }
-  return { element, show };
-}
 
 function notesPage(makeView) {
   let records = [];

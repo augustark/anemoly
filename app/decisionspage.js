@@ -4,7 +4,7 @@ import { CHARTED } from './charts.js';
 import {
   DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES, defaultRevisit, answersOf, canEdit, isOpenDecision,
   revisitProblem, decisionProblem, decisionValue, planAnswer, planChange, planEdit, planRemove,
-  openDecisions, closedDecisions, dueForRevisit,
+  openDecisions, closedDecisions,
 } from './decisions.js';
 import { CAVEAT, trackersToRead, comparisonOf } from './compare.js';
 import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, reconcile, twoStep } from './ui.js';
@@ -18,34 +18,6 @@ const SAVE_FAILED = "Couldn't save that. Try again.";
 const LOAD_FAILED = "Couldn't open your decisions. Close the app and open it again.";
 
 const act = (write, refresh) => saveThenRefresh(write, refresh, SAVE_FAILED, LOAD_FAILED);
-
-export function revisitBlock() {
-  const list = el('ul', { className: 'due-list' });
-  const element = el('section', { className: 'due', hidden: true }, el('h2', {}, 'Revisit'), list);
-
-  function show(records) {
-    const due = dueForRevisit(records.filter(({ trackerId }) => trackerId === DECISION.id), localDate());
-    const single = ({ id, value }) => ({
-      key: id,
-      signature: JSON.stringify([value.decision, value.regret]),
-      build: () => el('li', {},
-        el('span', {}, value.decision, el('span', { className: 'detail' }, `Regret accepted: ${value.regret}`)),
-        el('a', { href: '#/decisions', 'aria-label': `Revisit: ${value.decision}` }, 'Revisit')),
-    });
-    // Unanswered revisits must not pile up and push the day's readings off the screen.
-    const folded = {
-      key: 'folded',
-      signature: String(due.length),
-      build: () => el('li', {},
-        el('span', {}, `${due.length} decisions to revisit`),
-        el('a', { href: '#/decisions', 'aria-label': `Revisit ${due.length} decisions` }, 'Revisit')),
-    };
-    const items = due.length > 1 ? [folded] : due.map(single);
-    reconcile(list, items, byId('today-title'));
-    element.hidden = !items.length;
-  }
-  return { element, show };
-}
 
 const textInput = (maxLength, value = '') => el('input', { type: 'text', maxLength, autocomplete: 'off', value });
 

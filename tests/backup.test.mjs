@@ -52,11 +52,11 @@ test('unknown fields are dropped', () => {
   assert.deepEqual(entry, reading('mood', 'Good'));
 });
 
-test('new backups are format 6, and formats 1, 3, 4 and 5 still restore', () => {
+test('new backups are format 7, and formats 1, 3, 4, 5 and 6 still restore', () => {
   const entries = [reading('mood', 'Good')];
   const settings = [{ id: 'mood', on: false, editedAt: AT }];
-  assert.equal(buildBackup({ entries, settings }).format, 6);
-  for (const format of [1, 3, 4, 5]) assert.deepEqual(parseBackup(file(entries, settings, { format })), { entries, settings });
+  assert.equal(buildBackup({ entries, settings }).format, 7);
+  for (const format of [1, 3, 4, 5, 6]) assert.deepEqual(parseBackup(file(entries, settings, { format })), { entries, settings });
 });
 
 test('files that are not ours, or newer', () => {
@@ -64,10 +64,23 @@ test('files that are not ours, or newer', () => {
   rejects('null', NOT_A_BACKUP);
   rejects('[]', NOT_A_BACKUP);
   rejects(file([], [], { app: 'other' }), NOT_A_BACKUP);
-  rejects(file([], [], { format: 7 }), TOO_NEW);
+  rejects(file([], [], { format: 8 }), TOO_NEW);
   for (const format of [2, 0, '1', '3', undefined]) rejects(file([], [], { format }), DAMAGED);
   rejects(file([reading('no-such-tracker', 1)]), TOO_NEW);
   rejects(file([], [{ id: 'no-such-tracker', on: true, editedAt: AT }]), TOO_NEW);
+});
+
+const appearance = (value) => reading('appearance', value, { id: 'appearance' });
+
+test('the appearance settings survive a round trip', () => {
+  const entries = [appearance({ weekStart: 'sunday', barNames: 'holding' })];
+  assert.deepEqual(parseBackup(file(entries)), { entries, settings: [] });
+});
+
+test('invalid appearance settings are refused', () => {
+  const invalid = [{ weekStart: 'friday' }, { barNames: 'never' }, {}, 'sunday'];
+  for (const value of invalid) rejects(file([appearance(value)]), DAMAGED);
+  rejects(file([reading('appearance', { weekStart: 'sunday' })]), DAMAGED);
 });
 
 test('damaged files', () => {

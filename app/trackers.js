@@ -73,6 +73,8 @@ export function dayLabel(date, today) {
   return dateLabel(date, today);
 }
 
+export const nearLabel = (date, today) => (date === shiftDay(today, 1) ? 'Tomorrow' : dayLabel(date, today));
+
 export function dayHeading(date, today) {
   const label = dayLabel(date, today);
   return ['Today', 'Yesterday'].includes(label) ? `${label}, ${weekdayDate(date)}` : label;

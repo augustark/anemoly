@@ -1,6 +1,6 @@
 import { el, button, monthNav, fillMonth } from './ui.js';
 import { openSheet } from './sheet.js';
-import { localDate, shiftDay, dayLabel } from './trackers.js';
+import { localDate, shiftDay, dayLabel, nearLabel } from './trackers.js';
 import { monthStart, daysUntil, addMonths } from './due.js';
 
 const DAYS_IN_WEEK = 7;
@@ -34,6 +34,11 @@ export const movedEnd = (start, end, newStart) => timeAt(minutesOf(end) + minute
 export const timeText = (time) => {
   const { hour, minute, half } = timeParts(time);
   return `${hour}:${twoDigits(minute)} ${half}`;
+};
+
+export const fieldText = (type, value, today) => {
+  if (!value) return type === 'time' ? 'Choose a time' : 'Choose a date';
+  return type === 'time' ? timeText(value) : nearLabel(value, today);
 };
 
 const pressed = (node, on) => node.setAttribute('aria-pressed', String(on));
@@ -295,9 +300,33 @@ function pickInto(input) {
 
 export const pickDate = pickInto;
 
+const FIELDS = 'input[type="date"], input[type="time"]';
+
+const writeFieldText = (input) => {
+  if (input.matches(FIELDS)) input.dataset.shown = fieldText(input.type, input.value, localDate());
+};
+
+// Setting a value from a script raises no event, so the setters write the text themselves.
+function showFieldTexts() {
+  for (const name of ['value', 'defaultValue']) {
+    const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, name);
+    Object.defineProperty(HTMLInputElement.prototype, name, {
+      ...own,
+      set(next) {
+        own.set.call(this, next);
+        writeFieldText(this);
+      },
+    });
+  }
+  document.addEventListener('input', ({ target }) => target.matches?.(FIELDS) && writeFieldText(target));
+  // A reset changes the values after its event.
+  document.addEventListener('reset', ({ target }) => setTimeout(() => target.querySelectorAll(FIELDS).forEach(writeFieldText)));
+}
+
 // Every date and time field keeps its value, and opens the app's sheet in place of the phone's picker.
 export function startPickers() {
-  const fieldAt = (target) => target.closest?.('input[type="date"], input[type="time"]');
+  showFieldTexts();
+  const fieldAt = (target) => target.closest?.(FIELDS);
   for (const type of ['mousedown', 'click']) {
     document.addEventListener(type, (event) => {
       const input = fieldAt(event.target);

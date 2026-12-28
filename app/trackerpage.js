@@ -1,6 +1,6 @@
 import { TRACKERS, DAY_DETAILS, localDate, dayLabel } from './trackers.js';
 import { monthStart } from './due.js';
-import { WEEKDAYS, weekdaysText } from './workout.js';
+import { WEEKDAYS, weekdaysText, inWeekOrder } from './workout.js';
 import { readingsByDate } from './conditions.js';
 import { measured } from './compare.js';
 import {
@@ -209,7 +209,8 @@ function hoursPage(tracker, readings, today) {
   const usualSection = () => {
     if (!usual) return note('Usual hours appear after 4 weeks of readings.');
     if (!usual.length) return note('No usual hours yet.');
-    return factList(usual.map(({ day, average }) => [WEEKDAYS[day], measured(average, tracker.unit)]));
+    return factList(inWeekOrder(usual.map(({ day }) => day)).map((day) =>
+      [WEEKDAYS[day], measured(usual.find((row) => row.day === day).average, tracker.unit)]));
   };
   return [
     factList([['This week', hours(thisWeek)], ['Last week', hours(lastWeek)]]),

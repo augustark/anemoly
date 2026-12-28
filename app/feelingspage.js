@@ -10,7 +10,7 @@ import { entryText } from './journal.js';
 import { figure, forgetFigures } from './chartspage.js';
 import { el, factList, note, table, monthNav, isOn } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
-import { WEEKDAYS } from './workout.js';
+import { WEEKDAYS, weekOrder } from './workout.js';
 
 const JOURNAL_ID = 'journal';
 const CHART_DAYS = 4 * 7;
@@ -89,7 +89,7 @@ function weekdayBlock(tracker, readings, today) {
   let content;
   if (!counts) content = note('This appears after 4 weeks of readings.');
   else if (!recent) content = note('No readings in the last 8 weeks.');
-  else content = levelTable(tracker, 'Day', counts.map((row, day) => [WEEKDAYS[day], row]));
+  else content = levelTable(tracker, 'Day', weekOrder().map((day) => [WEEKDAYS[day], counts[day]]));
   return [el('h3', {}, 'By weekday, last 8 weeks'), content];
 }
 

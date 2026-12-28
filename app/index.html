@@ -22,18 +22,21 @@
   <p id="rest-announcement" class="visually-hidden" role="status"></p>
 
   <main id="daily" data-view="today">
-    <header class="day-nav">
-        <button type="button" class="menu-button narrow-only" aria-label="Menu"><svg class="icon" aria-hidden="true"><use href="#side-menu"/></svg></button>
-      <button type="button" id="previous-day" aria-label="Previous day">‹</button>
-      <div class="day-heading">
-        <h1 id="day-title" tabindex="-1"><button type="button" id="choose-day"><span id="day-name">Today</span><span class="visually-hidden">, choose a date</span></button></h1>
-        <input type="date" id="date-picker" min="2000-01-01" tabindex="-1" aria-hidden="true">
+    <header>
+      <button type="button" class="menu-button narrow-only" aria-label="Menu"><svg class="icon" aria-hidden="true"><use href="#side-menu"/></svg></button>
+      <h1 id="day-title" tabindex="-1">Log</h1>
+      <div class="day-nav">
+        <button type="button" id="previous-day" aria-label="Previous day">‹</button>
+        <div class="day-heading">
+          <button type="button" id="choose-day"><span id="day-name">Today</span><span class="visually-hidden">, choose a date</span></button>
+          <input type="date" id="date-picker" min="2000-01-01" tabindex="-1" aria-hidden="true">
+        </div>
+        <button type="button" id="next-day" aria-label="Next day">›</button>
       </div>
-      <button type="button" id="next-day" aria-label="Next day">›</button>
     </header>
     <div id="readings"></div>
     <aside id="today" aria-labelledby="today-title">
-      <header><button type="button" class="menu-button narrow-only" aria-label="Menu"><svg class="icon" aria-hidden="true"><use href="#side-menu"/></svg></button><h1 id="today-title" tabindex="-1">Today<span id="today-date" class="narrow-only"></span></h1></header>
+      <header><button type="button" class="menu-button narrow-only" aria-label="Menu"><svg class="icon" aria-hidden="true"><use href="#side-menu"/></svg></button><h1 id="today-title" tabindex="-1">Today</h1><span id="today-date" class="header-date"></span></header>
       <div id="today-content"></div>
     </aside>
   </main>
@@ -46,6 +49,7 @@
         <a href="#/trackers">Trackers</a>
         <a href="#/units">Units</a>
         <a href="#/backup">Backup</a>
+        <a href="#/appearance">Appearance</a>
       </nav>
     </header>
     <div id="trackers">
@@ -55,20 +59,26 @@
     <div id="units"></div>
     <div id="backup">
       <p class="intro">The backup file holds all your readings, health and money included. Without a password, anyone who has the file can read it. Keep it somewhere private, with a copy off the phone.</p>
-      <form class="backup-action" id="save-form">
-        <label class="field">Password (optional)<input type="password" id="new-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
-        <label class="field">Repeat password<input type="password" id="repeat-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
-        <p>Without the password, a protected file can't be opened. Nobody can recover it, so keep the password somewhere safe.</p>
-        <label class="check"><input type="checkbox" id="show-passwords">Show passwords</label>
-        <button type="submit" class="main">Save backup file</button>
-        <p id="last-backup"></p>
-        <div id="photo-backup" hidden>
+      <form id="save-form">
+        <section class="card backup-action">
+          <h2>Save</h2>
+          <p id="last-backup"></p>
+          <label class="field">Password (optional)<input type="password" id="new-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+          <label class="field">Repeat password<input type="password" id="repeat-password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+          <p>Without the password, a protected file can't be opened. Nobody can recover it, so keep the password somewhere safe.</p>
+          <label class="check"><input type="checkbox" id="show-passwords">Show passwords</label>
+          <button type="submit" class="main">Save backup file</button>
+        </section>
+        <section class="card backup-action" id="photo-backup" hidden>
+          <h2>Photos</h2>
           <p id="photo-count"></p>
-          <button type="button" id="save-photos">Save photo file</button>
           <p id="last-photo-file"></p>
-        </div>
+          <button type="button" id="save-photos">Save photo file</button>
+        </section>
       </form>
-      <div class="backup-action">
+      <section class="card backup-action">
+        <h2>Restore</h2>
+        <p>Restoring adds what is in the file. Where both have a reading, the most recently edited one is kept.</p>
         <button type="button" id="choose-restore">Restore from file</button>
         <input type="file" id="restore-file" hidden>
         <form id="unlock-form" hidden>
@@ -78,9 +88,9 @@
             <button type="button" id="cancel-restore">Cancel</button>
           </div>
         </form>
-        <p>Restoring adds what is in the file. Where both have a reading, the most recently edited one is kept.</p>
-      </div>
+      </section>
     </div>
+    <div id="appearance"></div>
     <p class="credit">Icons: Solar by 480 Design, CC BY 4.0.</p>
   </main>
 
@@ -180,10 +190,10 @@
   <div id="preview" aria-hidden="true"><svg class="before" aria-hidden="true"><use href="#today-solid"/></svg><svg class="before" aria-hidden="true"><use href="#log-solid"/></svg><svg class="before" aria-hidden="true"><use href="#notes-solid"/></svg><svg class="before" aria-hidden="true"><use href="#calendar-solid"/></svg></div>
 
   <nav id="bar" aria-label="Pages">
-    <a href="#/" data-pages="today" data-menu="menu-today" data-name="Today"><svg class="icon line" aria-hidden="true"><use href="#today-line"/></svg><svg class="icon solid" aria-hidden="true"><use href="#today-solid"/></svg>Today</a>
-    <a href="#/log" data-pages="log" data-menu="menu-log" data-name="Log"><svg class="icon line" aria-hidden="true"><use href="#log-line"/></svg><svg class="icon solid" aria-hidden="true"><use href="#log-solid"/></svg>Log</a>
-    <a href="#/notes" data-pages="notes" data-menu="menu-notes" data-name="Notes"><svg class="icon line" aria-hidden="true"><use href="#notes-line"/></svg><svg class="icon solid" aria-hidden="true"><use href="#notes-solid"/></svg>Notes</a>
-    <a href="#/calendar" data-pages="calendar" data-menu="menu-calendar" data-name="Calendar"><svg class="icon line" aria-hidden="true"><use href="#calendar-line"/></svg><svg class="icon solid" aria-hidden="true"><use href="#calendar-solid"/></svg>Calendar</a>
+    <a href="#/" data-pages="today" data-menu="menu-today" data-name="Today"><svg class="icon line" aria-hidden="true"><use href="#today-line"/></svg><svg class="icon solid" aria-hidden="true"><use href="#today-solid"/></svg><span class="tab-name">Today</span></a>
+    <a href="#/log" data-pages="log" data-menu="menu-log" data-name="Log"><svg class="icon line" aria-hidden="true"><use href="#log-line"/></svg><svg class="icon solid" aria-hidden="true"><use href="#log-solid"/></svg><span class="tab-name">Log</span></a>
+    <a href="#/notes" data-pages="notes" data-menu="menu-notes" data-name="Notes"><svg class="icon line" aria-hidden="true"><use href="#notes-line"/></svg><svg class="icon solid" aria-hidden="true"><use href="#notes-solid"/></svg><span class="tab-name">Notes</span></a>
+    <a href="#/calendar" data-pages="calendar" data-menu="menu-calendar" data-name="Calendar"><svg class="icon line" aria-hidden="true"><use href="#calendar-line"/></svg><svg class="icon solid" aria-hidden="true"><use href="#calendar-solid"/></svg><span class="tab-name">Calendar</span></a>
     <a href="#/findings" data-pages="insights" class="wide-only"><svg class="icon" aria-hidden="true"><use href="#side-insights"/></svg>Insights</a>
     <a href="#/projects" data-pages="projects" class="wide-only"><svg class="icon" aria-hidden="true"><use href="#side-projects"/></svg>Projects</a>
     <a href="#/decisions" data-pages="decisions" class="wide-only"><svg class="icon" aria-hidden="true"><use href="#side-decisions"/></svg>Decisions</a>

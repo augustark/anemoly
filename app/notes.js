@@ -34,7 +34,7 @@ export function withoutUsedThoughts(notes) {
 export const looseThoughts = (records) => withoutUsedThoughts(liveNotes(records))
   .filter(({ value }) => value.kind === 'inbox').sort(newestFirst);
 
-const todos = (records) => notesOfKind(records, 'todo');
+export const todos = (records) => notesOfKind(records, 'todo');
 
 // Dated ones first by date; the rest keep newest first.
 const byDue = (a, b) => (a.value.due ?? '9999').localeCompare(b.value.due ?? '9999');

@@ -11,7 +11,7 @@ import { BALANCE, BALANCE_AMOUNT, BALANCE_TRACKERS } from './balances.js';
 import { dueSection } from './duepage.js';
 import { categorySection } from './categorypanel.js';
 import { CATEGORY, CATEGORY_LIMIT, categoryList, categoryName } from './categories.js';
-import { WEEKDAYS } from './workout.js';
+import { WEEKDAYS, inWeekOrder } from './workout.js';
 
 const trackerFor = (id) => TRACKERS.find((tracker) => tracker.id === id);
 const SPENDING = trackerFor('spending');
@@ -189,7 +189,8 @@ function weekdayBlock(moves, today) {
   let content;
   if (!rows) content = note('This appears after 4 weeks of spending.');
   else if (!rows.length) content = note('No usual amounts yet.');
-  else content = factList(rows.map(({ day, average }) => [WEEKDAYS[day], formatAmount(average)]));
+  else content = factList(inWeekOrder(rows.map(({ day }) => day)).map((day) =>
+    [WEEKDAYS[day], formatAmount(rows.find((row) => row.day === day).average)]));
   return [
     el('h2', {}, 'Spending by weekday'),
     el('p', { className: 'hint' }, 'Average over the last 8 weeks. Only days with spending are counted.'),

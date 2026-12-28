@@ -1,7 +1,7 @@
 import { TRACKERS, localDate, shiftDay, dateLabel } from './trackers.js';
 import { addMonths, monthStart } from './due.js';
 import { median } from './charts.js';
-import { weekdayOf } from './workout.js';
+import { startOfWeek } from './workout.js';
 import { clockTime, clockMinutes, clockQuantiles, lengthText, timestampAt } from './sleep.js';
 import { PAST_WEEKS, USUAL_WINDOW_DAYS, readingsOf, usualWeekdays } from './facts.js';
 
@@ -140,7 +140,7 @@ export function usualFastTimes(records, today) {
 }
 
 export function weeklyFastCounts(records, today) {
-  const thisWeek = shiftDay(today, -weekdayOf(today));
+  const thisWeek = startOfWeek(today);
   const fasts = fastList(records, today);
   return Array.from({ length: PAST_WEEKS }, (_, index) => {
     const start = shiftDay(thisWeek, -7 * index);

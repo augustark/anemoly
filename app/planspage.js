@@ -1,6 +1,6 @@
 import {
   PLAN, KINDS, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, NEW_ROW_SETS, WEEKDAYS, exercisesOf, plansOf, parsePlanRow,
-  planProblem, planSavePlan, planRemovePlan, isPlannedOn, weekdaysText, runningProgram,
+  planProblem, planSavePlan, planRemovePlan, isPlannedOn, weekdaysText, weekOrder, runningProgram,
 } from './workout.js';
 import { localDate } from './trackers.js';
 import { el, button, field, say, reconcile, isRepeatTap, twoStep } from './ui.js';
@@ -67,7 +67,7 @@ export function dayPicker(legend) {
     currentTarget.setAttribute('aria-pressed', String(!isChosen(currentTarget))), { 'aria-pressed': 'false' }));
   return {
     element: el('fieldset', { className: 'watch-picker' }, el('legend', {}, legend),
-      el('div', { className: 'options weekdays' }, ...buttons)),
+      el('div', { className: 'options weekdays' }, ...weekOrder().map((day) => buttons[day]))),
     read: () => buttons.flatMap((node, day) => (isChosen(node) ? [day] : [])),
     show: (days = []) => buttons.forEach((node, day) => node.setAttribute('aria-pressed', String(days.includes(day)))),
   };

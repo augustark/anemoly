@@ -221,11 +221,11 @@ export function comparisonStatement(records, month) {
   return `${formatAmount(Math.abs(change))} ${change < 0 ? 'lower' : 'higher'} than last month`;
 }
 
-export function budgetStatement({ limits, spending, bills }, month) {
+export function budgetOf({ limits, spending, bills }, month) {
   const limit = limits
     .filter((record) => !record.deleted && record.date <= month)
     .sort((a, b) => b.date.localeCompare(a.date))[0];
-  if (!limit) return { carried: null, text: '' };
+  if (!limit) return null;
   const inMonth = (date) => date?.startsWith(month.slice(0, 7));
   const spent = [
     ...spending.filter((record) => !record.deleted && inMonth(record.date)).map((record) => record.value.amount),
@@ -233,7 +233,13 @@ export function budgetStatement({ limits, spending, bills }, month) {
       .filter(({ deleted, value }) => !deleted && isPayment(value) && inMonth(value.doneOn))
       .map(({ value }) => paidAmount(value) ?? 0),
   ];
-  const left = sumMoney([limit.value, ...spent.map((amount) => -amount)]);
+  return { limit, left: sumMoney([limit.value, ...spent.map((amount) => -amount)]) };
+}
+
+export function budgetStatement(records, month) {
+  const budget = budgetOf(records, month);
+  if (!budget) return { carried: null, text: '' };
+  const { limit, left } = budget;
   const carried = limit.date === month ? null : limit.value;
   const result = left < 0 ? `${formatAmount(-left)} over the limit` : `${formatAmount(left)} left`;
   if (carried === null) return { carried, text: result };
