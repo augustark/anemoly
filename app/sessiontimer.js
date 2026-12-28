@@ -35,13 +35,13 @@ export const removeProject = (id) => change((records) => ({ writes: planRemovePr
 
 export const runningSession = () => readRunning(localStorage.getItem(RUNNING_KEY));
 
-function beginSession(tracker, project) {
+export function beginSession(tracker, project) {
   if (runningSession()) return;
   const running = { startedAt: new Date().toISOString(), tracker, ...(project && { project }) };
   localStorage.setItem(RUNNING_KEY, JSON.stringify(running));
 }
 
-async function finishSession() {
+export async function finishSession() {
   const running = runningSession();
   if (!running) return;
   const session = { ...running, endedAt: new Date().toISOString() };

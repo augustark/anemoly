@@ -199,3 +199,16 @@ test('a newer kind of note is refused as too new, and damaged ones as damaged', 
   for (const value of bad) rejects(file([noted(value)]), DAMAGED);
   rejects(file([noted({}, { id: 'a/b' })]), DAMAGED);
 });
+
+const alarm = (value, extra = {}) => reading('sleep-alarm', value, { id: 'sleep-alarm', ...extra });
+
+test('the sleep alarm survives a round trip', () => {
+  const entries = [alarm({ time: '06:40', on: true })];
+  assert.deepEqual(parseBackup(file(entries)).entries, entries);
+});
+
+test('invalid sleep alarms are refused', () => {
+  const invalid = [{ time: '24:00', on: true }, { time: '6:40', on: true }, { time: '06:40' }, { time: '06:40', on: 'yes' }, '06:40'];
+  for (const value of invalid) rejects(file([alarm(value)]), DAMAGED);
+  rejects(file([reading('sleep-alarm', { time: '06:40', on: true })]), DAMAGED);
+});

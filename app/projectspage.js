@@ -9,11 +9,10 @@ import { PROJECTS_HASH, projectHash, projectItems } from './projects.js';
 import { thoughtsIn } from './notebook.js';
 import { act, loadRowDetails, noteForm, noteRow, showNotebooks } from './noterow.js';
 import { putProjectAway, removeProject, saveProject } from './sessiontimer.js';
-import { saveChange } from './fastingpage.js';
 import { habitList } from './habits.js';
 import { habitRecords } from './habitactions.js';
 import {
-  byId, button, el, enqueue, field, isOn, isRepeatTap, lineItem, nameForm, note, reconcile, replaceHash, twoStep,
+  byId, button, el, enqueue, field, isOn, isRepeatTap, lineItem, nameForm, note, reconcile, replaceHash, twoStep, saveChange,
 } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 

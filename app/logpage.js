@@ -8,7 +8,9 @@ import {
 import { UNITS, preferenceOf, shownWeight, savedWeight, weightUnit, inShownUnit } from './units.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
 import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalComparison } from './balances.js';
-import { byId, el, button, say, enqueue, isOn, isRepeatTap, undoToast } from './ui.js';
+import { byId, el, button, say, enqueue, isOn, isRepeatTap, undoToast, withUnits } from './ui.js';
+import { startSleep } from './sleeppage.js';
+import { SLEEP_STARTED_KEY } from './sleep.js';
 import { pickDate } from './pickers.js';
 import { todayPanel } from './todaypage.js';
 import { trackerName, trackerHash } from './trackerpage.js';
@@ -541,7 +543,7 @@ function trackerLine(tracker, control, preference) {
   control.show = (entries) => {
     show(entries);
     const summary = summaryOf(tracker, entries, preference);
-    fold.textContent = summary ?? empty;
+    fold.replaceChildren(...withUnits(summary ?? empty));
     fold.classList.toggle('value', summary !== null);
     fold.setAttribute('aria-label', `${tracker.label}: ${summary ?? empty}`);
   };
@@ -557,15 +559,26 @@ function logCard(key, name, href) {
   const detail = el('p', { className: 'detail' });
   const week = el('span', { className: 'week-count' });
   const actions = el('div', { className: 'card-actions' });
-  const element = el('li', { className: 'card log-card', 'data-tracker': key },
-    el('div', { className: 'card-head' }, nameLink(name, href), value), detail,
+  const head = el('div', { className: 'card-head' }, nameLink(name, href), value);
+  const element = el('li', { className: 'card log-card', 'data-tracker': key }, head, detail,
     el('div', { className: 'card-foot' }, week, actions));
+  let fold;
   return {
     element,
     actions,
+    // The value itself becomes the button that opens the panel.
+    foldFrom(toggle, name) {
+      fold = toggle;
+      fold.className = 'value';
+      fold.dataset.name = name;
+      value.replaceWith(fold);
+    },
     show(facts, marks, noun) {
-      value.textContent = facts.value ?? '';
-      detail.textContent = facts.detail;
+      const text = facts.value ?? (fold ? 'Log' : '');
+      (fold ?? value).replaceChildren(...withUnits(text));
+      fold?.setAttribute('aria-label', `${fold.dataset.name}: ${text}`);
+      detail.replaceChildren(...withUnits(facts.detail ?? ''));
+      detail.hidden = !facts.detail;
       if (!marks) return;
       const count = marks.filter(Boolean).length;
       week.replaceChildren(
@@ -592,11 +605,17 @@ function trackerCard(tracker, control, date, habits) {
     const options = control.element.querySelector('.options');
     for (const node of options.querySelectorAll('button')) node.setAttribute('aria-label', `${node.textContent}: ${tracker.label}`);
     card.actions.append(options);
+  } else if (tracker.id === 'sleep') {
+    // Start sleep is the card's button; typing the hours opens from the value.
+    control.element.querySelector('.sleep-timer').remove();
+    card.foldFrom(foldButton(tracker.id, panel, 'Log', name), name);
+    const start = button('Start sleep', startSleep, { className: 'button' });
+    start.hidden = Boolean(localStorage.getItem(SLEEP_STARTED_KEY));
+    card.actions.append(start);
   } else {
-    const labels = { [HABITS.id]: 'Log', spending: 'Add spending', sleep: 'Hours', weight: 'Add' };
+    const labels = { [HABITS.id]: 'Log', spending: 'Add spending', weight: 'Add' };
     card.actions.append(foldButton(tracker.id, panel, labels[tracker.id], name));
   }
-  if (tracker.id === 'sleep') card.actions.append(control.element.querySelector('.sleep-timer'));
   const workout = tracker.id === 'training' && el('a', { className: 'button' });
   if (workout) card.actions.append(workout);
   card.summarise = ({ records, habitData, units }) => {
@@ -632,7 +651,7 @@ function monthLine(control, month) {
     const total = element.querySelector('.total:not([hidden])')?.textContent.replace(/^Total /, '');
     const typed = element.querySelector('input').value;
     const summary = total ?? (typed && formatAmount(Number(typed)));
-    fold.textContent = summary || 'Add';
+    fold.replaceChildren(...withUnits(summary || 'Add'));
     fold.classList.toggle('value', Boolean(summary));
     fold.setAttribute('aria-label', `${tracker.label}: ${summary || 'Add'}`);
   };

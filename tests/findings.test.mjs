@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aboutIds, findingChoices, findingSources, findingsFor, CAVEAT } from '../app/findings.js';
+import { aboutIds, findingChoices, findingSources, findingsFor, findingsAbout, CAVEAT } from '../app/findings.js';
 import { TRACKERS, shiftDay } from '../app/trackers.js';
 import { clockText } from '../app/sleep.js';
 
@@ -284,4 +284,19 @@ test('a full page over a year is quick', () => {
 
 test('a note about bedtime is a note about Sleep, once', () => {
   assert.deepEqual(aboutIds(['bedtime', 'sleep', 'mood']), ['sleep', 'mood']);
+});
+
+test('a tracker page finds the linked pairs that involve it, worded from the rules', () => {
+  const trained = (index) => index % 3 === 0;
+  const records = [
+    ...series('training', 60, trained),
+    ...series('sleep', 60, (index) => (index > 0 && trained(index - 1) ? 8 : 7)),
+  ];
+  const data = { settings: onlyOn('training', 'sleep'), records, today: dayAt(60) };
+  const steps = [...findingsAbout(['sleep'], data)];
+  const found = steps.flatMap((step) => step.found);
+  assert.ok(found.some(({ sentence }) => sentence === 'On days with Training, you slept about 60 min longer.'),
+    found.map(({ sentence }) => sentence).join(' | '));
+  assert.ok(steps.some(({ compared }) => compared));
+  assert.deepEqual([...findingsAbout(['water'], data)].flatMap((step) => step.found), []);
 });

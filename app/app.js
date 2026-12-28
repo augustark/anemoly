@@ -103,7 +103,10 @@ function route() {
   const current = page?.id === 'tracker' && !isSideTracker(own) ? 'log' : own;
   byId('daily').dataset.view = dailyView();
   byId('daily').hidden = Boolean(page);
-  bar.classList.toggle('off-on-phone', PAGES_WITHOUT_PHONE_BAR.includes(current));
+  // Sleep and Fasting fill the whole screen while running.
+  const full = page?.full ?? '';
+  document.documentElement.dataset.full = full;
+  bar.classList.toggle('off-on-phone', Boolean(full) || PAGES_WITHOUT_PHONE_BAR.includes(current));
   byId('capture-open').classList.toggle('narrow-hidden', current === 'training');
   sideMenu.close();
   tabBar.reset();

@@ -9,10 +9,9 @@ import { JOURNAL } from './journal.js';
 import { ROUTINE_SOURCES, routineList, routineDays, runHash } from './routines.js';
 import { routinesView, runView, editView } from './routinepage.js';
 import {
-  el, button, say, note, factList, reconcile, twoStep, isOn, isRepeatTap, nameForm, guarded,
+  el, button, say, note, factList, reconcile, twoStep, isOn, isRepeatTap, nameForm, guarded, saveChange,
 } from './ui.js';
 import { getSettings, entriesOfTrackers } from './store.js';
-import { saveChange } from './fastingpage.js';
 
 const PAGE_HASH = '#/tracker/habits';
 const MARK = '●';

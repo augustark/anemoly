@@ -1,5 +1,6 @@
 import { addMonths, monthStart, monthName } from './due.js';
 import { parseNumber } from './trackers.js';
+import { changeTracker } from './store.js';
 import { monthDates } from './facts.js';
 import { WEEKDAYS, weekOrder, columnOf } from './workout.js';
 
@@ -56,6 +57,12 @@ export const field = (label, control) => el('label', { className: 'field' }, lab
 
 export const factList = (facts) => el('ul', { className: 'due-items' }, ...facts.map(([name, value]) =>
   el('li', { className: 'latest' }, el('span', { className: 'item-name' }, name), el('span', {}, value))));
+
+const UNIT_WORDS = /(?<=\d)( (?:h|min|kg|lb|cm|in|reps|hours|days|left))\b/;
+
+// The unit after a number is smaller and lighter than the number, in every reading.
+export const withUnits = (text) => String(text).split(UNIT_WORDS)
+  .map((part, index) => (index % 2 ? el('span', { className: 'unit' }, part) : part));
 
 export const note = (text) => el('p', { className: 'empty' }, text);
 
@@ -114,6 +121,34 @@ export function saveThenRefresh(write, refresh, saveFailed, loadFailed) {
     await refresh();
     return saved;
   }, loadFailed);
+}
+
+// For writes that resolve to why nothing was written, if so.
+export async function saveChange(write, refresh) {
+  let problem;
+  const saved = await saveThenRefresh(async () => {
+    problem = await write();
+  }, refresh, "Couldn't save that reading. Try again.", "Couldn't open your readings. Close the app and open it again.");
+  if (problem) say(problem);
+  return Boolean(saved) && !problem;
+}
+
+// Saves, then offers to put every record the write touched back as it was. load reads the records it can touch,
+// and also undoes what was kept outside them, such as a timer's start.
+export async function saveWithUndo(message, write, load, refresh, also) {
+  const before = new Map((await load()).map((record) => [record.id, record]));
+  if (!await saveChange(write, refresh)) return false;
+  const after = new Map((await load()).map((record) => [record.id, record]));
+  const restored = [...new Set([...before.keys(), ...after.keys()])]
+    .filter((id) => before.get(id)?.editedAt !== after.get(id)?.editedAt)
+    .map((id) => before.get(id) ?? { ...after.get(id), value: null, deleted: true });
+  if (restored.length || also) {
+    undoToast(message, () => saveChange(async () => {
+      if (restored.length) await changeTracker(restored[0].trackerId, () => restored);
+      also?.();
+    }, refresh));
+  }
+  return true;
 }
 
 // A field for one amount of one month, saved on change. Built once and kept, so typing survives other saves.

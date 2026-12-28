@@ -1,0 +1,301 @@
+// The parts every tracker page is built from. Sleep's History and Patterns set their layout.
+import { localDate, shiftDay, dayLabel, dateLabel } from './trackers.js';
+import { dayAndMonth, monthName } from './due.js';
+import { WEEKDAYS, weekOrder, weekdayOf, startOfWeek } from './workout.js';
+import { lengthText, clockTime } from './sleep.js';
+import { sleepDays } from './facts.js';
+import { findingSources, findingsAbout, CAVEAT } from './findings.js';
+import { entriesWithHabits } from './habitactions.js';
+import { getSettings } from './store.js';
+import { el, button, note, withUnits } from './ui.js';
+import { openSheet } from './sheet.js';
+import { dateSheet, timeSheet, timeText } from './pickers.js';
+
+const SVG = 'http://www.w3.org/2000/svg';
+const FULL_WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const WEEKS_SHOWN = 4;
+const OLDEST_STRENGTH = 0.6;
+const NIGHTS_COMPARED = 14;
+
+export const svg = (tag, attributes = {}, ...children) => {
+  const node = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  node.append(...children);
+  return node;
+};
+
+export const icon = (name, className = 'icon') => svg('svg', { class: className, 'aria-hidden': 'true' }, svg('use', { href: `#${name}` }));
+
+export const section = (title, ...children) => el('section', {}, el('h2', {}, title), ...children);
+
+export const small = (text) => el('p', { className: 'small-note' }, text);
+
+export const percent = (fraction) => `${fraction * 100}%`;
+
+export const monthWord = (date) => monthName(date).split(' ')[0];
+
+// A time, with "yesterday" or the day when it isn't today.
+export function sinceText(startedAt, today = localDate()) {
+  const date = localDate(new Date(startedAt));
+  const time = clockTime(startedAt);
+  if (date === today) return time;
+  return date === shiftDay(today, -1) ? `${time} yesterday` : `${dateLabel(date, today)}, ${time}`;
+}
+
+export const actions = (...buttons) => el('div', { className: 'actions' }, ...buttons);
+
+export const mainButton = (text, onclick, properties = {}) => button(text, onclick, { className: 'main', ...properties });
+
+// The latest reading, large, with its name above and what it says below.
+export const latestReading = (label, value, ...lines) => [
+  el('p', { className: 'muted reading-label' }, label),
+  el('p', { className: 'reading' }, ...withUnits(value)),
+  ...lines.filter(Boolean).map((line) => el('p', { className: 'muted' }, line)),
+];
+
+// items: { key, name, detail?, value, onOpen?, label? }. The whole row opens it.
+export function entryRows(items) {
+  return el('ul', { className: 'entry-rows' }, ...items.map(({ key, name, detail, value, onOpen, label }) => el('li', {},
+    el('div', { className: 'what' },
+      onOpen ? button(name, onOpen, { className: 'open-row', 'data-key': key ?? name, ...(label && { 'aria-label': label }) })
+        : el('span', {}, name),
+      ...(detail ? [el('span', { className: 'detail' }, detail)] : [])),
+    el('strong', { className: 'value' }, ...withUnits(value)))));
+}
+
+const weekName = (start, today) => {
+  const end = shiftDay(start, 6);
+  const sameMonth = start.slice(0, 7) === end.slice(0, 7);
+  const from = sameMonth ? String(Number(start.slice(8))) : dayAndMonth(start);
+  const year = end.slice(0, 4) === today.slice(0, 4) ? '' : ` ${end.slice(0, 4)}`;
+  return `${from} to ${dayAndMonth(end)}${year}`;
+};
+
+// Newest first. items have a date and what entryRows takes; summaryOf says what a week holds.
+export function historyByWeek(items, summaryOf, today = localDate()) {
+  // ponytail: every week is drawn at once; draw a few months at a time if years of readings make it slow.
+  return [...Map.groupBy(items, ({ date }) => startOfWeek(date))].map(([start, own]) => el('section', {},
+    el('div', { className: 'headed' }, el('h2', {}, weekName(start, today)), el('span', { className: 'muted small' }, summaryOf(own))),
+    entryRows(own)));
+}
+
+// Each column is a weekday. values are Monday first, and words puts a value in text.
+export function weeklyCycle({ statement, values, words, peak, caption }) {
+  const highest = Math.max(...values);
+  const columns = el('div', { className: 'columns', role: 'img', 'aria-label': `${statement} ${weekOrder()
+    .map((day) => `${WEEKDAYS[day]} ${words(values[day])}`).join(', ')}` },
+  ...weekOrder().map((day) => el('span', { className: day === peak ? 'peak' : '' },
+    el('small', {}, day === peak ? words(values[day]) : ''),
+    el('i', { style: `height: ${highest ? (values[day] / highest) * 6 : 0}rem` }),
+    WEEKDAYS[day])));
+  return [el('p', {}, statement), columns, small(caption)];
+}
+
+export const weekdayName = (day) => FULL_WEEKDAYS[day];
+
+// stateOn(date) is true, false or 'running'.
+export function fourWeeks(today, stateOn, { label, caption }) {
+  const first = shiftDay(startOfWeek(today), -7 * (WEEKS_SHOWN - 1));
+  const rows = Array.from({ length: WEEKS_SHOWN }, (_, week) => {
+    const start = shiftDay(first, 7 * week);
+    const strength = OLDEST_STRENGTH + (1 - OLDEST_STRENGTH) * (week / (WEEKS_SHOWN - 1));
+    const cells = Array.from({ length: 7 }, (_, day) => {
+      const date = shiftDay(start, day);
+      const state = date > today ? false : stateOn(date);
+      const className = state === 'running' ? 'running' : state ? 'yes' : '';
+      return el('i', { className, style: className === 'yes' ? `opacity: ${strength}` : '' });
+    });
+    return [el('span', {}, dayAndMonth(start)), ...cells];
+  });
+  const count = rows.flat().filter((node) => node.classList.contains('yes')).length;
+  return section('Last 4 weeks',
+    el('div', { className: 'day-grid', role: 'img', 'aria-label': `${label}: ${count} of the last ${WEEKS_SHOWN} weeks' days` },
+      el('span', {}), ...weekOrder().map((day) => el('b', {}, WEEKDAYS[day][0])), ...rows.flat()),
+    small(caption));
+}
+
+// A line from `from` to `to`, with the usual range as a box and where I am as a dot.
+export function usualRuler({ from = 0, to, low, high, now, ticks, past = [], pastName = '' }) {
+  const at = (value) => percent(Math.min(1, Math.max(0, (value - from) / (to - from))));
+  // A usual range off the ruler, such as bedtime for a daytime sleep, is left out.
+  const hasUsual = low !== undefined && low >= from && low < to;
+  return el('div', { className: 'long-ruler' },
+    ...(hasUsual ? [el('p', { className: 'usual-name', style: `left: ${at((low + high) / 2)}; translate: -${at((low + high) / 2)}` }, 'Your usual')] : []),
+    el('div', { className: 'line', 'aria-hidden': 'true' },
+      ...(hasUsual ? [el('span', { className: 'usual-span', style: `left: ${at(low)}; width: calc(${at(high)} - ${at(low)})` })] : []),
+      el('span', { className: 'done', style: `width: ${at(now)}` }),
+      el('span', { className: 'now', style: `left: ${at(now)}` })),
+    el('div', { className: 'ticks', 'aria-hidden': 'true' },
+      ...ticks.map(([value, name]) => el('span', { style: `left: ${at(value)}; translate: -${at(value)}` }, name))),
+    ...(past.length
+      ? [el('div', { className: 'past-marks', 'aria-hidden': 'true' }, ...past.map((value) => el('i', { style: `left: ${at(value)}` }))), small(pastName)]
+      : []));
+}
+
+// ---------------------------------------------------------------- Findings
+
+const cache = new Map();
+const pause = () => new Promise((resolve) => setTimeout(resolve));
+
+async function loadFindings() {
+  const data = { settings: await getSettings(), records: await entriesWithHabits(findingSources()), today: localDate() };
+  const latest = data.records.reduce((newest, { editedAt }) => (editedAt > newest ? editedAt : newest), '');
+  const signature = JSON.stringify([data.today, data.records.length, latest, [...data.settings.values()]]);
+  return { data, signature };
+}
+
+// Steps through the findings, leaving the page free between choices. onStep returns true to stop.
+async function search(ids, onStep) {
+  const { data, signature } = await loadFindings();
+  const key = ids.join(' ');
+  let entry = cache.get(key);
+  if (entry?.signature !== signature) {
+    entry = { signature, found: [], compared: false, steps: findingsAbout(ids, data), isDone: false };
+    cache.set(key, entry);
+  }
+  while (!entry.isDone && !onStep(entry)) {
+    await pause();
+    const { value, done } = entry.steps.next();
+    if (done) entry.isDone = true;
+    else {
+      entry.found.push(...value.found);
+      entry.compared ||= value.compared;
+    }
+  }
+  return entry;
+}
+
+// One row on an Overview that opens Patterns. Hidden until something has moved together.
+export function findingLink(ids, href) {
+  const element = el('section', { hidden: true });
+  search(ids, ({ found }) => found.length > 0).then(({ found }) => {
+    if (!found.length) return;
+    element.hidden = false;
+    element.replaceChildren(el('h2', {}, 'Finding'), el('a', { className: 'finding-link', href },
+      icon('finding'), el('span', {}, found[0].sentence), icon('right', 'icon muted')));
+  }).catch(console.error);
+  return element;
+}
+
+const comparisonBars = ({ rows, from, to }) => el('ul', { className: 'comparison-bars' }, ...rows.map(({ name, value, text }) =>
+  el('li', {}, el('span', { className: 'pair-line' }, el('span', {}, name), el('strong', { className: 'value' }, ...withUnits(text))),
+    el('span', { className: 'line', 'aria-hidden': 'true' }, el('i', { style: `left: ${percent((value - from) / (to - from || 1))}` })))));
+
+const findingCard = (finding) => el('div', { className: 'card finding' },
+  el('p', {}, el('strong', {}, finding.sentence)),
+  comparisonBars(finding),
+  small(`Compared over ${finding.counts}.`),
+  small(CAVEAT));
+
+export function findingsSection(ids, name) {
+  const body = el('div', {}, el('p', { className: 'muted', role: 'status' }, 'Looking for findings...'));
+  search(ids, () => false).then(({ found, compared }) => {
+    if (found.length) return body.replaceChildren(...found.map(findingCard));
+    body.replaceChildren(note(compared
+      ? `Nothing has clearly moved with ${name} so far.`
+      : 'Not enough days yet. Findings need about 3 weeks of readings on both sides.'));
+  }).catch((error) => {
+    console.error(error);
+    body.replaceChildren(note("Couldn't look for findings."));
+  });
+  return section(`Findings with ${name}`, body);
+}
+
+// ---------------------------------------------------------------- Comparing with nights
+
+const BAND = { from: 360, to: 480 };
+
+// The last nights as short bars, with a dot under a night whose day before is in `marked`.
+export function nightsBeside(records, today, { marked, what, usual }) {
+  const days = sleepDays(records, today);
+  const dates = Array.from({ length: NIGHTS_COMPARED }, (_, index) => shiftDay(today, index - NIGHTS_COMPARED + 1));
+  const lengths = dates.map((date) => {
+    const day = days.get(date);
+    return day?.night?.minutes ?? day?.typedMinutes ?? null;
+  });
+  const known = lengths.filter(Boolean);
+  if (!known.length) return note('No nights in the last two weeks to compare.');
+  const from = Math.floor(Math.min(BAND.from, ...known) / 60) * 60;
+  const to = Math.ceil(Math.max(BAND.to, ...known) / 60) * 60;
+  const y = (length) => 100 - ((length - from) / (to - from)) * 88;
+  const middle = (index) => 39 + index * 22.6;
+  const plot = svg('svg', { class: 'nights-plot', viewBox: '0 0 343 146', role: 'img', 'aria-label': `Time asleep on the last ${NIGHTS_COMPARED} nights, with a dot for ${what} the day before` },
+    ...[from, to].map((value) => svg('text', { x: 0, y: y(value) + 4 }, `${value / 60} h`)),
+    ...(usual ? [svg('path', { d: `M28 ${y(usual)}H341`, class: 'usual-line' })] : []),
+    ...dates.flatMap((date, index) => [
+      ...(lengths[index] ? [svg('rect', { x: middle(index) - 8, y: y(lengths[index]) - 2.5, width: 16, height: 5, rx: 2.5, class: 'night-mark' })] : []),
+      ...(marked.has(shiftDay(date, -1)) ? [svg('circle', { cx: middle(index), cy: 117, r: 3.5, class: 'night-mark' })] : []),
+      svg('text', { x: middle(index), y: 140, 'text-anchor': 'middle' }, WEEKDAYS[weekdayOf(date)][0]),
+    ]));
+  return el('div', {}, plot, small(`Each short bar is a night, by the day you woke up.${
+    usual ? ` Blue line: your usual, ${lengthText(usual)}.` : ''} Dot: ${what} the day before.`));
+}
+
+// choices: [{ name, marked: Set of dates, what }]. A switch picks one when there is more than one.
+export function comparedWithSleep(records, today, choices, usual) {
+  const panel = el('div', {});
+  const tabs = choices.map(({ name }, index) => button(name, () => show(index)));
+  function show(chosen) {
+    tabs.forEach((tab, index) => tab.setAttribute('aria-pressed', String(index === chosen)));
+    panel.replaceChildren(nightsBeside(records, today, { ...choices[chosen], usual }));
+  }
+  show(0);
+  return [
+    ...(tabs.length > 1 ? [el('div', { className: 'switch', role: 'group', 'aria-label': 'Tracker to compare' }, ...tabs)] : []),
+    panel,
+  ];
+}
+
+// ---------------------------------------------------------------- Sheets
+
+export const sheetRow = (label, text, onclick) => {
+  const control = button(text, onclick, { className: 'sheet-picker', 'aria-haspopup': 'dialog', 'aria-label': `${label}: ${text}` });
+  return el('div', { className: 'form-row' }, el('span', {}, label), control);
+};
+
+// A sheet with date and time rows. fields are drawn again after each change. problem(draft) stops Save, and remark says more.
+export function draftSheet({ title, draft, rows, problem, remark = () => '', save, remove, heading = () => '' }) {
+  const body = el('div', {});
+  const length = el('strong', { className: 'value' });
+  const status = el('p', { className: 'small-note', role: 'status' });
+  const saveButton = mainButton('Save', async () => {
+    saveButton.disabled = true;
+    dialog.close();
+    await save(draft);
+  });
+  const buttons = [saveButton, button('Close', () => dialog.close()), ...(remove ? [button('Remove', () => {
+    dialog.close();
+    remove();
+  })] : [])];
+  const change = (update) => {
+    Object.assign(draft, update);
+    draw();
+  };
+  const pickDay = (label, key, max = localDate()) => sheetRow(label, dayLabel(draft[key], localDate()),
+    () => dateSheet({ title: label, start: draft[key], max }, (chosen) => chosen && change({ [key]: chosen })));
+  const pickTime = (label, key) => sheetRow(label, draft[key] ? timeText(draft[key]) : 'Not set',
+    () => timeSheet({ title: label, start: draft[key] }, (chosen) => chosen && change({ [key]: chosen })));
+  // Two times of one sheet, such as falling asleep and waking.
+  const pickRange = (label, startKey, endKey, isEnd = false) => {
+    const chosen = draft[isEnd ? endKey : startKey];
+    return sheetRow(label, chosen ? timeText(chosen) : 'Not set', () => timeSheet(
+      { title: 'Asleep and awake', start: draft[startKey], end: draft[endKey], range: true },
+      (start, end) => change({ [startKey]: start, [endKey]: end })));
+  };
+  function draw() {
+    const focused = [...body.querySelectorAll('button')].indexOf(document.activeElement);
+    body.replaceChildren(...rows({ pickDay, pickTime, pickRange, change, draft }));
+    body.querySelectorAll('button')[focused]?.focus();
+    const wrong = problem(draft);
+    saveButton.disabled = Boolean(wrong);
+    status.textContent = wrong || remark(draft);
+    length.textContent = heading(draft);
+  }
+  const dialog = openSheet({
+    title,
+    content: [el('div', { className: 'sheet-total' }, length), body, status],
+    actions: buttons,
+  });
+  draw();
+  return dialog;
+}

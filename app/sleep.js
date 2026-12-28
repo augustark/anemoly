@@ -10,6 +10,13 @@ const LONGEST_BREAK_IN_A_NIGHT = 2 * HOUR_MINUTES;
 const AXIS_STEP_HOURS = [1, 2, 3, 4, 6, 8, 12];
 const MOST_AXIS_INTERVALS = 3;
 
+export const SLEEP_ALARM = { id: 'sleep-alarm', label: 'Sleep alarm', type: 'sleepAlarm', multiple: true };
+export const ALARM_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export const alarmOf = (records) => records.find(({ id, deleted }) => id === SLEEP_ALARM.id && !deleted)?.value;
+
+export const alarmRecord = (value, date) => ({ id: SLEEP_ALARM.id, trackerId: SLEEP_ALARM.id, date, value });
+
 export const SLEEP_TIMES = { id: 'sleep-times', label: 'Sleep times', type: 'sleepTimes', multiple: true };
 
 const toHundredths = (hours) => Math.round(hours * 100) / 100;

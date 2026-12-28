@@ -321,7 +321,7 @@ function sideTexts(chosen, split) {
   return { yesText: `${counted(yes, 'day')} with ${amountText(chosen, split.cut)} or more`, noText: `${no} with less` };
 }
 
-export function findingsFor(id, { settings, records, today }) {
+function comparisonsOf(id, { settings, records, today }) {
   const live = records.filter(({ deleted }) => !deleted).map(asHabitReading);
   const context = {
     today: dayNumber(today),
@@ -341,18 +341,84 @@ export function findingsFor(id, { settings, records, today }) {
     const units = weekly ? weightUnits(chosen, result, context.today) : dayUnits(chosen, result, split);
     const waiting = waitingText(units, weekly);
     if (waiting) return { ...entry, waiting };
-    return { ...entry, text: resultText(chosen, result, units, unit), ...judged(units, result, weekly, unit) };
+    return { ...entry, result, units, text: resultText(chosen, result, units, unit), ...judged(units, result, weekly, unit) };
   });
 
   const tested = compared.filter(({ waiting }) => !waiting);
   const cutoff = discoveryCutoff(tested.map(({ p }) => p));
-  const listed = (entries, textKey = 'text') =>
-    entries.map((entry) => ({ id: entry.id, label: entry.label, text: entry[textKey] }));
   const isLinked = ({ holds, p }) => holds && p <= cutoff;
   return {
-    ...sideTexts(chosen, split),
-    linked: listed(tested.filter(isLinked)),
-    none: listed(tested.filter((entry) => !isLinked(entry))),
-    waiting: listed(compared.filter(({ waiting }) => waiting), 'waiting'),
+    chosen, split, unit,
+    linked: tested.filter(isLinked),
+    none: tested.filter((entry) => !isLinked(entry)),
+    waiting: compared.filter(({ waiting }) => waiting),
   };
+}
+
+export function findingsFor(id, data) {
+  const { chosen, split, linked, none, waiting } = comparisonsOf(id, data);
+  const listed = (entries, textKey = 'text') =>
+    entries.map((entry) => ({ id: entry.id, label: entry.label, text: entry[textKey] }));
+  return { ...sideTexts(chosen, split), linked: listed(linked), none: listed(none), waiting: listed(waiting, 'waiting') };
+}
+
+const capitalised = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function conditionOf(chosen, split) {
+  if (isYesKind(chosen)) return `days with ${resultLabel(chosen)}`;
+  if (chosen.type === 'bedtime') return `nights asleep before ${bedtimeText(split.cut)}`;
+  if (chosen.id === 'sleep') return `nights of ${amountText(chosen, split.cut)} or more`;
+  return `days with ${chosen.label.toLowerCase()} of ${amountText(chosen, split.cut)} or more`;
+}
+
+function sideNames(chosen, split, result) {
+  if (result.id === 'weight') return ['Weeks with more', 'Weeks with less'];
+  if (isYesKind(chosen)) return [`${NIGHT_IDS.has(result.id) ? 'After' : 'With'} ${chosen.label}`, 'Without'];
+  if (chosen.type === 'bedtime') return [`Before ${bedtimeText(split.cut)}`, 'Later'];
+  return [`${amountText(chosen, split.cut)} or more`, 'Less'];
+}
+
+const AXIS = { sleep: [360, 480] };
+
+// One linked pair, as a sentence and the two sides it compares. Every word and number comes from the rules above.
+function described(chosen, split, unit, { result, units, text }) {
+  const sides = sidesOf(units, 'value');
+  const [yes, no] = sides.map(mean);
+  const condition = conditionOf(chosen, split);
+  const after = `${chosen.id === 'sleep' || chosen.type === 'bedtime' ? 'After' : 'On'} ${condition}`;
+  const isMore = yes > no;
+  const minutes = Math.round(Math.abs(yes - no));
+  const isShare = isYesKind(result);
+  const rows = sideNames(chosen, split, result).map((name, side) => {
+    const value = isShare ? mean(sides[side]) : [yes, no][side];
+    let shown = isShare ? `${sum(sides[side])} of ${sides[side].length}` : amountText(result, value);
+    if (result.id === 'weight') shown = changeText(value, unit);
+    return { name, value, text: shown };
+  });
+  let sentence = `${after}, your ${result.label.toLowerCase()} averaged ${rows[0].text}, against ${rows[1].text}.`;
+  if (result.id === 'sleep') sentence = `${after}, you slept about ${minutes} min ${isMore ? 'longer' : 'less'}.`;
+  else if (result.type === 'bedtime') sentence = `${after}, you fell asleep about ${minutes} min ${isMore ? 'later' : 'earlier'}.`;
+  else if (result.id === 'weight') sentence = `${capitalised(chosen.label.toLowerCase())} and your weight in the week after moved together: ${text}.`;
+  else if (isShare) sentence = `${after}, ${resultLabel(result)} was ${isMore ? 'more' : 'less'} common.`;
+  const values = rows.map(({ value }) => value);
+  let scale = AXIS[result.id] ?? [0, isShare ? 1 : Math.max(...values) * 1.2];
+  if (result.id === 'weight') scale = [-Math.max(0.5, ...values.map(Math.abs)), Math.max(0.5, ...values.map(Math.abs))];
+  const counts = `${sides[0].length} against ${sides[1].length} ${result.id === 'weight' ? 'weeks' : 'days'}`;
+  return {
+    key: `${chosen.id} ${result.id}`, sentence, rows, counts,
+    from: Math.min(scale[0], ...values), to: Math.max(scale[1], ...values),
+  };
+}
+
+// The linked pairs that involve any of `ids`, one choice at a time, so a page can draw between steps.
+// Each step is { found, compared }: whether any pair with these had enough days to be judged.
+export function* findingsAbout(ids, data) {
+  const wanted = new Set(ids.includes('sleep') ? [...ids, BEDTIME.id] : ids);
+  const choices = findingChoices(data).sort((a, b) => wanted.has(b.id) - wanted.has(a.id));
+  for (const { id } of choices) {
+    const { chosen, split, unit, linked, none } = comparisonsOf(id, data);
+    const involved = (entry) => wanted.has(id) || wanted.has(entry.id);
+    const found = linked.filter(involved).map((entry) => described(chosen, split, unit, entry));
+    yield { found, compared: found.length > 0 || none.some(involved) };
+  }
 }

@@ -11,8 +11,9 @@ import { NOTED, detailsOn, minuteSums } from './daydetails.js';
 import { detailFields, saveDayDetails } from './daypanel.js';
 import { trackerNotes } from './aboutnotes.js';
 import { JOURNAL_PAGES } from './journalpage.js';
-import { saveChange } from './fastingpage.js';
-import { byId, el, enqueue, factList, note, replaceHash, table, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
+import {
+  byId, el, enqueue, factList, note, replaceHash, table, monthNav, dayButton, fillMonth, pressDay, saveChange,
+} from './ui.js';
 import { entriesOfTrackers } from './store.js';
 import { TRAINING_PAGES } from './trainingpage.js';
 import { SLEEP_PAGES } from './sleeppage.js';
@@ -272,7 +273,7 @@ function showTrackerPage(tracker) {
 // An item page has no page links: switching from it would leave its list behind it in the history.
 function showNamedPage(tracker, { pages, load, trackerIds }, page, itemId) {
   const hasNotes = itemId === undefined && PATHS_WITH_NOTES.includes(page.path) && tracker.id !== PAGE_WITHOUT_NOTES;
-  const tabs = pages.filter(({ view }) => view);
+  const tabs = pages.filter(({ view, label }) => view && label);
   const links = itemId === undefined && tabs.length > 1 ? tabs.map((other) => pageLink(tracker, other, page.path)) : [];
   const host = frame(tracker, itemId === undefined ? tabHash(tracker) : pageHash(tracker, page.backPath ?? page.path), links);
   const showLinksInUse = (data) => links.forEach((link, index) => {
@@ -304,5 +305,5 @@ export function trackerPageFor(hash) {
   const screen = { id, label: named.title };
   const page = named.pages.find((candidate) => candidate.path === path);
   if (rest.length || !(itemId === undefined ? page?.view : page?.itemView)) return undefined;
-  return { id: 'tracker', nav: id, show: () => showNamedPage(screen, named, page, itemId) };
+  return { id: 'tracker', nav: id, full: page.full, show: () => showNamedPage(screen, named, page, itemId) };
 }

@@ -14,7 +14,7 @@ function hoursRecord(tracker, date, hours) {
 
 const sleepRecords = (tracker, date, hours, times) => [hoursRecord(tracker, date, hours), times];
 
-async function finishSleep(tracker) {
+export async function finishSleep(tracker) {
   const startedAt = localStorage.getItem(SLEEP_STARTED_KEY);
   if (!startedAt) return;
   const now = new Date();

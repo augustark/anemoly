@@ -19,7 +19,7 @@ import {
   sleepFacts, weightFacts, spentOn, weekOf, weekMarks, habitState, routineProgress, splitDue, comingEvents, nextPlanned,
   laterTodos,
 } from './daily.js';
-import { byId, el, button, isOn, note, reconcile, undoToast, saveThenRefresh } from './ui.js';
+import { byId, el, button, isOn, note, reconcile, undoToast, saveThenRefresh, withUnits } from './ui.js';
 import { entriesOfTrackers, entriesOn } from './store.js';
 
 const LATER_TODOS_SHOWN = 5;
@@ -70,7 +70,7 @@ function tick(name, isDone, onTap) {
 const line = (key, signature, ...children) => ({ key, signature, build: () => el('li', {}, ...children.filter(Boolean)) });
 
 const fact = (name, href, value, detail) =>
-  line(name, [value, detail], what(name, href, detail), el('strong', { className: 'value' }, value));
+  line(name, [value, detail], what(name, href, detail), el('strong', { className: 'value' }, ...withUnits(value)));
 
 function weekTable() {
   const body = el('tbody');

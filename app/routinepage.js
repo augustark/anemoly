@@ -9,11 +9,12 @@ import {
 } from './routines.js';
 import { JOURNAL, JOURNAL_LIMIT, entryText } from './journal.js';
 import { passageOn } from './passages.js';
-import { el, button, field, say, note, lineItem, reconcile, twoStep, replaceHash, isRepeatTap, nameForm } from './ui.js';
+import {
+  el, button, field, say, note, lineItem, reconcile, twoStep, replaceHash, isRepeatTap, nameForm, saveChange,
+} from './ui.js';
 import { changeTrackers, entriesOfTrackers, entriesOn } from './store.js';
 import { UNITS } from './units.js';
 import { orderedRows, dayPicker, textInput } from './planspage.js';
-import { saveChange } from './fastingpage.js';
 
 const LIST_HASH = '#/tracker/habits/routines';
 const KIND_LABELS = { habit: 'Habit', tracker: 'Tracker', text: 'Text', question: 'Question', reading: 'Reading' };

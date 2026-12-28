@@ -16,7 +16,7 @@ const FILES = [
   'measurements.js', 'measurementspage.js', 'timer.js', 'fasting.js', 'fasttimer.js', 'fastingpage.js',
   'interests.js', 'sessiontimer.js', 'interestpage.js', 'habits.js', 'habitactions.js', 'habitpage.js',
   'routines.js', 'routinepage.js', 'passages.js',
-  'daydetails.js', 'daypanel.js', 'journal.js', 'journalpage.js', 'findings.js', 'findingspage.js', 'notes.js', 'notespage.js', 'todaypage.js', 'logpage.js', 'daily.js', 'livecard.js', 'settingspanel.js', 'backuppanel.js', 'appearance.js', 'allnotes.js', 'noterow.js', 'aboutnotes.js', 'notebook.js', 'notepage.js', 'projects.js', 'projectspage.js', 'photos.js', 'photosection.js', 'photofile.js',
+  'daydetails.js', 'daypanel.js', 'journal.js', 'journalpage.js', 'findings.js', 'findingspage.js', 'notes.js', 'notespage.js', 'todaypage.js', 'logpage.js', 'daily.js', 'livecard.js', 'trackerparts.js', 'settingspanel.js', 'backuppanel.js', 'appearance.js', 'allnotes.js', 'noterow.js', 'aboutnotes.js', 'notebook.js', 'notepage.js', 'projects.js', 'projectspage.js', 'photos.js', 'photosection.js', 'photofile.js',
 ];
 
 // No skipWaiting: a new release takes over once the app is fully closed, so old and new modules never mix.

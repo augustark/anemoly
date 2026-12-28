@@ -80,6 +80,43 @@ export function usualByWeekday(readings, today) {
   });
 }
 
+export const CYCLE_WEEKS = 8;
+
+// The last weeks, newest first, each as the dates of its seven days ending on the same weekday as today.
+const lastWeeks = (today) => Array.from({ length: CYCLE_WEEKS }, (_, week) =>
+  Array.from({ length: 7 }, (_, day) => shiftDay(today, -7 * week - day)));
+
+const onlyPeak = (values) => {
+  const most = Math.max(...values.map((value) => value ?? -1));
+  const peaks = values.flatMap((value, day) => (value === most ? [day] : []));
+  return most > 0 && peaks.length === 1 ? peaks[0] : null;
+};
+
+// Monday first: the usual reading on each weekday, and in how many of the last weeks the highest one had the week's largest.
+export function weeklyAmounts(readings, today) {
+  if (!usualWindow(readings, today)) return null;
+  const weeks = lastWeeks(today);
+  const dates = weeks.flat().filter((date) => readings.has(date));
+  const byDay = byWeekday(dates);
+  if (byDay.some((own) => own.length < USUAL_WEEKDAY_READINGS)) return null;
+  const values = byDay.map((own) => median(own.map((date) => readings.get(date))));
+  const peak = onlyPeak(values);
+  const seen = peak === null ? 0 : weeks.filter((week) => {
+    const logged = week.filter((date) => readings.has(date));
+    const top = Math.max(...logged.map((date) => readings.get(date)));
+    return logged.some((date) => weekdayOf(date) === peak && readings.get(date) === top);
+  }).length;
+  return { values, peak, seen };
+}
+
+// Monday first: in how many of the last weeks there was a reading on each weekday.
+export function weeklyDays(readings, today) {
+  if (!usualWindow(readings, today)) return null;
+  const values = byWeekday(lastWeeks(today).flat().filter((date) => readings.has(date))).map((own) => own.length);
+  const peak = onlyPeak(values);
+  return { values, peak, seen: peak === null ? 0 : values[peak] };
+}
+
 export function weekTotals(readings, today) {
   const thisWeek = startOfWeek(today);
   const total = (start) => {

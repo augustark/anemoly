@@ -25,7 +25,7 @@ export const removeFastDay = (date) => change((records) => planRemoveDay(records
 
 export const tapFastDay = (date) => change((records) => planTapDay(records, date));
 
-async function finishFast() {
+export async function finishFast() {
   const startedAt = localStorage.getItem(FASTING_STARTED_KEY);
   if (!startedAt) return;
   const fast = { startedAt, endedAt: new Date().toISOString() };

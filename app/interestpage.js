@@ -1,313 +1,374 @@
-import { localDate } from './trackers.js';
-import { fullDate } from './due.js';
+import { localDate, shiftDay, dayLabel, dateLabel } from './trackers.js';
+import { addMonths, monthStart } from './due.js';
 import { weekdaysText } from './workout.js';
-import { lengthText, wallClock, sleepFromTimes } from './sleep.js';
-import { readingsOf, usualWeekdays } from './facts.js';
+import { lengthText, clockTime, wallClock, sleepFromTimes, SLEEP_TIMES } from './sleep.js';
+import { readingsOf, sleepDays, usualValue, usualWeekdays, weeklyDays, USUAL_WINDOW_DAYS } from './facts.js';
+import { againstUsual, usualRange } from './daily.js';
 import {
   INTEREST_TRACKERS, INTEREST_IDS, KIND_WORDS, PROJECT, SESSION, PROJECT_NAME_LIMIT, SESSION_NOTE_LIMIT,
-  USUAL_LENGTH_SESSIONS, sessionMinutes, projectList, projectName, visibleRecords, datedText, sessionList,
-  projectFacts, monthTime, projectTime, usualSessionMinutes,
+  USUAL_LENGTH_SESSIONS, sessionMinutes, projectList, projectName, visibleRecords, sessionList, projectFacts,
+  monthTime, projectTime, usualSessionMinutes, isTooLong, RUNNING_KEY,
 } from './interests.js';
 import {
-  saveSession, removeSession, saveProject, runningSession, fillProjects,
-  sessionPanel,
+  saveSession, removeSession, saveProject, runningSession, fillProjects, beginSession, finishSession,
 } from './sessiontimer.js';
+import { NOTE } from './notes.js';
+import { projectHash, projectItems } from './projects.js';
 import {
-  el, button, field, say, note, factList, table, reconcile, twoStep, isOn,
-  nameForm, lineItem, guarded,
+  el, button, field, note, saveChange, saveWithUndo, undoToast, isOn, guarded, withUnits,
 } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
-import { saveChange } from './fastingpage.js';
-import { projectHash } from './projects.js';
+import { openSheet } from './sheet.js';
+import {
+  icon, section, small, latestReading, actions, mainButton, entryRows, historyByWeek, weeklyCycle, weekdayName,
+  fourWeeks, usualRuler, findingLink, monthWord, findingsSection, comparedWithSleep, sinceText, draftSheet,
+} from './trackerparts.js';
 
 const PAGE_HASH = '#/tracker/interests';
-const EARLIEST_DATE = '2000-01-01';
-const RECENT_ITEMS = 10;
 const ALL_OFF = 'Hobbies and Learning are off. ';
-
-const kindTitle = { hobbies: 'Hobby', learning: 'Learning' };
+const KIND_TITLES = { hobbies: 'Hobby', learning: 'Learning' };
+const PAGE_TITLE = 'Hobbies and Interests';
+const RULER_MINUTES = 2 * 60;
+const TICK_MS = 15_000;
+const MINUTE_MS = 60_000;
+const DEFAULT_LENGTH_MINUTES = 60;
+const NOT_YET = 'Not yet';
 
 async function load() {
   const settings = await getSettings();
   const on = INTEREST_TRACKERS.filter((tracker) => isOn(tracker, settings)).map(({ id }) => id);
   const records = await entriesOfTrackers([SESSION.id, PROJECT.id, ...INTEREST_IDS]);
-  return { on, records: visibleRecords(records, on) };
+  const notes = await entriesOfTrackers([NOTE.id]);
+  const sleep = await entriesOfTrackers(['sleep', SLEEP_TIMES.id]);
+  return { on, records: visibleRecords(records, on), notes, sleep };
 }
+
+const loadOwn = () => entriesOfTrackers([SESSION.id, ...INTEREST_IDS]);
 
 const onlyWhenOn = (view) => guarded(view, ALL_OFF);
 
-const kindSelect = () => el('select', {}, ...INTEREST_IDS.map((id) => el('option', { value: id }, kindTitle[id])));
+const timeRange = ({ startedAt, endedAt }) => `${clockTime(startedAt)} to ${clockTime(endedAt)}`;
+const minutesSince = (startedAt) => Math.max(0, Math.floor((Date.now() - Date.parse(startedAt)) / MINUTE_MS));
+const timeOrNone = (minutes) => (minutes ? lengthText(minutes) : 'none');
 
-// Offers the trackers that are on, and hides the choice when there is only one.
-function showKinds(select, labelled, on) {
-  for (const option of select.options) option.hidden = option.disabled = !on.includes(option.value);
-  if (!on.includes(select.value)) select.value = on[0];
-  labelled.hidden = on.length < 2;
+const datesDone = (records, today) => new Set([
+  ...INTEREST_IDS.flatMap((id) => [...readingsOf(records, id, today).keys()]),
+  ...sessionList(records, today).map(({ date }) => date),
+]);
+
+const recentLengths = (records, today) => {
+  const earliest = shiftDay(today, -USUAL_WINDOW_DAYS);
+  return sessionList(records, today).filter(({ entry, date }) => entry && date >= earliest)
+    .map(({ entry }) => sessionMinutes(entry.value));
+};
+
+const itemValue = ({ entry, minutes }) => {
+  if (entry) return lengthText(sessionMinutes(entry.value));
+  return minutes ? lengthText(minutes) : 'Done';
+};
+
+// Adds a session, or changes `entry`.
+function sessionSheet({ records, on, refresh, entry, date }) {
+  const saved = entry?.value;
+  const at = saved && { start: wallClock(saved.startedAt), end: wallClock(saved.endedAt) };
+  const projects = projectList(records);
+  const sessionOf = (draft) => {
+    const times = sleepFromTimes(draft.date, draft.start, draft.end, saved && { startedAt: saved.startedAt, wokeAt: saved.endedAt });
+    return {
+      tracker: draft.tracker, startedAt: times.startedAt, endedAt: times.wokeAt, project: draft.project, note: draft.note,
+    };
+  };
+  draftSheet({
+    title: entry ? 'Edit a session' : 'Add a session',
+    draft: {
+      tracker: saved?.tracker ?? on[0],
+      date: at?.end.date ?? date ?? localDate(),
+      start: at?.start.time ?? wallClock(new Date(Date.now() - DEFAULT_LENGTH_MINUTES * MINUTE_MS)).time,
+      end: at?.end.time ?? wallClock(new Date()).time,
+      project: saved?.project ?? '',
+      note: saved?.note ?? '',
+    },
+    rows: ({ pickDay, pickRange, change, draft }) => {
+      const kind = el('select', {}, ...on.map((id) => el('option', { value: id }, KIND_TITLES[id])));
+      kind.value = draft.tracker;
+      kind.onchange = () => change({ tracker: kind.value, project: '' });
+      const project = el('select', {});
+      const offered = fillProjects(project, projects, draft.tracker, draft.project, saved?.project);
+      project.onchange = () => change({ project: project.value });
+      const text = el('input', { type: 'text', maxLength: SESSION_NOTE_LIMIT, autocomplete: 'off', value: draft.note });
+      text.oninput = () => { draft.note = text.value; };
+      return [
+        ...(!entry && on.length > 1 ? [field('Type', kind)] : []),
+        pickDay('Date it ended', 'date'), pickRange('Started', 'start', 'end'), pickRange('Ended', 'start', 'end', true),
+        ...(offered ? [field('Project', project)] : []),
+        field('Note (optional)', text),
+      ];
+    },
+    heading: (draft) => lengthText(Math.max(0, sessionMinutes(sessionOf(draft)))),
+    problem: (draft) => {
+      const { startedAt, endedAt } = sessionOf(draft);
+      if (Date.parse(endedAt) > Date.now()) return 'That end time is still to come.';
+      if (sessionMinutes({ startedAt, endedAt }) < 1) return 'The end must be after the start.';
+      return '';
+    },
+    save: (draft) => saveWithUndo(`${dayLabel(draft.date, localDate())} saved.`,
+      () => saveSession(sessionOf(draft), entry), loadOwn, refresh),
+    remove: entry && (() => saveWithUndo('Session removed.', () => removeSession(entry), loadOwn, refresh)),
+  });
 }
 
-const itemKey = ({ date, tracker, entry }) => entry?.id ?? `${date}/${tracker}`;
+function startSession(tracker, project, refresh) {
+  if (runningSession()) return;
+  beginSession(tracker, project);
+  refresh();
+}
 
-const projectLink = ({ id, name }) => el('a', { href: projectHash(id) }, name);
+async function done(refresh) {
+  const running = localStorage.getItem(RUNNING_KEY);
+  if (!running) return;
+  await saveWithUndo('Session ended.', finishSession, loadOwn, refresh,
+    () => localStorage.setItem(RUNNING_KEY, running));
+}
 
-function overview(refresh) {
-  let projects = [];
-  let on = [];
-  const kind = kindSelect();
+function stopWithoutSaving(refresh) {
+  const running = localStorage.getItem(RUNNING_KEY);
+  localStorage.removeItem(RUNNING_KEY);
+  refresh();
+  undoToast('Stopped. Not saved.', () => {
+    localStorage.setItem(RUNNING_KEY, running);
+    refresh();
+  });
+}
+
+// ---------------------------------------------------------------- Overview
+
+function ruler(records, startedAt, today) {
+  const range = usualRange(recentLengths(records, today), USUAL_LENGTH_SESSIONS);
+  const elapsed = minutesSince(startedAt);
+  const scale = Math.ceil(Math.max(RULER_MINUTES, range?.high ?? 0, elapsed) / 60) * 60;
+  const step = scale > 6 * 60 ? 180 : 60;
+  return usualRuler({
+    to: scale,
+    ...(range && { low: range.low, high: range.high }),
+    now: elapsed,
+    ticks: Array.from({ length: Math.floor(scale / step) + 1 }, (_, index) => [index * step, `${(index * step) / 60} h`]),
+  });
+}
+
+function runningPanel(records, running, today, refresh) {
+  const name = projectName(projectList(records), running.project) ?? KIND_TITLES[running.tracker];
+  const over = isTooLong({ startedAt: running.startedAt, endedAt: new Date().toISOString() });
+  return el('div', { className: 'live panel' },
+    el('p', { className: 'label' }, `${name} now`),
+    el('p', { className: 'number' }, ...withUnits(lengthText(minutesSince(running.startedAt)))),
+    el('p', { className: 'muted' }, `Since ${sinceText(running.startedAt, today)}`),
+    ruler(records, running.startedAt, today),
+    ...(over ? [el('p', {}, 'The session timer has run for over 24 hours. Stop it and enter the times yourself.')] : []),
+    actions(...(over ? [] : [mainButton('Done', () => done(refresh), { 'aria-label': 'End session' })]),
+      button('Stop without saving', () => stopWithoutSaving(refresh), { className: 'plain' })));
+}
+
+function startBlock(records, on, today, refresh) {
+  const [last] = sessionList(records, today);
+  const projects = projectList(records);
+  const kind = el('select', {}, ...on.map((id) => el('option', { value: id }, KIND_TITLES[id])));
   const project = el('select', {});
-  const kindField = field('Type', kind);
   const projectField = field('Project', project);
   const showProjects = () => {
     projectField.hidden = !fillProjects(project, projects, kind.value);
   };
   kind.onchange = showProjects;
+  showProjects();
+  const usual = usualSessionMinutes(records, today);
+  const minutes = last?.entry ? sessionMinutes(last.entry.value) : null;
+  return [
+    ...(last ? latestReading(
+      `Last session, ${dayLabel(last.date, today).replace(/^(Today|Yesterday)/, (name) => name.toLowerCase())}`,
+      itemValue(last),
+      [KIND_TITLES[last.tracker], projectName(projects, last.entry?.value.project), last.entry && timeRange(last.entry.value)]
+        .filter(Boolean).join(', '),
+      minutes !== null && usual !== null && againstUsual(minutes / 60, usual / 60))
+      : [el('p', { className: 'muted reading-label' }, 'No sessions yet.')]),
+    ...(on.length > 1 ? [field('Type', kind)] : []),
+    projectField,
+    actions(mainButton('Start session', () => startSession(kind.value, project.value, refresh)),
+      button('Add a session', () => sessionSheet({ records, on, refresh }))),
+  ];
+}
 
-  const current = el('section', {});
-  const recent = el('section', {});
-  const openProjects = el('section', {});
-  const panel = sessionPanel({
-    startLabel: 'Start session',
-    startFields: [kindField, projectField],
-    choice: () => [kind.value, project.value],
-    shows: () => true,
-    projects: () => projects,
-  }, (write) => saveChange(write, refresh));
-  return {
-    element: el('div', {}, current, panel.element, recent, openProjects),
-    show({ on: shown, records }) {
-      const today = localDate();
-      on = shown;
-      projects = projectList(records);
-      showKinds(kind, kindField, on);
-      showProjects();
+function overview(refresh) {
+  const element = el('div', {});
+  let ticking;
+  function show({ on, records }) {
+    clearInterval(ticking);
+    const today = localDate();
+    const running = runningSession();
+    const current = running ? [runningPanel(records, running, today, refresh)] : startBlock(records, on, today, refresh);
+    const days = datesDone(records, today);
+    element.replaceChildren(
+      ...current,
+      fourWeeks(today, (date) => (date === today && running && !days.has(date) ? 'running' : days.has(date)), {
+        label: 'Days with a hobby or learning',
+        caption: `Filled: a day with a hobby or learning.${running ? ' Orange dot: running now.' : ''}`,
+      }),
+      findingLink(on, `${PAGE_HASH}/patterns`));
+    if (running) {
+      ticking = setInterval(() => {
+        if (!element.isConnected) return clearInterval(ticking);
+        current[0].querySelector('.number').replaceChildren(...withUnits(lengthText(minutesSince(running.startedAt))));
+        current[0].querySelector('.long-ruler').replaceWith(ruler(records, running.startedAt, today));
+      }, TICK_MS);
+    }
+  }
+  return { element, show };
+}
 
-      const running = runningSession();
-      if (running) {
-        const soFar = Math.max(0, sessionMinutes({ startedAt: running.startedAt, endedAt: new Date().toISOString() }));
-        current.replaceChildren(el('h2', {}, 'Running session'),
-          el('p', {}, `${projectName(projects, running.project) ?? kindTitle[running.tracker]}, ${lengthText(soFar)} so far`));
-      } else {
-        current.replaceChildren(el('h2', {}, 'Session'));
-      }
-      panel.render();
+// ---------------------------------------------------------------- Projects
 
-      const items = sessionList(records, today).slice(0, RECENT_ITEMS);
-      recent.replaceChildren(el('h2', {}, 'Recent'), items.length
-        ? el('ul', { className: 'due-items' }, ...items.map((item) =>
-          el('li', {}, datedText(item, today, projectName(projects, item.entry?.value.project)))))
-        : note('No sessions yet.'));
-      const open = projects.filter(({ away }) => !away);
-      openProjects.replaceChildren(...(open.length ? [
-        el('h2', {}, 'Projects'),
-        el('ul', { className: 'due-items' }, ...open.map((item) => el('li', {}, projectLink(item)))),
-      ] : []));
-    },
-  };
+const countText = (count, word) => count > 0 && `${count} ${word}${count === 1 ? '' : 's'}`;
+
+function projectRow(records, notes, project, today) {
+  const { minutes, last } = projectFacts(records, project.id, today);
+  const items = projectItems(notes, project.id);
+  const detail = [KIND_TITLES[project.tracker], countText(items.open.length, 'open to-do'), countText(items.notes.length, 'note')]
+    .filter(Boolean).join(', ');
+  return el('li', {}, el('div', { className: 'what' },
+    el('a', { className: 'open-row', href: projectHash(project.id) }, project.name), el('span', { className: 'detail' }, detail)),
+  el('div', { className: 'project-time' }, ...(last ? [
+    el('strong', { className: 'value' }, ...withUnits(lengthText(minutes))),
+    el('span', { className: 'detail' }, `Last ${dateLabel(last, today).replace(/^(Today|Yesterday)/, (name) => name.toLowerCase())}`),
+  ] : [])), icon('right', 'icon onward'));
+}
+
+function addProjectSheet(on, refresh) {
+  const name = el('input', { type: 'text', maxLength: PROJECT_NAME_LIMIT, autocomplete: 'off' });
+  const kind = el('select', {}, ...on.map((id) => el('option', { value: id }, KIND_TITLES[id])));
+  const save = mainButton('Add', async () => {
+    if (await saveChange(() => saveProject({ name: name.value, tracker: kind.value }), refresh)) dialog.close();
+  }, { 'aria-label': 'Add project' });
+  const dialog = openSheet({
+    title: 'Add a project',
+    content: [field('Name', name), ...(on.length > 1 ? [field('Type', kind)] : [])],
+    actions: [save, button('Close', () => dialog.close())],
+  });
+  name.focus();
 }
 
 function projectsView(refresh) {
-  const heading = el('h2', { tabIndex: -1 }, 'Projects');
-  const list = el('ul', { className: 'due-items' });
-  const empty = note('No current projects.');
-  const awayList = el('ul', { className: 'due-items' });
-  const away = el('details', {}, el('summary', {}, 'Put away'), awayList);
-  const kind = kindSelect();
-  const kindField = field('Type', kind);
-  const add = nameForm({
-    limit: PROJECT_NAME_LIMIT,
-    fields: [kindField],
-    buttons: [el('button', { type: 'submit', 'aria-label': 'Add project' }, 'Add')],
-  }, async (name, form) => {
-    const saved = await saveChange(() => saveProject({ name, tracker: kind.value }), refresh);
-    if (saved && form.querySelector('input').value === name) form.reset();
-  });
-
+  const element = el('div', {});
   return {
-    element: el('div', {}, heading, list, empty,
-      el('details', {}, el('summary', { 'aria-label': 'Add a project' }, 'Add'), add), away),
-    show({ on, records }) {
+    element,
+    show({ on, records, notes }) {
       const today = localDate();
       const projects = projectList(records);
+      const list = (own) => el('ul', { className: 'entry-rows' }, ...own.map((project) => projectRow(records, notes, project, today)));
       const open = projects.filter((project) => !project.away);
       const closed = projects.filter((project) => project.away);
-      showKinds(kind, kindField, on);
-      const rows = (items) => items.map((project) => {
-        const { minutes, last } = projectFacts(records, project.id, today);
-        const details = [
-          on.length > 1 && kindTitle[project.tracker],
-          last ? `${lengthText(minutes)} in total, last ${fullDate(last)}` : 'No sessions yet',
-        ];
-        return {
-          key: project.id,
-          signature: JSON.stringify([project.name, details]),
-          build: () => lineItem(projectLink(project), ...details),
-        };
-      });
-      empty.hidden = open.length > 0;
-      away.hidden = !closed.length;
-      reconcile(list, rows(open), heading);
-      reconcile(awayList, rows(closed), heading);
+      element.replaceChildren(
+        open.length ? list(open) : note('No current projects.'),
+        ...(closed.length ? [el('details', {}, el('summary', {}, 'Put away'), list(closed))] : []),
+        actions(button('Add a project', () => addProjectSheet(on, refresh))));
     },
   };
 }
 
-function sessionForm({ entry, save, cancel }) {
-  const today = localDate();
-  const saved = entry?.value;
-  const at = saved && { start: wallClock(saved.startedAt), end: wallClock(saved.endedAt) };
-  const kind = kindSelect();
-  const kindField = field('Type', kind);
-  if (saved) kind.value = saved.tracker;
-  const date = el('input', { type: 'date', min: EARLIEST_DATE, max: today, defaultValue: at?.end.date ?? today });
-  const start = el('input', { type: 'time', defaultValue: at?.start.time ?? '' });
-  const end = el('input', { type: 'time', defaultValue: at?.end.time ?? '' });
-  const project = el('select', {});
-  const projectField = field('Project', project);
-  const text = el('input', { type: 'text', maxLength: SESSION_NOTE_LIMIT, autocomplete: 'off', defaultValue: saved?.note ?? '' });
-  const form = el('form', { className: 'due-form', noValidate: true },
-    ...(entry ? [] : [kindField]),
-    field('Date it ended', date),
-    el('div', { className: 'pair' }, field('Start time', start), field('End time', end)),
-    projectField,
-    field('Note (optional)', text),
-    el('div', { className: 'actions' },
-      el('button', { type: 'submit' }, entry ? 'Save' : 'Add'),
-      ...(cancel ? [button('Cancel', cancel)] : [])));
-
-  let projects = [];
-  const showProjects = (chosen) => {
-    const offered = fillProjects(project, projects, kind.value, chosen, saved?.project);
-    projectField.hidden = !offered;
-  };
-  kind.onchange = () => showProjects();
-
-  let shown = [];
-  let saving = false;
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (saving) return;
-    if (!(date.value >= EARLIEST_DATE)) return say('Choose the date it ended.');
-    if (!start.value || !end.value) return say('Enter both times.');
-    const times = sleepFromTimes(date.value, start.value, end.value,
-      saved && { startedAt: saved.startedAt, wokeAt: saved.endedAt });
-    const session = {
-      tracker: kind.value, startedAt: times.startedAt, endedAt: times.wokeAt, project: project.value, note: text.value,
-    };
-    saving = true;
-    if (await save(session) && !entry) {
-      form.reset();
-      showKinds(kind, kindField, shown);
-      showProjects('');
-    }
-    saving = false;
-  };
-
-  return {
-    element: form,
-    update(on, list) {
-      shown = on;
-      projects = list;
-      if (!entry) showKinds(kind, kindField, on);
-      showProjects(project.options.length ? project.value : saved?.project ?? '');
-    },
-  };
-}
-
-function historyRow(item, { on, projects, today }, refresh) {
-  const { entry } = item;
-  const text = datedText(item, today, projectName(projects, entry?.value.project));
-  const element = el('li', {});
-  if (!entry) {
-    element.append(text);
-    return element;
-  }
-  const showText = () => {
-    const edit = button('Edit', showForm, { 'aria-label': `Edit session ${text}` });
-    element.replaceChildren(el('span', {}, text),
-      ...(entry.value.note ? [el('span', { className: 'detail' }, entry.value.note)] : []),
-      el('div', { className: 'actions' }, edit, twoStep({
-        action: `remove session ${entry.id}`, trigger: 'Remove', confirm: 'Remove', question: 'Remove this session?',
-        className: 'remove', 'aria-label': `Remove session ${text}`,
-        run: () => saveChange(() => removeSession(entry), refresh),
-      })));
-    return edit;
-  };
-  function showForm() {
-    const cancel = () => {
-      say('');
-      showText().focus();
-    };
-    const save = async (session) => {
-      const done = await saveChange(() => saveSession(session, entry), refresh);
-      // A save that changes nothing shown leaves the row in place, so the form has to close itself.
-      if (done && element.isConnected) cancel();
-      return done;
-    };
-    const form = sessionForm({ entry, save, cancel });
-    form.update(on, projects);
-    element.replaceChildren(form.element);
-    element.querySelector('input').focus();
-  }
-  showText();
-  return element;
-}
+// ---------------------------------------------------------------- History
 
 function historyView(refresh) {
-  const heading = el('h2', { tabIndex: -1 }, 'All sessions');
-  const list = el('ul', { className: 'due-items' });
-  const empty = note('No sessions yet.');
-  const add = sessionForm({ save: (session) => saveChange(() => saveSession(session), refresh) });
+  const element = el('div', {});
   return {
-    element: el('div', {}, el('details', {}, el('summary', {}, 'Add a session'), add.element), heading, empty, list),
+    element,
     show({ on, records }) {
       const today = localDate();
       const projects = projectList(records);
-      const items = sessionList(records, today);
-      add.update(on, projects);
-      empty.hidden = items.length > 0;
-      reconcile(list, items.map((item) => ({
-        key: itemKey(item),
-        signature: JSON.stringify([today, item, projectName(projects, item.entry?.value.project)]),
-        build: () => historyRow(item, { on, projects, today }, refresh),
-      })), heading);
+      const items = sessionList(records, today).map((item) => {
+        const { date, tracker, entry, minutes } = item;
+        const saved = entry?.value;
+        const detail = [
+          KIND_TITLES[tracker], saved && timeRange(saved), projectName(projects, saved?.project), saved?.note,
+          !entry && (minutes ? 'No times' : 'Not timed'),
+        ].filter(Boolean).join(', ');
+        return {
+          date, key: entry?.id ?? `${date}/${tracker}`, name: dayLabel(date, today), detail, value: itemValue(item),
+          onOpen: entry && (() => sessionSheet({ records, on, refresh, entry })),
+        };
+      });
+      const running = runningSession();
+      element.replaceChildren(
+        ...(running ? [entryRows([{
+          name: 'Running', detail: `Since ${sinceText(running.startedAt, today)}`, value: lengthText(minutesSince(running.startedAt)),
+        }])] : []),
+        ...historyByWeek(items, (week) => `${week.length} ${week.length === 1 ? 'session' : 'sessions'}`, today),
+        ...(items.length || running ? [] : [note('No sessions yet.')]),
+        actions(button('Add a session', () => sessionSheet({ records, on, refresh }))));
     },
   };
 }
 
-function trackerBlock(tracker, records, today) {
-  const { thisMonth, lastMonth } = monthTime(records, tracker.id, today);
-  const weekdays = usualWeekdays(readingsOf(records, tracker.id, today), today);
-  const time = (minutes) => (minutes ? lengthText(minutes) : 'none');
+// ---------------------------------------------------------------- Patterns
+
+function usualRows(records, on, today) {
+  const usual = usualSessionMinutes(records, today);
+  const lastMonth = monthWord(addMonths(monthStart(today), -1));
   return [
-    el('h2', {}, kindTitle[tracker.id]),
-    el('p', { className: 'hint' }, tracker.id === 'learning' ? 'Time counts each day’s total.' : 'Time counts timed sessions only.'),
-    factList([['This month', time(thisMonth)], ['Last month', time(lastMonth)]]),
-    el('h2', {}, `Usual ${KIND_WORDS[tracker.id]} days`),
-    weekdays
-      ? el('p', {}, weekdaysText(weekdays) || 'No usual days')
-      : note('Usual days appear after 4 weeks of readings.'),
+    {
+      name: 'Session length',
+      value: usual === null ? NOT_YET : lengthText(usual),
+      detail: usual === null ? `Needs ${USUAL_LENGTH_SESSIONS} timed sessions in 8 weeks.` : 'Last 8 weeks',
+    },
+    ...on.flatMap((id) => {
+      const weekdays = usualWeekdays(readingsOf(records, id, today), today);
+      const { thisMonth, lastMonth: before } = monthTime(records, id, today);
+      let days = NOT_YET;
+      if (weekdays) days = weekdaysText(weekdays) || 'No usual days';
+      return [
+        { name: `Usual ${KIND_WORDS[id]} days`, value: days, detail: weekdays ? '' : 'Appears after 4 weeks of readings.' },
+        {
+          name: `${KIND_TITLES[id]} in ${monthWord(today)}`, value: timeOrNone(thisMonth),
+          detail: `${lastMonth}: ${timeOrNone(before)}. ${id === 'learning' ? 'Time counts each day’s total.' : 'Time counts timed sessions only.'}`,
+        },
+      ];
+    }),
   ];
+}
+
+function cycle(records, today) {
+  const readings = new Map([...datesDone(records, today)].sort().map((date) => [date, true]));
+  const days = weeklyDays(readings, today);
+  if (!days) return [note('The weekly cycle appears after 4 weeks of readings.')];
+  const { values, peak, seen } = days;
+  return weeklyCycle({
+    statement: peak === null ? 'No weekday stands out.' : `Most on ${weekdayName(peak)}s, ${seen} of the last 8 weeks.`,
+    values,
+    words: (value) => `${value} of 8`,
+    peak,
+    caption: 'Each column: weeks with a hobby or learning on that weekday, over the last 8 weeks.',
+  });
 }
 
 function patternsView() {
   const element = el('div', {});
   return {
     element,
-    show({ on, records }) {
+    show({ on, records, sleep }) {
       const today = localDate();
-      const rows = projectTime(records, today);
-      const usual = usualSessionMinutes(records, today);
-      const time = (minutes) => (minutes ? lengthText(minutes) : 'none');
+      const byProject = projectTime(records, today);
+      const lastMonth = monthWord(addMonths(monthStart(today), -1));
+      const nights = sleepDays(sleep, today);
+      const usualSleep = usualValue(readingsOf(sleep, 'sleep', today), today);
+      const done = new Set(datesDone(records, today));
       element.replaceChildren(
-        ...INTEREST_TRACKERS.filter(({ id }) => on.includes(id)).flatMap((tracker) => trackerBlock(tracker, records, today)),
-        el('h2', {}, 'Time by project'),
-        rows.length
-          ? table(['Project', 'This month', 'Last month'],
-            rows.map(({ name, thisMonth, lastMonth }) => [name, time(thisMonth), time(lastMonth)]))
-          : note('No timed sessions this month or last.'),
-        el('h2', {}, 'Usual session length'),
-        usual === null
-          ? note(`Needs ${USUAL_LENGTH_SESSIONS} timed sessions in 8 weeks.`)
-          : el('p', {}, `${lengthText(usual)}, last 8 weeks`));
+        section('What is usual', entryRows(usualRows(records, on, today))),
+        section('Weekly cycle', ...cycle(records, today)),
+        section('Time by project', byProject.length
+          ? entryRows(byProject.map(({ name, thisMonth, lastMonth: before }) =>
+            ({ name, value: timeOrNone(thisMonth), detail: `${lastMonth}: ${timeOrNone(before)}` })))
+          : note('No timed sessions this month or last.')),
+        findingsSection(on, PAGE_TITLE),
+        ...(nights.size ? [section('Compare with Sleep', ...comparedWithSleep(sleep, today,
+          [{ name: 'Sleep', marked: done, what: 'a hobby or learning' }],
+          usualSleep === null ? null : Math.round(usualSleep * 60)))] : []),
+        small('Time by project compares this month with last month.'));
     },
   };
 }

@@ -5,9 +5,10 @@ import {
   entryText, eventsNear,
 } from './journal.js';
 import { EVENT } from './events.js';
-import { el, button, field, say, reconcile, twoStep, isOn, guarded } from './ui.js';
+import {
+  el, button, field, say, reconcile, twoStep, isOn, guarded, saveChange,
+} from './ui.js';
 import { changeTracker, entriesOfTrackers, getSettings } from './store.js';
-import { saveChange } from './fastingpage.js';
 
 const PAGE_SIZE = 100;
 const SNIPPET_LENGTH = 30;

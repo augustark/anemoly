@@ -6,8 +6,7 @@ import { withHabits } from './habits.js';
 import { entriesWithHabits } from './habitactions.js';
 import { trackerHash } from './trackerpage.js';
 import {
-  byId, el, button, field, note, say, enqueue, isOn, reconcile, saveThenRefresh, twoStep, monthNav, dayButton,
-  fillMonth, pressDay,
+  byId, el, button, field, note, say, enqueue, isOn, reconcile, saveThenRefresh, twoStep, monthNav, dayButton, fillMonth, pressDay, saveChange,
 } from './ui.js';
 import { dueForm, dueRows, allDueSections, addDue } from './duepage.js';
 import { entriesOfTrackers, getSettings, putEntry, changeLinked } from './store.js';
@@ -22,7 +21,6 @@ import { CATEGORY } from './categories.js';
 import { NOTE } from './notes.js';
 import { JOURNAL, JOURNAL_LIMIT, entriesAbout, entryText } from './journal.js';
 import { saveEntry } from './journalpage.js';
-import { saveChange } from './fastingpage.js';
 import { peopleFold, showPeople } from './peoplepicker.js';
 
 const LOAD_FAILED = "Couldn't open your calendar. Close the app and open it again.";

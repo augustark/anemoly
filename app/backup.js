@@ -11,7 +11,7 @@ import {
 import {
   BALANCE, BALANCE_AMOUNT, BALANCE_NAME_LIMIT, BALANCE_TYPES, amountId, balanceKey,
 } from './balances.js';
-import { SLEEP_TIMES, isSleep } from './sleep.js';
+import { SLEEP_TIMES, SLEEP_ALARM, ALARM_TIME, isSleep } from './sleep.js';
 import { FAST_TIMES, isFast } from './fasting.js';
 import { PROJECT, SESSION, INTEREST_IDS, PROJECT_NAME_LIMIT, SESSION_NOTE_LIMIT, isSession } from './interests.js';
 import { FEELING_DETAILS, FEELING_NOTE_LIMIT, REASON_LIMIT } from './feelings.js';
@@ -47,7 +47,7 @@ export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, APPEARANCE, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, SLEEP_ALARM, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, APPEARANCE, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 // Photos have a file of their own, so this one only says how many it leaves out.
 export const buildBackup = ({ entries, settings, photosLeftOut = 0 }, now = new Date()) =>
@@ -447,6 +447,12 @@ const valueReaders = {
     ensure(barNames === undefined || BAR_NAMES.includes(barNames));
     ensure(weekStart !== undefined || barNames !== undefined);
     return { ...(weekStart && { weekStart }), ...(barNames && { barNames }) };
+  },
+  sleepAlarm(value, tracker, { id }) {
+    ensure(isObject(value) && id === SLEEP_ALARM.id);
+    const { time, on } = value;
+    ensure(typeof time === 'string' && ALARM_TIME.test(time) && typeof on === 'boolean');
+    return { time, on };
   },
   measuredParts(value, tracker, { id }) {
     ensure(isObject(value) && id === MEASURED_PARTS.id);
