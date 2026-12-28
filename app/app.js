@@ -16,7 +16,10 @@ import {
 import { UNITS, preferenceOf, shownWeight, savedWeight } from './units.js';
 import { monthStart, monthName, comparisonStatement, budgetStatement } from './due.js';
 import { BALANCE, BALANCE_AMOUNT, BALANCE_TYPES, balancesOf, totalIn, totalComparison } from './balances.js';
-import { byId, el, button, say, enqueue, isOn, replaceHash, isRepeatTap } from './ui.js';
+import { byId, el, button, say, enqueue, isOn, replaceHash, isRepeatTap, undoToast } from './ui.js';
+import { startDropdowns } from './menu.js';
+import { startPickers, pickDate } from './pickers.js';
+import { closesOutside, makeSheet } from './sheet.js';
 import { DUE_PAGE_IDS } from './duepage.js';
 import { showCalendarPage } from './calendarpage.js';
 import { startTabBar } from './tabbar.js';
@@ -34,7 +37,7 @@ import { photoCountText } from './photos.js';
 import { todayPanel } from './todaypage.js';
 import { showConditionsPage } from './conditionspage.js';
 import { showWorkoutPage } from './workoutpage.js';
-import { trackerName, trackerPageFor } from './trackerpage.js';
+import { trackerName, trackerPageFor, isSideTracker } from './trackerpage.js';
 import { FEELINGS, planClearing, reasonChoices } from './feelings.js';
 import { addDetails } from './feelingpanel.js';
 import { NOTED, planDayReading, isDetailOf } from './daydetails.js';
@@ -93,6 +96,8 @@ const wideWindow = matchMedia('(min-width: 60rem)');
 
 const dayName = byId('day-name');
 const bar = byId('bar');
+const sideMenu = byId('drawer');
+const pageColumn = byId('page');
 const datePicker = byId('date-picker');
 const nextDay = byId('next-day');
 const restoreFile = byId('restore-file');
@@ -424,8 +429,10 @@ function listControl(tracker, date) {
       }
       for (const entry of entries.filter(({ id }) => !rows.has(id))) {
         const text = describe(tracker, entry.value);
-        const remove = button('Remove', () => commit(control, tracker, date, () =>
-          putEntry({ ...entry, value: null, deleted: true })), { className: 'remove', 'aria-label': `Remove ${text}` });
+        const remove = button('Remove', async () => {
+          const removed = await commit(control, tracker, date, () => putEntry({ ...entry, value: null, deleted: true }));
+          if (removed) undoToast('Removed', () => commit(control, tracker, date, () => putEntry(entry)));
+        }, { className: 'remove', 'aria-label': `Remove ${text}` });
         const question = entry.value.question ? [el('span', { className: 'detail' }, entry.value.question)] : [];
         const row = el('li', {}, el('span', {}, ...question, el('span', { className: 'answer' }, text)), remove);
         rows.set(entry.id, row);
@@ -902,10 +909,8 @@ const pages = {
 const dailyView = () => (location.hash === LOG_HASH ? 'log' : 'today');
 
 function markBar(current) {
-  // A wide window shows the log beside Today, under one link.
-  const shown = wideWindow.matches && current === 'log' ? 'today' : current;
-  for (const item of bar.children) {
-    if (item.dataset.pages.split(' ').includes(shown)) item.setAttribute('aria-current', 'page');
+  for (const item of [...bar.children, ...sideMenu.querySelectorAll('a')]) {
+    if (item.dataset.pages.split(' ').includes(current)) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   }
 }
@@ -914,10 +919,14 @@ function route() {
   const page = pages[location.hash] ?? notePageFor(location.hash) ?? projectPageFor(location.hash) ?? trackerPageFor(location.hash);
   clearNewPasswords();
   dropPendingRestore();
-  const current = page?.nav ?? page?.id ?? dailyView();
+  const own = page?.nav ?? page?.id ?? dailyView();
+  // Tracker pages open from Log, so they mark its tab.
+  const current = page?.id === 'tracker' && !isSideTracker(own) ? 'log' : own;
   byId('daily').dataset.view = dailyView();
   byId('daily').hidden = Boolean(page);
   bar.classList.toggle('off-on-phone', PAGES_WITHOUT_PHONE_BAR.includes(current));
+  byId('capture-open').classList.toggle('narrow-hidden', current === 'training');
+  sideMenu.close();
   tabBar.reset();
   markBar(current);
   for (const tab of document.querySelectorAll('[data-tabs] a')) {
@@ -936,7 +945,26 @@ function showRoutedPage() {
   [...document.querySelectorAll('main:not([hidden]) h1')].find((heading) => heading.checkVisibility())?.focus({ preventScroll: true });
 }
 
-byId('choose-day').onclick = () => datePicker.showPicker();
+byId('choose-day').onclick = () => pickDate(datePicker);
+
+function openSideMenu() {
+  const middle = scrollY + innerHeight / 2;
+  pageColumn.style.transformOrigin = `50% ${middle}px`;
+  pageColumn.style.clipPath = `inset(${scrollY}px 0 ${Math.max(0, pageColumn.offsetHeight - scrollY - innerHeight)}px round 1.25rem)`;
+  document.documentElement.classList.add('side-open');
+  sideMenu.showModal();
+}
+for (const opener of document.querySelectorAll('.menu-button')) opener.onclick = openSideMenu;
+sideMenu.onclose = () => {
+  document.documentElement.classList.remove('side-open');
+  pageColumn.style.clipPath = '';
+};
+// A tap on the page already shown raises no hashchange, which would leave the menu open.
+for (const link of sideMenu.querySelectorAll('a')) link.addEventListener('click', () => sideMenu.close());
+closesOutside(sideMenu);
+makeSheet(byId('capture'));
+startDropdowns();
+startPickers();
 // From an empty hash, "#/" would add a history entry that shows the same page.
 bar.querySelector('[data-pages="today"]').onclick = (event) => {
   if (!location.hash) event.preventDefault();
@@ -1010,9 +1038,7 @@ setInterval(() => {
   else if (state.panelDay !== localDate() && !byId('daily').hidden) refreshToday();
 }, DAY_CHECK_MS);
 
-wideWindow.onchange = () => {
-  if (!byId('daily').hidden) markBar(dailyView());
-};
+wideWindow.addEventListener('change', () => sideMenu.close());
 
 onUpgradeBlocked((blocked) => say(blocked ? UPGRADE_BLOCKED : ''));
 navigator.storage?.persist?.().catch(console.error);

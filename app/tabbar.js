@@ -71,6 +71,7 @@ function springPill(host) {
 export function startTabBar(bar, wideWindow) {
   const tabs = [...bar.querySelectorAll('[data-menu]')];
   const preview = byId('preview');
+  const previews = [...preview.children];
   const pill = springPill(bar);
   let press = null;
   let openTab = null;
@@ -78,6 +79,7 @@ export function startTabBar(bar, wideWindow) {
 
   const menuOf = (tab) => byId(tab.dataset.menu);
   const tabOf = (node) => node.closest?.('#bar > [data-menu]');
+  const markHeld = (held) => tabs.forEach((tab) => tab.classList.toggle('held', tab === held));
   const centreOf = (tab) => tab.offsetLeft + tab.offsetWidth / 2;
   const isAboveBar = (y) => y < bar.getBoundingClientRect().top - ABOVE_BAR_SLACK_PX;
 
@@ -86,6 +88,7 @@ export function startTabBar(bar, wideWindow) {
     if (menuOf(openTab).contains(document.activeElement)) openTab.focus({ preventScroll: true });
     menuOf(openTab).hidden = true;
     openTab.setAttribute('aria-expanded', 'false');
+    openTab.classList.remove('held');
     openTab = null;
   }
 
@@ -98,20 +101,24 @@ export function startTabBar(bar, wideWindow) {
     const rightmost = document.documentElement.clientWidth - menu.offsetWidth - MENU_EDGE_PX;
     menu.style.left = `${Math.max(MENU_EDGE_PX, Math.min(centred, rightmost))}px`;
     tab.setAttribute('aria-expanded', 'true');
+    tab.classList.add('held');
     openTab = tab;
-  }
-
-  function showPreview(tab) {
-    bar.classList.add('holding');
-    preview.querySelector('use').setAttribute('href', tab.querySelector('use').getAttribute('href'));
-    preview.querySelector('span').textContent = tab.textContent.trim();
-    preview.hidden = false;
   }
 
   function hold() {
     clearTimeout(press.previewTimer);
     press.held = true;
-    showPreview(press.tab);
+    bar.classList.add('holding');
+    markHeld(press.tab);
+  }
+
+  // The large icons slide in from the side the finger is heading to.
+  function showSliding() {
+    const shown = tabs.indexOf(press.tab);
+    previews.forEach((icon, index) => icon.setAttribute('class', index === shown ? 'shown' : index < shown ? 'before' : 'after'));
+    bar.classList.add('sliding');
+    preview.classList.add('sliding');
+    markHeld(press.tab);
   }
 
   function armMenu() {
@@ -134,8 +141,9 @@ export function startTabBar(bar, wideWindow) {
     clearTimeout(press.previewTimer);
     clearTimeout(press.menuTimer);
     highlight(null);
-    bar.classList.remove('holding');
-    preview.hidden = true;
+    bar.classList.remove('holding', 'sliding');
+    preview.classList.remove('sliding');
+    markHeld(openTab);
     press = null;
   }
 
@@ -156,6 +164,7 @@ export function startTabBar(bar, wideWindow) {
     tab.setPointerCapture(event.pointerId);
     press = { id: event.pointerId, tab, x: event.clientX, held: false, slid: false, item: null };
     pill.jump(centreOf(tab));
+    previews.forEach((icon, index) => icon.setAttribute('class', index < tabs.indexOf(tab) ? 'before' : 'after'));
     press.previewTimer = setTimeout(hold, PREVIEW_MS);
     armMenu();
   });
@@ -165,21 +174,20 @@ export function startTabBar(bar, wideWindow) {
     const item = openTab && document.elementFromPoint(event.clientX, event.clientY)?.closest('.tab-menu a');
     highlight(item || null);
     if (item || isAboveBar(event.clientY)) return;
-    if (!press.slid) {
-      if (Math.abs(event.clientX - press.x) < SLIDE_SLOP_PX) return;
-      press.slid = true;
-      hold();
-    }
+    if (!press.slid && Math.abs(event.clientX - press.x) < SLIDE_SLOP_PX) return;
+    if (!press.held) hold();
     const x = event.clientX - bar.getBoundingClientRect().left;
     const centres = tabs.map(centreOf);
     pill.to(pillPosition(x, centres[0], centres.at(-1)));
     const tab = tabs[tabAt(x, centres)];
     if (tab === press.tab) return;
     press.tab = tab;
+    // From here on it is a slide: the options close and don't open again until the next press.
+    press.slid = true;
+    clearTimeout(press.menuTimer);
     closeMenu();
-    showPreview(tab);
+    showSliding();
     buzz(BUZZ_MS.tab);
-    armMenu();
   });
 
   bar.addEventListener('pointerup', (event) => {
@@ -193,7 +201,6 @@ export function startTabBar(bar, wideWindow) {
     if (item) item.click();
     else if (away) closeMenu();
     else if (openTab && !slid) return;
-    else if (tab.tagName === 'BUTTON') openMenu(tab);
     else tab.click();
   });
 
@@ -208,11 +215,8 @@ export function startTabBar(bar, wideWindow) {
     if (event.detail && (press || swallowClick)) {
       swallowClick = false;
       event.preventDefault();
-    } else if (tab.tagName !== 'BUTTON' || openTab === tab) {
-      closeMenu();
     } else {
-      openMenu(tab);
-      if (!event.detail) menuOf(tab).querySelector('a').focus();
+      closeMenu();
     }
   });
 

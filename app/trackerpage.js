@@ -222,6 +222,10 @@ function hoursPage(tracker, readings, today) {
   ];
 }
 
+// Training and People are reached from the side menu; the other trackers from Log.
+export const isSideTracker = (id) => ['training', 'people'].includes(id);
+const tabHash = ({ id }) => (isSideTracker(id) ? '#/' : '#/log');
+
 const pageHash = (tracker, path) => `${HASH_PREFIX}${tracker.id}${path && `/${path}`}`;
 
 function pageLink(tracker, { path, label, inUse }, current) {
@@ -249,7 +253,7 @@ function frame(tracker, backHash, links = []) {
 }
 
 function showTrackerPage(tracker) {
-  const host = frame(tracker, '#/');
+  const host = frame(tracker, tabHash(tracker));
   return enqueue(async () => {
     byId('tracker-title').textContent = tracker.label;
     const notes = await trackerNotes(tracker.label, [tracker.id]);
@@ -269,7 +273,7 @@ function showNamedPage(tracker, { pages, load, trackerIds }, page, itemId) {
   const hasNotes = itemId === undefined && PATHS_WITH_NOTES.includes(page.path) && tracker.id !== PAGE_WITHOUT_NOTES;
   const tabs = pages.filter(({ view }) => view);
   const links = itemId === undefined && tabs.length > 1 ? tabs.map((other) => pageLink(tracker, other, page.path)) : [];
-  const host = frame(tracker, itemId === undefined ? '#/' : pageHash(tracker, page.backPath ?? page.path), links);
+  const host = frame(tracker, itemId === undefined ? tabHash(tracker) : pageHash(tracker, page.backPath ?? page.path), links);
   const showLinksInUse = (data) => links.forEach((link, index) => {
     const { inUse } = tabs[index];
     if (!inUse) return;

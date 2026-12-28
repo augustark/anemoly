@@ -22,7 +22,7 @@ const savePreference = (plan, refresh) =>
 
 const section = (title, hint, ...content) => el('section', {}, el('h2', {}, title), hint, ...content);
 
-const choices = (name, ...buttons) => el('div', { className: 'actions', role: 'group', 'aria-label': name }, ...buttons);
+const choices = (name, ...buttons) => el('div', { className: 'switch', role: 'group', 'aria-label': name }, ...buttons);
 
 const pressUnit = (buttons, units, chosen) =>
   buttons.forEach((node, index) => node.setAttribute('aria-pressed', String(chosen === units[index])));

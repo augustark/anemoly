@@ -27,6 +27,21 @@ export const say = (text) => {
   byId('message').textContent = text;
 };
 
+const TOAST_MS = 6000;
+let toastTimer;
+
+// A short message with Undo, for a change that was saved at once.
+export function undoToast(message, undo) {
+  document.querySelector('.toast')?.remove();
+  clearTimeout(toastTimer);
+  const toast = el('div', { className: 'toast' }, el('span', { role: 'status' }, message), button('Undo', () => {
+    toast.remove();
+    undo();
+  }));
+  document.body.append(toast);
+  toastTimer = setTimeout(() => toast.remove(), TOAST_MS);
+}
+
 // One task at a time: quick taps cannot read stale values and renders cannot overtake writes.
 let queue = Promise.resolve();
 export function enqueue(task, failure) {

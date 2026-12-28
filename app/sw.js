@@ -4,7 +4,8 @@ const CACHE_PREFIX = 'anemoly-';
 const CACHE = CACHE_PREFIX + RELEASE;
 
 const FILES = [
-  './', 'style.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+  './', 'style.css', 'BricolageGrotesque-Variable.ttf', 'BricolageGrotesque-licence.txt', 'Satoshi-Variable.woff2', 'Satoshi-licence.txt',
+  'sheet.js', 'menu.js', 'pickers.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'app.js', 'tabbar.js', 'backup.js', 'charts.js', 'chartspage.js', 'decisions.js', 'decisionspage.js',
   'due.js', 'duepage.js', 'protect.js', 'store.js', 'trackers.js', 'ui.js', 'workout.js', 'workoutpage.js',
   'workoutactions.js', 'planspage.js', 'trainingpage.js', 'rest.js', 'restbar.js', 'compare.js', 'sleep.js',
