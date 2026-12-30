@@ -287,5 +287,47 @@ export function setPageAdd(label, run) {
   pageAdd.run = run ?? null;
   const control = byId('capture-open');
   control.setAttribute('aria-label', label ?? 'Capture a note');
-  control.querySelector('.wide-only').textContent = run ? 'Add' : 'Capture';
+  control.querySelector('.wide-only').textContent = label ?? 'Capture';
+}
+
+// Matches the breakpoint in style.css.
+export const wideWindow = matchMedia('(min-width: 60rem)');
+
+const newPanes = (label) => el('div', { className: 'panes item-panes' }, el('nav', { className: 'pane-list', 'aria-label': label }),
+  el('div', { className: 'pane-sheet' }), el('aside', { className: 'pane-side' }));
+
+// On a wide window: a list, the open one of it, and what goes with it.
+export function showItemPanes(host, label, { list, main, side = [] }) {
+  if (!host.firstElementChild?.classList.contains('item-panes')) host.replaceChildren(newPanes(label));
+  const panes = host.firstElementChild;
+  const [listPane, sheet, sidePane] = panes.children;
+  keepPlace(panes, () => {
+    listPane.replaceChildren(...list);
+    sheet.replaceChildren(...main);
+    sidePane.replaceChildren(...side);
+    sidePane.hidden = !side.length;
+  });
+}
+
+export function paneLink(href, name, details, isOpen) {
+  const link = el('a', { href }, el('span', {}, name), ...details.filter(Boolean).map((detail) => el('span', { className: 'detail' }, detail)));
+  if (isOpen) link.setAttribute('aria-current', 'page');
+  return link;
+}
+
+// Draws a part of the page again with its folds open and the focus where they were. fallback takes the focus of a row that is gone.
+export function keepPlace(host, draw, fallback) {
+  const active = host.contains(document.activeElement) ? document.activeElement : null;
+  const nameOf = (node) => node.getAttribute('aria-label') ?? node.textContent;
+  const controls = () => [...host.querySelectorAll('button, a, input, select, textarea, summary')];
+  const index = active ? [...host.querySelectorAll('li')].indexOf(active.closest('li')) : -1;
+  const [name, key] = active ? [nameOf(active), active.dataset.key] : [];
+  const openFolds = [...host.querySelectorAll('details[open]')].map(({ dataset }) => dataset.fold);
+  draw();
+  for (const fold of host.querySelectorAll('details[data-fold]')) if (openFolds.includes(fold.dataset.fold)) fold.open = true;
+  if (!active || (host.contains(active) && active === document.activeElement)) return;
+  const same = host.contains(active) ? active
+    : controls().find((node) => key && node.dataset.key === key) ?? controls().find((node) => name && nameOf(node) === name);
+  const target = same ?? host.querySelectorAll('li')[Math.max(0, index)]?.querySelector('button, a') ?? fallback;
+  target?.focus({ preventScroll: true });
 }

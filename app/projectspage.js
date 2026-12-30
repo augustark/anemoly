@@ -10,7 +10,8 @@ import { beginSession, putProjectAway, removeProject, runningSession, saveProjec
 import { habitList } from './habits.js';
 import { habitRecords } from './habitactions.js';
 import {
-  byId, button, el, enqueue, field, isOn, note, redrawPage, replaceHash, saveChange, saveWithUndo, setPageAdd, withUnits,
+  byId, button, el, enqueue, field, isOn, note, paneLink, redrawPage, replaceHash, saveChange, saveWithUndo, setPageAdd,
+  showItemPanes, wideWindow, withUnits,
 } from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 import { openSheet } from './sheet.js';
@@ -43,13 +44,17 @@ function addSheet(settings) {
   name.focus();
 }
 
-function projectRow(records, { id, name, tracker }) {
+function describedItems(records, { id, tracker }) {
   const { open, notes } = projectItems(records, id);
+  return [TYPE_NAMES[tracker], countText(open.length, 'open to-do'), countText(notes.length, 'note')].filter(Boolean).join(', ');
+}
+
+function projectRow(records, project) {
+  const { id, name } = project;
   const { minutes, last } = projectFacts(records, id, localDate());
-  const details = [TYPE_NAMES[tracker], countText(open.length, 'open to-do'), countText(notes.length, 'note')].filter(Boolean);
   return el('li', {},
     el('div', { className: 'what' }, el('a', { href: projectHash(id) }, name),
-      el('span', { className: 'detail' }, details.join(', '))),
+      el('span', { className: 'detail' }, describedItems(records, project))),
     ...(last ? [el('span', { className: 'project-time' },
       el('strong', { className: 'value' }, ...withUnits(lengthText(minutes))),
       el('span', { className: 'detail' }, `Last ${dayInSentence(last)}`))] : []),
@@ -117,14 +122,10 @@ function nameField(project) {
   return input;
 }
 
-async function itemPage(hash, settings) {
+async function projectParts(project, records, settings) {
   await loadRowDetails();
-  const records = await load();
-  const project = projectList(records).find(({ id }) => projectHash(id) === hash);
-  if (!project) return replaceHash(PROJECTS_HASH);
   const habits = habitList(await habitRecords(), settings);
   showNotebooks(records);
-  byId('projects-actions').replaceChildren(projectMenu(project));
   setPageAdd('Add a to-do', () => noteSheet('todo', project.id));
 
   const items = projectItems(records, project.id);
@@ -135,30 +136,65 @@ async function itemPage(hash, settings) {
   const { sessions, minutes } = projectFacts(records, project.id, localDate());
   const type = [TYPE_NAMES[project.tracker], project.away && 'Put away'].filter(Boolean).join(', ');
 
-  return [
-    nameField(project),
-    ...(type ? [el('p', { className: 'small-note' }, type)] : []),
-    ...(timed && !project.away ? [sessionStart(project)] : []),
+  const kind = type ? [el('p', { className: 'small-note' }, type)] : [];
+  const start = timed && !project.away ? [sessionStart(project)] : [];
+  const written = [
     headed('To-dos', String(items.open.length), items.open.length ? rows(items.open) : note('No open to-dos.'),
       ...(items.done.length ? [foldRow('Done', rows(items.done))] : [])),
     section('Notes', items.notes.length ? rows(items.notes) : note('No notes yet.'),
       button('Add a note', () => noteSheet('note', project.id))),
-    ...(timed ? [headed('Sessions', sessions.length ? `${lengthText(minutes)} in total` : '',
+  ];
+  const sessionList = (...controls) => (timed ? [headed('Sessions', sessions.length ? `${lengthText(minutes)} in total` : '', ...controls,
       sessions.length ? entryRows(sessions.map((entry) => ({
         key: entry.id,
         name: dayLabel(entry.date, localDate()),
         note: entry.value.note,
         value: lengthText(sessionMinutes(entry.value)),
-      }))) : note('No sessions yet.'))] : []),
-  ];
+      }))) : note('No sessions yet.'))] : []);
+  return { kind, start, written, sessionList };
+}
+
+async function itemPage(hash, settings) {
+  const records = await load();
+  const project = projectList(records).find(({ id }) => projectHash(id) === hash);
+  if (!project) return replaceHash(PROJECTS_HASH);
+  byId('projects-actions').replaceChildren(projectMenu(project));
+  const { kind, start, written, sessionList } = await projectParts(project, records, settings);
+  return [nameField(project), ...kind, ...start, ...written, ...sessionList()];
+}
+
+// The projects, the open one or else the first, and its sessions.
+async function widePage(settings) {
+  const records = await load();
+  const projects = projectList(records);
+  const [current, away] = [false, true].map((isAway) => projects.filter((project) => Boolean(project.away) === isAway));
+  const isListed = location.hash !== PROJECTS_HASH;
+  const opened = isListed ? projects.find(({ id }) => projectHash(id) === location.hash) : current[0];
+  if (isListed && !opened) return replaceHash(PROJECTS_HASH);
+  const linkTo = (project) => {
+    const { minutes, last } = projectFacts(records, project.id, localDate());
+    return paneLink(projectHash(project.id), project.name,
+      [describedItems(records, project), last && `${lengthText(minutes)}, last ${dayInSentence(last)}`], project === opened);
+  };
+  const awayFold = away.length ? [foldRow('Put away', ...away.map(linkTo))] : [];
+  if (opened?.away) awayFold[0].open = true;
+  const list = [...current.map(linkTo), button('Add a project', () => addSheet(settings)), ...awayFold];
+  if (!opened) return showItemPanes(byId('projects-content'), 'Projects', { list, main: [note('No current projects.')] });
+  const { kind, start, written, sessionList } = await projectParts(opened, records, settings);
+  showItemPanes(byId('projects-content'), 'Projects', {
+    list,
+    main: [el('div', { className: 'name-line' }, nameField(opened), projectMenu(opened)), ...kind, ...written],
+    side: sessionList(...start),
+  });
 }
 
 const showPage = (makeNodes, title, backHash) => enqueue(async () => {
   const host = byId('projects-content');
   const page = byId('projects');
   page.querySelector('.back').setAttribute('href', backHash);
-  page.querySelector('h1').textContent = title;
   byId('projects-actions').replaceChildren();
+  page.querySelector('h1').textContent = wideWindow.matches ? 'Projects' : title;
+  if (wideWindow.matches) return widePage(await getSettings());
   const nodes = await makeNodes(await getSettings());
   if (nodes) host.replaceChildren(...nodes);
 }, LOAD_FAILED);

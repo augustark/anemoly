@@ -100,6 +100,35 @@ function describeDue({ record, tracker }, done) {
   };
 }
 
+const WEEK_DAYS = 7;
+
+// The rows of one week of a wide month: an item of several days keeps one row across its days.
+// dates are the week's 7 days. Each day has room for `rows`; hiddenOn counts what is left out by day.
+export function monthWeek(dates, byDate, rows) {
+  const spans = new Map();
+  dates.forEach((date, day) => (byDate.get(date) ?? []).forEach((item, index) => {
+    const { start, end } = describeItem(item);
+    const isLong = end > start;
+    const key = isLong ? `${item.event.record.id} ${start}` : `${date} ${index}`;
+    if (!spans.has(key)) spans.set(key, { item, date, from: day, to: day, isLong });
+    spans.get(key).to = day;
+  }));
+  const taken = dates.map(() => []);
+  const daysOf = ({ from, to }) => taken.slice(from, to + 1);
+  const placed = [...spans.values()].sort((a, b) => b.isLong - a.isLong || a.from - b.from).map((span) => {
+    let row = 0;
+    while (daysOf(span).some((day) => day[row])) row += 1;
+    for (const day of daysOf(span)) day[row] = true;
+    return { ...span, row };
+  });
+  // A day with too much gives its last row to the count.
+  const roomOn = taken.map((day) => (day.length > rows ? rows - 1 : rows));
+  const isShown = ({ from, to, row }) => roomOn.slice(from, to + 1).every((room) => row < room);
+  const hiddenOn = Array.from({ length: WEEK_DAYS }, (_, day) =>
+    placed.filter((span) => day >= span.from && day <= span.to && !isShown(span)).length);
+  return { placed: placed.filter(isShown), hiddenOn };
+}
+
 // One item of one day in the words and mark every view shares.
 export function describeItem(item) {
   if (item.event) {

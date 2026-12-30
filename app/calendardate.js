@@ -14,7 +14,7 @@ import {
   eventValue, eventProblem, occurrences, splitEvent,
 } from './events.js';
 
-const CALENDAR_HASH = '#/calendar';
+export const CALENDAR_HASH = '#/calendar';
 const SAVE_FAILED = "Couldn't save that. Try again.";
 const DUE_TYPE_NAMES = {
   checkups: 'Checkup', 'catch-ups': 'Catch-up', 'important-dates': 'Important date', 'home-maintenance': 'Home maintenance',

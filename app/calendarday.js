@@ -1,4 +1,4 @@
-import { el, button, saveWithUndo } from './ui.js';
+import { el, button, saveWithUndo, wideWindow } from './ui.js';
 import { changeLinked, entriesOfTrackers } from './store.js';
 import { openSheet } from './sheet.js';
 import { iconButton } from './noterow.js';
@@ -62,14 +62,21 @@ const place = (node, from, long, first) => {
   node.style.setProperty('--long', long / 60);
 };
 
+function nowLine(first, className = 'now-line') {
+  const now = new Date();
+  const line = el('i', { className });
+  place(line, now.getHours() * 60 + now.getMinutes(), 0, first);
+  return line;
+}
+
 function lanes(ctx, rows, first, date) {
   const { placed, count } = layoutLanes(rows.map((row) => ({ ...spanOf(row), row })));
-  const column = el('div', { className: 'lanes' });
+  const column = el('div', { className: date === ctx.today ? 'lanes today' : 'lanes' });
   column.dataset.date = date;
   column.append(...placed.map(({ from, long, lane, row }) => {
     const href = ctx.href(row.item, row.date);
     const block = button('', () => { if (href) location.hash = href; },
-      { className: row.usual ? 'block usual' : 'block', 'aria-label': `${row.name}, ${timeText(row)}` });
+      { className: row.usual ? 'block usual' : 'block', 'data-href': href ?? '', 'aria-label': `${row.name}, ${timeText(row)}` });
     block.append(el('strong', {}, row.name), el('span', { className: 'small' }, timeText(row)));
     place(block, from, long, first);
     block.style.setProperty('--lane', lane);
@@ -79,10 +86,7 @@ function lanes(ctx, rows, first, date) {
     return block;
   }));
   if (date === ctx.today) {
-    const now = new Date();
-    const line = el('i', { className: 'now-line' });
-    place(line, now.getHours() * 60 + now.getMinutes(), 0, first);
-    column.append(line);
+    column.append(nowLine(first));
   }
   return column;
 }
@@ -337,10 +341,10 @@ function watchCompact(view, scroller) {
   (scroller === document.scrollingElement ? window : scroller).addEventListener('scroll', onScroll, { passive: true });
 }
 
-function anyChip(ctx, row) {
+export function anyChip(ctx, row) {
   const href = ctx.href(row.item, row.date);
-  const mark = isLong(row) ? '' : el('span', { className: `mark ${row.mark}`, 'aria-hidden': 'true' });
-  return el('button', { type: 'button', className: 'long', onclick: () => { if (href) location.hash = href; } }, mark, el('span', {}, row.name));
+  const mark = isLong(row) && !wideWindow.matches ? '' : el('span', { className: `mark ${row.mark}`, 'aria-hidden': 'true' });
+  return el('button', { type: 'button', className: row.usual ? 'long usual' : 'long', title: row.name, 'data-href': href ?? '', onclick: () => { if (href) location.hash = href; } }, mark, el('span', {}, row.name));
 }
 
 function heading(ctx, title, unit, days) {
@@ -386,7 +390,8 @@ export function dayView(ctx) {
     ctx.select(shiftDay(ctx.day, by));
     ctx.redraw();
   });
-  editTimes(ctx, timeline, document.scrollingElement);
+  const scroller = ctx.scroller ?? document.scrollingElement;
+  editTimes(ctx, timeline, scroller);
   const view = el('div', { className: 'day-view' },
     heading(ctx, dayHeading(ctx.day, ctx.today), 'day', 1), strip,
     anyTime.length ? el('div', { className: 'any-pin' },
@@ -394,7 +399,7 @@ export function dayView(ctx) {
     anyTime.length ? el('div', { className: 'any-full' }, el('h2', {}, 'Any time'), ctx.agenda(anyTime.map((row) => (isLong(row)
       ? { date: row.date, item: row.item, byDate: true } : row)), '')) : '',
     timeline);
-  if (anyTime.length) watchCompact(view, document.scrollingElement);
+  if (anyTime.length) watchCompact(view, scroller);
   return view;
 }
 
@@ -404,8 +409,8 @@ const weekTitle = (first, last) => {
   return `${from} to ${Number(last.slice(8))} ${month(last)}`;
 };
 
-export function weekView(ctx) {
-  const days = weekOf(startOfWeek(ctx.day));
+export function weekView(ctx, first = startOfWeek(ctx.day)) {
+  const days = weekOf(first);
   const byDate = ctx.items(days[0], days[6]);
   const items = days.map((date) => dayItems(ctx, byDate, date));
   const range = hourRange(items.flatMap(({ timed }) => timed));
@@ -439,7 +444,8 @@ export function weekView(ctx) {
   const full = el('div', { className: 'week-row any-full' }, el('span', { className: 'corner' }, 'Any time'), ...bars, ...cells);
   const hours = frame(el('div', { className: 'week-hours' },
     el('div', { className: 'hour-names' }, ...hourNumbers(range).map((hour) => el('span', {}, clockOf(timeOf(hour * 60)).replace(':00', '')))),
-    el('div', { className: 'week-columns' }, ...days.map((date, index) => lanes(ctx, items[index].timed, range.first, date)))), range);
+    el('div', { className: 'week-columns' }, ...days.map((date, index) => lanes(ctx, items[index].timed, range.first, date)),
+      ...(days.includes(ctx.today) ? [nowLine(range.first, 'now-line across wide-only')] : []))), range);
   scroller.dataset.week = days[0];
   scroller.append(el('div', { className: 'week-canvas' }, compact, full, hours));
   editTimes(ctx, hours, scroller);

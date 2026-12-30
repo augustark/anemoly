@@ -1,13 +1,18 @@
 import { localDate, dateLabel } from './trackers.js';
-import { fullDate } from './due.js';
+import { fullDate, daysUntil } from './due.js';
 import { CHARTED } from './charts.js';
 import {
   DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES, defaultRevisit, answersOf, canEdit, isOpenDecision,
   decisionProblem, decisionValue, planAnswer, planChange, planEdit, planRemove,
   openDecisions, closedDecisions, dueForRevisit,
 } from './decisions.js';
-import { CAVEAT, trackersToRead, comparisonOf } from './compare.js';
-import { byId, el, button, field, note, say, enqueue, isOn, saveChange, saveWithUndo, redrawPage, replaceHash, setPageAdd } from './ui.js';
+import { CAVEAT, PERIOD_DAYS, trackersToRead, comparisonOf } from './compare.js';
+import { dayLines } from './daylines.js';
+import { setComparedDay } from './findingspage.js';
+import {
+  byId, el, button, field, note, say, enqueue, isOn, paneLink, saveChange, saveWithUndo, redrawPage, replaceHash, setPageAdd,
+  showItemPanes, wideWindow,
+} from './ui.js';
 import {
   HABITS, FIRST_HABIT_ID, habitList, habitName, habitTrackers, isHabitWatch, REMOVED_HABIT,
 } from './habits.js';
@@ -132,7 +137,20 @@ const headed = (title, records, detailOf) => el('section', {},
   el('div', { className: 'headed' }, el('h2', {}, title), el('span', { className: 'count' }, String(records.length))),
   rowsOf(records, detailOf));
 
+function decisionGroups(records) {
+  const today = localDate();
+  const due = dueForRevisit(records, today);
+  return { due, open: openDecisions(records).filter((record) => !due.includes(record)), closed: closedDecisions(records) };
+}
+
+const DETAILS = {
+  due: ({ value }) => `Regret: ${value.regret}`,
+  open: ({ value }) => `Revisit ${fullDate(value.revisit)}`,
+  closed: (record) => answeredText(lastAnswer(record)),
+};
+
 export function showDecisionsPage() {
+  if (wideWindow.matches) return showWideDecisions();
   return enqueue(async () => {
     const host = byId('decisions-content');
     const page = byId('decisions');
@@ -142,34 +160,38 @@ export function showDecisionsPage() {
     const { choices } = await context();
     setPageAdd('Add a decision', () => addSheet(choices([]), redrawPage));
     const records = await load();
-    const today = localDate();
-    const due = dueForRevisit(records, today);
-    const open = openDecisions(records).filter((record) => !due.includes(record));
-    const closed = closedDecisions(records);
+    const { due, open, closed } = decisionGroups(records);
     host.replaceChildren(...[
-      due.length > 0 && headed('To revisit', due, ({ value }) => `Regret: ${value.regret}`),
-      open.length > 0 && headed('Open', open, ({ value }) => `Revisit ${fullDate(value.revisit)}`),
-      closed.length > 0 && foldRow('Closed', rowsOf(closed, (record) => answeredText(lastAnswer(record)))),
+      due.length > 0 && headed('To revisit', due, DETAILS.due),
+      open.length > 0 && headed('Open', open, DETAILS.open),
+      closed.length > 0 && foldRow('Closed', rowsOf(closed, DETAILS.closed)),
       !records.length && note('No decisions yet.'),
     ].filter(Boolean));
   }, LOAD_FAILED);
 }
 
+async function comparedNodes(record, nameOf) {
+  const records = [...await entriesWithTotals(trackersToRead(record)), ...await removedFirstHabit()];
+  const today = localDate();
+  const { periodText, results, also } = comparisonOf(record, records, today);
+  // Drawn only where there is room beside the decision.
+  const chartOf = (result) => {
+    const tracker = CHARTED.find(({ id }) => id === result.id);
+    return wideWindow.matches && !result.waiting && tracker && dayLines([tracker], records,
+      { today, days: PERIOD_DAYS + daysUntil(today, record.date) + 1, since: record.date, results: [result] }) || null;
+  };
+  return [
+    small(periodText),
+    ...results.map((result) => (chartOf(result) ?? resultCard(nameOf(result.id), result))),
+    ...(also ? [el('p', {}, also)] : []),
+    small(CAVEAT)];
+}
+
 function beforeAndAfter(record, nameOf) {
   const body = el('div', {});
   const fold = foldRow('Before and after', body);
-  fold.ontoggle = () => {
-    if (!fold.open) return;
-    enqueue(async () => {
-      const records = [...await entriesWithTotals(trackersToRead(record)), ...await removedFirstHabit()];
-      const { periodText, results, also } = comparisonOf(record, records, localDate());
-      body.replaceChildren(
-        small(periodText),
-        ...results.map((result) => resultCard(nameOf(result.id), result)),
-        ...(also ? [el('p', {}, also)] : []),
-        small(CAVEAT));
-    }, LOAD_FAILED);
-  };
+  fold.ontoggle = () => fold.open
+    && enqueue(async () => body.replaceChildren(...await comparedNodes(record, nameOf)), LOAD_FAILED);
   return fold;
 }
 
@@ -232,12 +254,49 @@ function onePage(record, records, { choices, nameOf }) {
     ...(previous ? [rowsOf([previous], () => 'Changed from this')] : []),
     ...(answersOf(record).length ? [section('Past answers', facts(answersOf(record).map((given) =>
       [answeredText(given), '', given.note])))] : []),
-    ...(value.trackers?.length ? [beforeAndAfter(record, nameOf)] : []),
+    ...(value.trackers?.length && !wideWindow.matches ? [beforeAndAfter(record, nameOf)] : []),
     ...(!due && answer ? [answer] : []),
   ];
 }
 
+const removeMenu = (record) => moreButton('this decision', () => [[{
+  name: 'Remove',
+  symbol: 'trash',
+  isDanger: true,
+  run: () => saveWithUndo('Removed.', async () => { await changeLinked(record.id, planRemove); }, load, redrawPage),
+}]]);
+
+// The decisions, the open one or else the first, and what changed since it.
+function showWideDecisions() {
+  return enqueue(async () => {
+    byId('decisions').querySelector('h1').textContent = 'Decisions';
+    byId('decisions-actions').replaceChildren();
+    const { choices, nameOf } = await context();
+    setPageAdd('Add a decision', () => addSheet(choices([]), redrawPage));
+    const records = await load();
+    const { due, open, closed } = decisionGroups(records);
+    const isListed = location.hash !== DECISIONS_HASH;
+    const opened = isListed ? records.find(({ id }) => decisionHash(id) === location.hash) : [...due, ...open, ...closed][0];
+    if (isListed && !opened) return replaceHash(DECISIONS_HASH);
+    const links = (own, detailOf) => own.map((record) =>
+      paneLink(decisionHash(record.id), record.value.decision, [detailOf(record)], record === opened));
+    const closedFold = closed.length ? [foldRow('Closed', ...links(closed, DETAILS.closed))] : [];
+    if (closed.includes(opened)) closedFold[0].open = true;
+    showItemPanes(byId('decisions-content'), 'Decisions', {
+      list: [
+        ...(due.length ? [el('h2', {}, 'To revisit'), ...links(due, DETAILS.due)] : []),
+        ...(open.length ? [el('h2', {}, 'Open'), ...links(open, DETAILS.open)] : []),
+        ...closedFold,
+      ],
+      main: opened ? [el('div', { className: 'sheet-menu' }, removeMenu(opened)), ...onePage(opened, records, { choices, nameOf })] : [note('No decisions yet.')],
+      side: opened?.value.trackers?.length ? [section('Before and after', ...await comparedNodes(opened, nameOf),
+        el('a', { className: 'button', href: '#/findings', onclick: () => setComparedDay(opened.date < localDate() ? opened.date : '') }, 'All trackers in Insights'))] : [],
+    });
+  }, LOAD_FAILED);
+}
+
 function showDecision(hash) {
+  if (wideWindow.matches) return showWideDecisions();
   return enqueue(async () => {
     const host = byId('decisions-content');
     const page = byId('decisions');
@@ -246,12 +305,7 @@ function showDecision(hash) {
     const records = await load();
     const record = records.find((own) => decisionHash(own.id) === hash);
     if (!record) return replaceHash(DECISIONS_HASH);
-    byId('decisions-actions').replaceChildren(moreButton('this decision', () => [[{
-      name: 'Remove',
-      symbol: 'trash',
-      isDanger: true,
-      run: () => saveWithUndo('Removed.', async () => { await changeLinked(record.id, planRemove); }, load, redrawPage),
-    }]]));
+    byId('decisions-actions').replaceChildren(removeMenu(record));
     host.replaceChildren(...onePage(record, records, await context()));
   }, LOAD_FAILED);
 }

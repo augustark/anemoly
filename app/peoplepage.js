@@ -11,7 +11,7 @@ import { doneButton } from './duepage.js';
 import { dateHash } from './calendardate.js';
 import { prefillDate } from './calendarpage.js';
 import {
-  el, button, note, isOn, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage, offNote, guarded,
+  el, button, note, isOn, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage, offNote, guarded, paneLink,
 } from './ui.js';
 import { entriesOfTrackers, getSettings, changeTracker, changeTrackers, readingId } from './store.js';
 import { textInput } from './planspage.js';
@@ -292,9 +292,46 @@ function patternsView() {
   };
 }
 
+// Everyone at the left, one of them in the middle and the time with people at the right.
+const widePage = (shared) => (refresh, itemId) => {
+  const time = timeView(shared, refresh);
+  const patterns = el('div', {});
+  const timeCard = section('Time with people', time.element, patterns);
+  const coming = el('section', {});
+  let person;
+  let shownId;
+  return (data) => {
+    if (!data.on.length) return { list: [], main: [offNote(ALL_OFF)] };
+    const { on, records } = data;
+    const today = localDate();
+    const people = personList(records);
+    const chosen = itemId ?? people[0]?.id;
+    if (chosen !== undefined && !person) {
+      shownId = chosen === 'new' ? undefined : decodeURIComponent(chosen);
+      person = personView(chosen, refresh);
+    }
+    time.show(data);
+    patterns.replaceChildren(...(on.includes(TIME) ? groupBlocks(records, today) : []));
+    person?.show(data);
+    document.getElementById('tracker-title').textContent = 'People';
+    const next = comingUp(records, today);
+    coming.replaceChildren(...(next.length ? [el('h2', {}, 'Coming up'), rows(next.map((item) => dateRow(item, today, refresh, kindOf(item.record))))] : []));
+    return {
+      list: [
+        ...people.map(({ id, name }) => paneLink(personHash(id), name, [seenText(records, id, today)], id === shownId)),
+        el('a', { className: 'button', href: personHash('new') }, 'Add a person'),
+      ],
+      main: [person ? person.element : note('No people yet.'), coming],
+      side: [timeCard],
+    };
+  };
+};
+
 // The month calendar is handed in, because trackerpage.js imports this module.
 export const peoplePages = (shared) => ({
   load,
+  wide: widePage(shared),
+  items: 'People',
   pages: [
     { path: '', label: 'People', view: (refresh) => guarded(listView(refresh), ALL_OFF) },
     { path: 'time', label: 'Time', view: (refresh) => guarded(timeView(shared, refresh), ALL_OFF) },

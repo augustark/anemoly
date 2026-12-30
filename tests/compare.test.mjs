@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { comparisonOf, comparisonSince, periodsOf, trackersToRead, CAVEAT } from '../app/compare.js';
+import { comparisonOf, comparedWords, comparisonSince, periodsOf, trackersToRead, CAVEAT } from '../app/compare.js';
 import { parseBackup } from '../app/backup.js';
 import { shiftDay, formatAmount } from '../app/trackers.js';
 import { buildSeed, SLEEP_EFFECT_MINUTES } from './seed.mjs';
@@ -197,4 +197,11 @@ test('seed: accepted, repeatable, and 40 minutes longer', () => {
     assert.equal(resultOf('sleep', entries, made, today).lines[1], 'You slept 40 minutes longer on average after this decision.');
     for (const { value } of entries.filter(({ trackerId }) => trackerId === 'decision')) assert.match(value.decision, /^Test:/);
   }
+});
+
+test('before and after in a few words, with the good levels of a choice added up', () => {
+  assert.deepEqual(comparedWords('sleep', { bars: { rows: [{ text: '6 h' }, { text: '7 h' }] } }), ['6 h', '7 h']);
+  assert.deepEqual(comparedWords('mood', { rows: [['Low', '9 of 30', '1 of 31'], ['Good', '3 of 30', '4 of 31'], ['Great', '2 of 30', '6 of 31']] }), ['5 of 30', '10 of 31']);
+  assert.deepEqual(comparedWords('training', { rows: [['Trained', '3 of 20', '8 of 21']] }), ['3 of 20', '8 of 21']);
+  assert.equal(comparedWords('sleep', { lines: ['Too few'], waiting: true }), null);
 });

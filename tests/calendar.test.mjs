@@ -2,7 +2,7 @@ import test from 'node:test';
 import { layoutLanes } from '../app/calendar.js';
 import { moveEvent } from '../app/events.js';
 import assert from 'node:assert/strict';
-import { calendarItems, calendarList, calendarOptions, hiddenKinds, describeItem, usualTime } from '../app/calendar.js';
+import { calendarItems, calendarList, calendarOptions, hiddenKinds, describeItem, monthWeek, usualTime } from '../app/calendar.js';
 import { STARTERS, planSavePlan, planSaveProgram, comingWorkouts } from '../app/workout.js';
 import { TRACKERS } from '../app/trackers.js';
 
@@ -218,4 +218,21 @@ test('moving an event shifts its dates and drops an end time it is not given', (
   const moved = moveEvent(record, { days: 1, time: '11:00', endTime: '' });
   assert.equal(moved.date, '2026-12-02');
   assert.deepEqual(moved.value, { name: 'Swim', time: '11:00', repeat: 'week', until: '2026-12-30', skipped: ['2026-12-09'] });
+});
+
+test('a week of a wide month keeps an event on one row, and counts what does not fit', () => {
+  const week = Array.from({ length: 7 }, (_, day) => `2026-12-${21 + day}`);
+  const trip = { event: { record: { id: 'trip', date: '2026-12-23', value: { name: 'Trip', endDate: '2026-12-25' } }, start: '2026-12-23' } };
+  const item = (text) => ({ key: text, kind: 'note', text });
+  const byDate = new Map([
+    ['2026-12-22', [item('one')]],
+    ['2026-12-23', [item('a'), trip]],
+    ['2026-12-24', [trip, item('b'), item('c'), item('d')]],
+    ['2026-12-25', [trip]],
+  ]);
+  const { placed, hiddenOn } = monthWeek(week, byDate, 3);
+  const [first, ...others] = placed;
+  assert.deepEqual([first.item, first.from, first.to, first.row], [trip, 2, 4, 0]);
+  assert.deepEqual(others.map(({ item: { text }, from, row }) => [text, from, row]), [['one', 1, 0], ['a', 2, 1], ['b', 3, 1]]);
+  assert.deepEqual(hiddenOn, [0, 0, 0, 2, 0, 0, 0]);
 });

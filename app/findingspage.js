@@ -1,24 +1,25 @@
 import { TRACKERS, localDate, shiftDay, dateLabel } from './trackers.js';
-import { fullDate, dayAndMonth, monthName } from './due.js';
-import { CHARTED } from './charts.js';
+import { fullDate, dayAndMonth, monthName, daysUntil } from './due.js';
+import { CHARTED, RANGES } from './charts.js';
 import { DECISION } from './decisions.js';
 import { withHabits, habitList, habitTrackers } from './habits.js';
 import { CAVEAT as SINCE_CAVEAT, loggedDatesOf, trackersToRead, comparisonSince } from './compare.js';
 import { CAVEAT, aboutIds, findingChoices, findingSources, findingsFor } from './findings.js';
 import { aboutNotes } from './aboutnotes.js';
-import { byId, el, button, field, note, offNote, enqueue, isOn } from './ui.js';
+import { byId, el, button, field, note, offNote, enqueue, isOn, wideWindow } from './ui.js';
 import { getSettings } from './store.js';
 import { entriesWithHabits } from './habitactions.js';
 import { weekStory, usualFacts, loggedByMonth } from './insights.js';
 import { sleepDays, readingsOf, usualValue } from './facts.js';
-import { FAST_TIMES } from './fasting.js';
+import { FAST_TIMES, FASTING_STARTED_KEY } from './fasting.js';
 import { WORKOUT, WEEKDAYS, weekOrder, startOfWeek } from './workout.js';
 import { withWeightUnit } from './units.js';
-import { lengthText } from './sleep.js';
+import { lengthText, SLEEP_STARTED_KEY } from './sleep.js';
+import { dayLines } from './daylines.js';
 import { dateSheet } from './pickers.js';
 import { trackerHash } from './trackerpage.js';
 import {
-  icon, section, small, choiceRow, foldRow, entryRows, comparedWithSleep, findingsSection, resultCard, sheetRow,
+  icon, section, small, choiceRow, foldRow, entryRows, comparedWithSleep, findingsSection, resultCard, sheetRow, whole,
 } from './trackerparts.js';
 import { sleepCycle } from './sleeppage.js';
 import { trainingCycle } from './trainingpage.js';
@@ -32,7 +33,12 @@ const ROLE_GROUPS = [['did', 'What I do'], ['follows', 'What follows']];
 const WITH_PATTERNS = new Set(['sleep', 'training', 'fasting']);
 const CYCLES = [['sleep', 'Sleep', sleepCycle], ['training', 'Training', trainingCycle], ['fasting', 'Fasting', fastingCycle]];
 
+const DAY_LINES = ['sleep', 'weight', 'mood', 'training', 'fasting', 'spending'];
+const RUNNING_KEYS = { sleep: SLEEP_STARTED_KEY, fasting: FASTING_STARTED_KEY };
+const STOP = 'stop';
+
 let chosen = '';
+let range = RANGES[0];
 let changedOn = '';
 
 const tracker = (id) => TRACKERS.find((own) => own.id === id);
@@ -203,13 +209,68 @@ function checkOneThing(data) {
   return fold;
 }
 
+const decisionsBefore = (records, today) => records
+  .filter(({ trackerId, date, deleted }) => trackerId === DECISION.id && !deleted && date < today)
+  .sort((a, b) => b.date.localeCompare(a.date));
+
+// Every tracker on one line of days. Choosing a day or a decision compares the days before and after it.
+function dayByDay(records, today, on) {
+  const trackers = CHARTED.filter(({ id }) => DAY_LINES.includes(id) && on(id)).sort((a, b) => DAY_LINES.indexOf(a.id) - DAY_LINES.indexOf(b.id));
+  const decisions = decisionsBefore(records, today);
+  const select = el('select', { 'aria-label': 'Before and after' });
+  const ranges = RANGES.map((days) => button(`${days} days`, () => {
+    range = days;
+    show();
+  }));
+  const body = el('div', {});
+  const caption = el('p', { className: 'small-note', role: 'status' });
+  const compareFrom = (date) => {
+    changedOn = date;
+    if (date && daysUntil(today, date) >= range) range = RANGES.at(-1);
+    show();
+  };
+  select.onchange = () => compareFrom(select.value === STOP ? '' : select.value);
+  function show() {
+    const isDecision = decisions.some(({ date }) => date === changedOn);
+    select.replaceChildren(
+      ...(changedOn ? [] : [el('option', { value: '' }, 'Pick a decision')]),
+      ...(changedOn && !isDecision ? [el('option', { value: changedOn }, dateLabel(changedOn, today))] : []),
+      ...decisions.map(({ date, value }) => el('option', { value: date }, `${value.decision}, ${dayAndMonth(date)}`)),
+      ...(changedOn ? [el('option', { value: STOP }, 'Stop comparing')] : []));
+    select.value = changedOn;
+    ranges.forEach((tab, index) => tab.setAttribute('aria-pressed', String(RANGES[index] === range)));
+    const compared = changedOn && comparisonSince(changedOn, trackers.map(({ id }) => id), records, today);
+    const onSlider = body.contains(document.activeElement);
+    const lines = dayLines(trackers, records, {
+      today, days: range, since: changedOn, results: compared?.results,
+      onPick: (date) => date < today && compareFrom(date),
+      running: (id) => Boolean(RUNNING_KEYS[id] && localStorage.getItem(RUNNING_KEYS[id])),
+    });
+    body.replaceChildren(lines ?? note('Nothing to draw in these days yet.'));
+    if (onSlider) body.querySelector('[role="slider"]')?.focus({ preventScroll: true });
+    caption.hidden = !lines;
+    caption.textContent = compared ? `${compared.periodText} ${SINCE_CAVEAT}`
+      : `Line: 7-day average. Shaded: your usual.${range === RANGES[0] ? ' Rings: outside it.' : ''} Click a day to compare before and after it.`;
+  }
+  show();
+  return whole(el('section', {},
+    el('div', { className: 'headed' }, el('h2', {}, 'Day by day'),
+      el('div', { className: 'chart-choices' }, el('span', { className: 'small muted' }, 'Before and after'), select, choiceRow('Range', ranges))),
+    body, caption));
+}
+
+// The day the Insights page compares from when it is next opened.
+export const setComparedDay = (date) => {
+  changedOn = date;
+};
+
 export function showFindingsPage() {
   const host = frame();
   return enqueue(async () => {
     const settings = await getSettings();
     const data = {
       settings,
-      records: await entriesWithHabits([...findingSources(), WORKOUT.id, FAST_TIMES.id]),
+      records: await entriesWithHabits([...new Set([...findingSources(), ...trackersToRead({ value: { trackers: DAY_LINES } }), WORKOUT.id, FAST_TIMES.id])]),
       today: localDate(),
     };
     const { records, today } = data;
@@ -218,11 +279,21 @@ export function showFindingsPage() {
     const on = (id) => isOn(tracker(id), settings);
     const habits = habitTrackers(habitList(records, settings, [], today).filter(({ away }) => !away));
     const { unit } = withWeightUnit(tracker('weight'), records);
+    const findings = () => findingsSection(choices.map(({ id }) => id), '', 'Findings');
+    if (wideWindow.matches) {
+      return host.replaceChildren(
+        el('div', { className: 'main-part cards' },
+          whole(yourWeek(records, today, unit)), dayByDay(records, today, on),
+          ...cycleSection(records, today, on), ...yourYear(records, today),
+          ...nightsSection(records, today, habits, on), ...loggedThisWeek(records, today, habits, on),
+          whole(el('section', {}, checkOneThing(data)))),
+        el('aside', { className: 'side-part', 'aria-label': 'Findings and what is usual' }, findings(), usualSection(records, today, unit, on)));
+    }
     host.replaceChildren(
       yourWeek(records, today, unit),
       usualSection(records, today, unit, on),
       ...cycleSection(records, today, on),
-      findingsSection(choices.map(({ id }) => id), '', 'Findings'),
+      findings(),
       ...nightsSection(records, today, habits, on),
       ...loggedThisWeek(records, today, habits, on),
       ...yourYear(records, today),
@@ -254,9 +325,7 @@ export function showSinceDate() {
     if (!offered.length) return host.replaceChildren(offNote(OFF_TEXT));
     const nameOf = (id) => trackers.find((own) => own.id === id).label;
     const today = localDate();
-    const decisions = read
-      .filter(({ trackerId, date }) => trackerId === DECISION.id && date < today)
-      .sort((a, b) => b.date.localeCompare(a.date));
+    const decisions = decisionsBefore(read, today);
 
     const select = el('select', {}, el('option', { value: '' }, 'Choose a decision'),
       ...decisions.map((record) =>

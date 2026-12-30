@@ -773,7 +773,7 @@ export function showDay() {
       await refreshSummaries();
       renderHeader(date);
       host.replaceChildren(logLive.element, ...sections, foldedDayTag(date, entries));
-      byId('today-content').replaceChildren(...(reminder ? [reminder] : []), todayLive.element, ...panel.elements);
+      byId('today-content').replaceChildren(...panel.layout(...(reminder ? [reminder] : []), todayLive.element));
     } catch (error) {
       refreshSummaries = async () => {};
       renderHeader(date);

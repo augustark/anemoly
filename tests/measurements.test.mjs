@@ -106,6 +106,7 @@ test('damaged or newer measurements are refused', () => {
 
 test('Measurements opens from Weight only', async () => {
   globalThis.ResizeObserver = class {};
+  globalThis.matchMedia = () => ({});
   globalThis.localStorage = { getItem: () => null };
   globalThis.document = { getElementById: () => ({}), addEventListener() {} };
   const { trackerPageFor } = await import('../app/trackerpage.js');

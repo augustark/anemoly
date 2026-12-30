@@ -108,6 +108,7 @@ test('timed fasts survive a backup, damaged ones are refused, and older backups 
 
 test('the fasting pages have routes', async () => {
   globalThis.ResizeObserver = class {};
+  globalThis.matchMedia = () => ({});
   globalThis.localStorage = { getItem: () => null };
   globalThis.document = { getElementById: () => ({}), addEventListener() {} };
   const { trackerPageFor } = await import('../app/trackerpage.js');

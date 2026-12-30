@@ -1,12 +1,12 @@
 import { AMOUNT_RULES, localDate, nearLabel, parseNumber, formatAmount } from './trackers.js';
 import { openSheet } from './sheet.js';
-import { inlineReading } from './trackerparts.js';
+import { inlineReading, section } from './trackerparts.js';
 import {
   REPEATS, DUE_NAME_LIMIT, DUE_NOTE_LIMIT, openItems, dueValue, planDone, planUndo, planCorrection, canUndo,
   isOpen, fullDate, pastOccurrences, pastStatement, lastDone, costId,
 } from './due.js';
 import {
-  el, button, field, note, say, saveThenRefresh, reconcile, twoStep, isRepeatTap, isOn, offNote, setPageAdd,
+  el, button, field, note, say, saveThenRefresh, reconcile, twoStep, isRepeatTap, isOn, offNote, setPageAdd, keepPlace,
 } from './ui.js';
 import { CATEGORY, categoryList, categoryName } from './categories.js';
 import { personList, withText } from './people.js';
@@ -365,10 +365,10 @@ function doneSection(tracker, refresh, comingUp, only) {
 }
 
 // The next one first, then one line each for later and done ones. A line opens everything that can be done with it.
-function duePageView(tracker) {
+function duePageParts(tracker) {
   const word = tracker.phrase === 'expiry' ? 'Done' : 'Last done';
-  return (refresh) => {
-    const element = el('div', {});
+  // `element` holds the page, to find a row again after an Undo.
+  return (refresh, element) => {
     let records = [];
     let shownSheet;
 
@@ -423,43 +423,66 @@ function duePageView(tracker) {
         if (found) return `${word} ${fullDate(found.record.value.doneOn)}`;
         return tracker.yearly ? '' : 'Never done';
       };
-      const focused = element.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-      element.replaceChildren(
-        ...(next ? [
+      return {
+        next: next ? [
           inlineReading(next.record.value.name, `${next.date < today ? 'since ' : ''}${nearLabel(next.date, today).replace(/^(Today|Tomorrow|Yesterday)$/, (name) => name.toLowerCase())}`),
           el('p', { className: 'muted' }, [lastOf(next.record.value.name), next.record.value.note].filter(Boolean).join('. ')),
           el('div', { className: 'actions' },
             ...(tracker.yearly ? [] : [Object.assign(doneButton(next, refresh), { className: 'main' })]),
             button('Edit', () => openItem(next.record.id), { 'aria-label': `Edit ${next.record.value.name}`, 'data-key': 'next' })),
-        ] : [note('Nothing coming up. The + button adds one.')]),
-        ...(later.length ? [el('h2', {}, 'Later'), el('ul', { className: 'entry-rows' }, ...later.map(({ record, date }) =>
-          line(record.id, record.value.name, lastOf(record.value.name), () => openItem(record.id), nearLabel(date, today), 'row-side')))] : []),
-        ...(done.length ? [el('h2', {}, 'Done'), el('ul', { className: 'entry-rows' }, ...done.map((one) => {
+        ] : [note('Nothing coming up. The + button adds one.')],
+        later: later.length ? el('ul', { className: 'entry-rows' }, ...later.map(({ record, date }) =>
+          line(record.id, record.value.name, lastOf(record.value.name), () => openItem(record.id), nearLabel(date, today), 'row-side'))) : null,
+        done: done.length ? el('ul', { className: 'entry-rows' }, ...done.map((one) => {
           const { name, doneOn, cost, note: text } = one.record.value;
           return line(`done ${chainOf(one)}`, `${name}, ${fullDate(doneOn)}`, text, () => openDone(chainOf(one)), cost != null && formatAmount(cost), 'value');
-        }))] : []));
-      if (focused) element.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+        })) : null,
+      };
     }
 
-    return {
-      element,
-      show(data) {
-        records = data.records;
-        if (!data.on.length) return element.replaceChildren(offNote(`${tracker.label} is off. `));
-        setPageAdd(`Add to ${tracker.label}`, add);
-        draw();
-        return shownSheet?.show(records);
-      },
+    // Gives the page's parts to `place`, then draws the open sheet.
+    return (data, place) => {
+      records = data.records;
+      if (!data.on.length) return place({ next: [offNote(`${tracker.label} is off. `)] });
+      setPageAdd(`Add to ${tracker.label}`, add);
+      place(draw());
+      return shownSheet?.show(records);
     };
   };
 }
+
+const duePageView = (tracker) => (refresh) => {
+  const element = el('div', {});
+  const show = duePageParts(tracker)(refresh, element);
+  return {
+    element,
+    show: (data) => show(data, ({ next, later, done }) => keepPlace(element, () => element.replaceChildren(
+      ...next,
+      ...(later ? [el('h2', {}, 'Later'), later] : []),
+      ...(done ? [el('h2', {}, 'Done'), done] : [])))),
+  };
+};
+
+const widePage = (tracker) => (refresh) => {
+  const show = duePageParts(tracker)(refresh, document.getElementById('tracker-content'));
+  return (data) => {
+    let drawn;
+    show(data, ({ next, later, done }) => {
+      drawn = {
+        main: [section('Next', ...next), ...(data.on.length ? [section('Later', later ?? note('Nothing after that.'))] : [])],
+        side: data.on.length ? [section('History', done ?? note('Nothing done yet.'))] : [],
+      };
+    });
+    return drawn;
+  };
+};
 
 export function dueTrackerPages(tracker) {
   const load = async () => ({
     records: await entriesOfTrackers([tracker.id, CATEGORY.id, 'spending']),
     on: isOn(tracker, await getSettings()) ? [tracker] : [],
   });
-  return { load, pages: [{ path: '', label: tracker.label, view: duePageView(tracker) }] };
+  return { load, wide: widePage(tracker), pages: [{ path: '', label: tracker.label, view: duePageView(tracker) }] };
 }
 
 export function allDueSections(trackers, refresh) {

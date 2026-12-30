@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { timeParts, timeOf, timeText, movedEnd } from '../app/pickers.js';
+
+globalThis.matchMedia = () => ({});
+const { timeParts, timeOf, timeText, movedEnd } = await import('../app/pickers.js');
 
 test('a time reads on a 12 hour wheel and back', () => {
   for (const time of ['00:00', '00:05', '11:55', '12:00', '13:05', '23:55']) assert.equal(timeOf(timeParts(time)), time);

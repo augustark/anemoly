@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tabAt, pillPosition } from '../app/tabbar.js';
+
+globalThis.matchMedia = () => ({});
+const { tabAt, pillPosition } = await import('../app/tabbar.js');
 
 test('the tab under a finger is the nearest one, the end tabs included', () => {
   const centres = [30, 90, 150];

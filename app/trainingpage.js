@@ -19,7 +19,7 @@ import { clockTime, lengthText } from './sleep.js';
 import { openSheet } from './sheet.js';
 import {
   icon, section, small, latestReading, mainButton, entryRows, historyByWeek, fourWeeks, weeklyCycle, weekdayName,
-  findingLink, findingsSection, comparedWithSleep, dotPlot,
+  findingLink, findingsSection, comparedWithSleep, dotPlot, dayStrip, foldRow, whole, wholeCardPlot,
 } from './trackerparts.js';
 import { switchOf } from './measurementspage.js';
 
@@ -203,7 +203,7 @@ function exercisesView(refresh) {
   };
 }
 
-function progressOf(sessions, days, unit) {
+function progressOf(sessions, days, unit, size) {
   const { kind } = sessions.at(-1);
   const { field: countField } = KINDS[kind];
   const weighted = sessions.some(({ sets }) => sets.some(({ weight }) => weight !== undefined));
@@ -225,7 +225,7 @@ function progressOf(sessions, days, unit) {
     el('p', { className: 'muted' }, changed),
     dotPlot({
       label: `Best set in each session, in ${measure}, from ${first.value} to ${points.at(-1).value}`,
-      points, from: first.date, to: today, integer: !weighted,
+      points, from: first.date, to: today, integer: !weighted, size,
     }),
     small(`One dot for each session: its ${weighted ? 'heaviest' : (kind === 'time' ? 'longest' : 'biggest')} set, in ${measure}.`),
   ];
@@ -327,34 +327,33 @@ function workoutSheet({ id, date, value }, unit, refresh) {
 const setCount = (workouts) => workouts.reduce((total, { value }) =>
   total + value.exercises.reduce((sum, { sets }) => sum + sets.length, 0), 0);
 
+function historyWeeks(records, refresh) {
+  const today = localDate();
+  const unit = weightUnit(records);
+  const items = historyDays(records, [...trainingReadings(records).keys()]).map(({ date, workout }) => {
+    if (!workout) return { date, key: date, name: 'Trained', detail: dayLabel(date, today), value: '' };
+    const { startedAt, planName, note: remark } = workout.value;
+    return {
+      date, workout, key: workout.id, name: planName ?? 'Workout', value: `${workoutMinutes(workout)} min`,
+      detail: `${dayLabel(date, today)}, ${clockTime(startedAt)}, ${counted(setCount([workout]), 'set')}`,
+      note: remark,
+      label: `Open the workout of ${fullDate(date)}`,
+      onOpen: () => workoutSheet(workout, unit, refresh),
+    };
+  });
+  return items.length
+    ? historyByWeek(items, (week) => {
+      const workouts = week.flatMap(({ workout }) => (workout ? [workout] : []));
+      return workouts.length
+        ? `${counted(workouts.length, 'workout')}, ${counted(setCount(workouts), 'set')}`
+        : counted(week.length, 'day');
+    }, today)
+    : [note('No workouts yet.')];
+}
+
 function historyView(refresh) {
   const element = el('div', {});
-  return {
-    element,
-    show(records) {
-      const today = localDate();
-      const unit = weightUnit(records);
-      const items = historyDays(records, [...trainingReadings(records).keys()]).map(({ date, workout }) => {
-        if (!workout) return { date, key: date, name: 'Trained', detail: dayLabel(date, today), value: '' };
-        const { startedAt, planName, note: remark } = workout.value;
-        return {
-          date, workout, key: workout.id, name: planName ?? 'Workout', value: `${workoutMinutes(workout)} min`,
-          detail: `${dayLabel(date, today)}, ${clockTime(startedAt)}, ${counted(setCount([workout]), 'set')}`,
-          note: remark,
-          label: `Open the workout of ${fullDate(date)}`,
-          onOpen: () => workoutSheet(workout, unit, refresh),
-        };
-      });
-      element.replaceChildren(...(items.length
-        ? historyByWeek(items, (week) => {
-          const workouts = week.flatMap(({ workout }) => (workout ? [workout] : []));
-          return workouts.length
-            ? `${counted(workouts.length, 'workout')}, ${counted(setCount(workouts), 'set')}`
-            : counted(week.length, 'day');
-        }, today)
-        : [note('No workouts yet.')]));
-    },
-  };
+  return { element, show: (records) => element.replaceChildren(...historyWeeks(records, refresh)) };
 }
 
 function usualRows(records, today) {
@@ -420,8 +419,78 @@ function patternsView() {
   };
 }
 
+// The heaviest set of each session of one exercise, chosen from those with sets.
+function progressCard() {
+  const element = el('div', {});
+  let range = 0;
+  let exerciseId;
+  let records = [];
+
+  function draw() {
+    const trained = [...exercisesOf(records), ...pastExercises(records)]
+      .filter(({ id }, index, all) => all.findIndex((other) => other.id === id) === index && sessionsByDay(records, id).length);
+    if (!trained.length) return element.replaceChildren(note('No sets logged yet.'));
+    const exercise = trained.find(({ id }) => id === exerciseId) ?? trained[0];
+    const select = el('select', { 'aria-label': 'Exercise' }, ...trained.map(({ id, name }) => el('option', { value: id }, name)));
+    select.value = exercise.id;
+    select.dataset.key = 'exercise';
+    select.onchange = () => {
+      exerciseId = select.value;
+      draw();
+      element.querySelector('select').focus();
+    };
+    return element.replaceChildren(
+      el('div', { className: 'chart-choices' }, select,
+        switchOf('Range', EXERCISE_RANGES.map(({ name }) => name), range, (chosen) => {
+          range = chosen;
+          draw();
+          element.querySelectorAll('.switch button')[chosen].focus();
+        }), exerciseLink(exercise.id, 'All its sets')),
+      ...progressOf(sessionsByDay(records, exercise.id), EXERCISE_RANGES[range].days, weightUnit(records), wholeCardPlot()));
+  }
+  return {
+    element,
+    show(saved) {
+      records = saved;
+      draw();
+    },
+  };
+}
+
+function widePage(refresh) {
+  const findings = findingsSection([TRAINING_ID], 'Training', 'Finding');
+  const program = programView(refresh);
+  const progress = progressCard();
+  const exercises = exercisesView(refresh);
+  const next = withRunningLine({ element: el('div', {}), show() {} });
+  const programCard = whole(el('section', {}, program.element));
+  const progressSection = whole(section('Progress', progress.element, foldRow('All exercises', exercises.element)));
+  return (records) => {
+    const today = localDate();
+    const trained = trainedDates(records);
+    const [last] = historyByDate(records);
+    for (const part of [next, program, progress, exercises]) part.show(records);
+    return {
+      main: [
+        section('Next workout', next.element, ...nextBlock(records, refresh),
+          el('h3', {}, 'Last 4 weeks'),
+          dayStrip(today, (date) => trained.has(date), 'Days you trained'),
+          small(last ? `Last: ${dayLabel(last.date, today)}, ${workoutMinutes(last)} min` : 'Filled: a day you trained.')),
+        findings,
+        programCard,
+        progressSection,
+        section('What is usual', entryRows(usualRows(records, today))),
+        section('Weekly cycle', ...trainingCycle(records, today)),
+        section('Sets by exercise', setsTable(records)),
+      ],
+      side: [section('History', ...historyWeeks(records, refresh))],
+    };
+  };
+}
+
 export const TRAINING_PAGES = {
   load,
+  wide: widePage,
   pages: [
     { path: '', label: 'Overview', view: (refresh) => withRunningLine(overview(refresh)) },
     { path: PROGRAM_PATH, label: 'Program', view: (refresh) => withRunningLine(programView(refresh)) },

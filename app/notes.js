@@ -206,6 +206,8 @@ export function planWrite(records, id, changes, today, initial = {}) {
   const value = { ...(current?.value ?? { kind: 'inbox', createdAt, ...start }), ...changes };
   if (changes.blocks) {
     value.title = changes.title?.replaceAll('\n', ' ').trim();
+    // A note of only a title keeps one empty line, because a list of no blocks counts as damaged.
+    if (!value.blocks.length) value.blocks = [{}];
     value.text = textOf(value.title, value.blocks);
   } else if (changes.text !== undefined) {
     value.text = changes.text.trim();

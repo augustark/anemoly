@@ -11,4 +11,5 @@ test('the offline copy lists every app file', async () => {
   const files = (await readdir(app)).filter((name) => !NOT_CACHED.includes(name));
   assert.deepEqual(listed.filter((name) => name !== './').sort(), files.sort());
   assert.ok(listed.includes('./'));
+  assert.doesNotMatch(worker, /,\s*,/, 'a gap in the list would stop the whole offline copy');
 });

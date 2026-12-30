@@ -12,7 +12,7 @@ import { openSheet } from './sheet.js';
 import { dateSheet } from './pickers.js';
 import { changeTracker, entriesOfTrackers } from './store.js';
 import {
-  section, small, latestReading, entryRows, mainButton, sheetRow, dotPlot, weightPlot,
+  section, small, latestReading, entryRows, mainButton, sheetRow, dotPlot, weightPlot, wholeCardPlot,
 } from './trackerparts.js';
 import { readingSheet } from './readingsheet.js';
 
@@ -166,9 +166,10 @@ function changeText(readings, unit) {
   return `${Math.abs(change)} ${unit} ${change < 0 ? 'less' : 'more'} than ${since}`;
 }
 
-export function measurementsView(refresh) {
+// With `only` it is one of the two, 0 for the weight or 1 for the tape, without the switch between them.
+export function measurementsView(refresh, only) {
   const element = el('div', {});
-  let tab = 0;
+  let tab = only ?? 0;
   let range = 0;
   let records = [];
 
@@ -191,7 +192,7 @@ export function measurementsView(refresh) {
       }),
       ...(change === null ? []
         : [el('p', { className: 'muted' }, `${Math.abs(change)} ${unit} ${change < 0 ? 'lower' : 'higher'} than on ${dayAndMonth(then)}`)]),
-      weightPlot(readings, today, days, unit),
+      weightPlot(readings, today, days, unit, undefined, wholeCardPlot()),
       small('Line: 7-day average. Dot: today. Shaded: your usual, from the 4 weeks before each week.'),
     ];
   }
@@ -219,10 +220,10 @@ export function measurementsView(refresh) {
   function draw() {
     const focused = [...element.querySelectorAll('.switch button')].indexOf(document.activeElement);
     element.replaceChildren(
-      switchOf('Measurement', ['Weight', 'Tape'], tab, (chosen) => {
+      ...(only === undefined ? [switchOf('Measurement', ['Weight', 'Tape'], tab, (chosen) => {
         tab = chosen;
         draw();
-      }),
+      })] : []),
       ...(tab ? tapePanel() : weightPanel()));
     element.querySelectorAll('.switch button')[focused]?.focus();
   }

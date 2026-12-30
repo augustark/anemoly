@@ -13,14 +13,14 @@ import { ROUTINE_SOURCES, routineList, routinesOn, routineDays, runHash } from '
 import { routinesView, runView, editView, routineRows } from './routinepage.js';
 import { SLEEP_TIMES } from './sleep.js';
 import {
-  el, button, note, field, isOn, isRepeatTap, guarded, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage,
+  el, button, note, field, isOn, isRepeatTap, guarded, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage, offNote,
 } from './ui.js';
 import { openSheet } from './sheet.js';
 import { dayPicker, textInput } from './planspage.js';
 import { daysText, choiceSwitch, moreButton, shortHabitName, inSentence } from './habitparts.js';
 import {
   section, small, historyByWeek, weeklyCycle, weekdayName, findingsSection, comparedWithSleep, facts, pageLink, foldRow, doneToggle,
-  titleAction, olderStrength, choiceRow, monthWord, entryRows,
+  titleAction, olderStrength, choiceRow, monthWord, entryRows, whole,
 } from './trackerparts.js';
 import { getSettings, entriesOfTrackers, entriesOn } from './store.js';
 
@@ -173,8 +173,7 @@ function weekGrid(data, habits, today) {
       ...week.map((date) => el('i', { className: date > today ? (plannedOn(habit, date) ? '' : 'off') : stateOf(habit, date) }))]));
 }
 
-const overview = view((data, refresh, today) => {
-  offersAdd();
+function overviewBlocks(data, refresh, today) {
   const done = doneOn(data.records, today);
   const skips = skipsOn(data.records, today);
   const active = current(data.habits);
@@ -182,19 +181,26 @@ const overview = view((data, refresh, today) => {
   const others = active.filter((habit) => !shown.includes(habit));
   const away = data.habits.filter((habit) => habit.away);
   const routines = routinesOn(routineList(data.routineRecords), today);
-  if (!data.habits.length && !routines.length) return [note('No habits yet. The + button adds one.')];
-  return [
-    section('Today', shown.length ? rows(shown.map((habit) => habitRow(habit,
+  const todayBlock = section('Today', shown.length ? rows(shown.map((habit) => habitRow(habit,
       [[habit.part ?? ANY_TIME, skips.has(habit.id) && skipText(skips.get(habit.id), today, today)].filter(Boolean).join(', '),
         !skips.has(habit.id) && remarkOn(data, habit, today, today)],
-      doneButton(habit, today, done.has(habit.id), refresh)))) : note('Nothing planned today.')),
-    ...(others.length ? [foldRow('Not planned today', rows(others.map((habit) => habitRow(habit, [daysText(habit.days ?? EVERY_DAY)],
-      doneButton(habit, today, done.has(habit.id), refresh)))))] : []),
-    ...(routines.length ? [section('Routines', routineRows(routines, data, today))] : []),
-    ...(active.length ? [section('This week', weekGrid(data, active, today), small(GRID_WORDS))] : []),
-    ...(away.length ? [foldRow('Put away', rows(away.map((habit) => habitRow(habit, ['Its days are kept'],
-      button('Bring back', () => saveChange(() => putHabitAway(habit.id, false), refresh), { 'aria-label': `Bring back: ${habit.name}` })))))] : []),
-  ];
+      doneButton(habit, today, done.has(habit.id), refresh)))) : note(data.habits.length ? 'Nothing planned today.' : 'No habits yet. The + button adds one.'));
+  return {
+    todayBlock,
+    others: others.length ? [foldRow('Not planned today', rows(others.map((habit) => habitRow(habit, [daysText(habit.days ?? EVERY_DAY)],
+      doneButton(habit, today, done.has(habit.id), refresh)))))] : [],
+    routines: routines.length ? [section('Routines', routineRows(routines, data, today))] : [],
+    week: active.length ? [section('This week', weekGrid(data, active, today), small(GRID_WORDS))] : [],
+    away: away.length ? [foldRow('Put away', rows(away.map((habit) => habitRow(habit, ['Its days are kept'],
+      button('Bring back', () => saveChange(() => putHabitAway(habit.id, false), refresh), { 'aria-label': `Bring back: ${habit.name}` })))))] : [],
+  };
+}
+
+const overview = view((data, refresh, today) => {
+  offersAdd();
+  const { todayBlock, others, routines, week, away } = overviewBlocks(data, refresh, today);
+  if (!data.habits.length && !routines.length) return [note('No habits yet. The + button adds one.')];
+  return [todayBlock, ...others, ...routines, ...week, ...away];
 });
 
 // ---------------------------------------------------------------- One habit
@@ -342,8 +348,7 @@ function habitEditView(item, refresh) {
 
 // ---------------------------------------------------------------- History and one day
 
-const historyView = view((data, refresh, today) => {
-  offersAdd();
+function historyBlocks(data, today) {
   const marks = data.records.filter(({ deleted, date }) => !deleted && date <= today);
   const first = [shiftDay(today, -(7 * WEEKS_SHOWN - 1)), ...marks.map(({ date }) => date)].sort()[0];
   const routineNames = routineDays(data.routineRecords, today);
@@ -367,6 +372,11 @@ const historyView = view((data, refresh, today) => {
     });
   }
   return historyByWeek(items, () => '', today);
+}
+
+const historyView = view((data, refresh, today) => {
+  offersAdd();
+  return historyBlocks(data, today);
 });
 
 function dayView(item, refresh) {
@@ -409,10 +419,8 @@ function dayView(item, refresh) {
 // Kept outside the view, so the chosen habit stays after a save.
 let patternOf;
 
-const patternsView = view((data, refresh, today) => {
-  offersAdd();
+function patternBlocks(data, today, findings) {
   const active = current(data.habits);
-  if (!active.length) return [note('No habits yet.')];
   const recentOf = new Map(active.map(({ id }) => [id, recentDone(data, id, today)]));
   const panel = el('div', {});
   const tabs = active.map((habit) => button(shortHabitName(habit), () => show(habit)));
@@ -434,12 +442,69 @@ const patternsView = view((data, refresh, today) => {
   return [
     section('What is usual', facts(active.map(({ id, name }) => [name, usualDays(recentOf.get(id))]))),
     section('Weekly cycle', ...(tabs.length > 1 ? [choiceRow('Habit', tabs)] : []), panel),
-    findingsSection(active.map(({ id }) => watchId(id)), 'Habits'),
+    findings,
     section('Compare with Sleep', ...comparedWithSleep(data.sleepRecords, today, active.map((habit) => ({
       name: shortHabitName(habit), what: `“${habit.name}” done`, marked: new Set(habitDays(data.records, habit.id, today).keys()),
     })))),
   ];
+}
+
+const findingsOf = (active, title) => findingsSection(active.map(({ id }) => watchId(id)), 'Habits', title);
+
+const patternsView = view((data, refresh, today) => {
+  offersAdd();
+  const active = current(data.habits);
+  return active.length ? patternBlocks(data, today, findingsOf(active)) : [note('No habits yet.')];
 });
+
+// ---------------------------------------------------------------- On a wide window
+
+function habitLines(data, habits, today) {
+  const dates = fourWeekDates(today);
+  return el('div', { className: 'habit-lines' }, ...habits.map((habit) => {
+    const done = habitDays(data.records, habit.id, today);
+    const skipped = skippedDays(data.records, habit.id);
+    const stateOn = (date) => {
+      if (done.has(date)) return 'yes';
+      if (skipped.has(date)) return 'skip';
+      return date <= today && plannedOn(habit, date) ? '' : 'off';
+    };
+    const count = dates.filter((date) => done.has(date)).length;
+    return el('div', { className: 'habit-line' }, el('a', { href: habitHash(habit.id) }, habit.name),
+      el('div', { className: 'day-strip', role: 'img', 'aria-label': `Done on ${count} of the last ${dates.length} days` },
+        ...dates.map((date) => el('i', { className: stateOn(date) }))));
+  }));
+}
+
+function widePage(refresh) {
+  let findings;
+  let findingsFor;
+  return (data) => {
+    if (!data.on.length) return { main: [whole(offNote('Habits is off. '))] };
+    offersAdd();
+    const today = localDate();
+    const active = current(data.habits);
+    const ids = active.map(({ id }) => id).join(' ');
+    // Kept while the habits are the same, so a tap on Done doesn't clear the card.
+    if (findingsFor !== ids) {
+      findingsFor = ids;
+      findings = findingsOf(active, 'Finding');
+    }
+    const { todayBlock, others, away } = overviewBlocks(data, refresh, today);
+    const routines = routineList(data.routineRecords);
+    const [usual, cycle, finding, compared] = active.length ? patternBlocks(data, today, findings) : [];
+    todayBlock.append(...others, ...away);
+    return {
+      main: [
+        todayBlock,
+        section('Routines', routines.length ? routineRows(routines, data, today, { isWhole: true }) : note('No routines yet.'),
+          el('div', { className: 'actions' }, button('Add a routine', () => go(`${PAGE_HASH}/edit/new`)))),
+        ...(active.length ? [whole(section('Last 4 weeks', habitLines(data, active, today), small(GRID_WORDS))), usual, cycle, compared, finding] : []),
+      ],
+      side: [section('History', ...historyBlocks(data, today))],
+    };
+  };
+}
 
 const onlyWhenOn = (shown) => guarded(shown, 'Habits is off. ');
 const page = (path, label, make) => ({ path, label, view: (refresh) => onlyWhenOn(make(refresh)) });
@@ -447,6 +512,7 @@ const itemPage = (path, backPath, make, full) => ({ path, backPath, full, itemVi
 
 export const habitPages = () => ({
   load,
+  wide: widePage,
   pages: [
     page('', 'Overview', overview),
     page('routines', 'Routines', routinesView),

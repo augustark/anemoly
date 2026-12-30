@@ -7,7 +7,7 @@ import { openSheet } from './sheet.js';
 import { entriesOfTrackers } from './store.js';
 import {
   section, small, latestReading, entryRows, historyByWeek, fourWeeks, findingLink, findingsSection, 
-  weightPlot, monthWord,
+  weightPlot, monthWord, usualBand, dayStrip, whole,
 } from './trackerparts.js';
 import { readingSheet } from './readingsheet.js';
 import { timeText } from './pickers.js';
@@ -104,6 +104,13 @@ const withAdd = (view) => (refresh) => {
   return view(refresh);
 };
 
+function comparedText(readings, date, value, unit) {
+  const average = weekAverage(readings, date);
+  if (average !== null) return againstValue(value, average, unit, 'your 7-day average');
+  const before = [...readings.values()].at(-2);
+  return before === undefined ? undefined : againstValue(value, before, unit, 'the reading before');
+}
+
 function overview() {
   const element = el('div', {});
   const finding = findingLink([WEIGHT.id], PATTERNS_HASH);
@@ -115,17 +122,12 @@ function overview() {
       const unit = weightUnit(records);
       const [date, value] = [...readings].at(-1) ?? [];
       if (!date) return element.replaceChildren(note('No weights yet. Tap + to add one.'), ...lastTape(records));
-      const average = weekAverage(readings, date);
-      const before = [...readings.values()].at(-2);
-      let compared;
-      if (average !== null) compared = againstValue(value, average, unit, 'your 7-day average');
-      else if (before !== undefined) compared = againstValue(value, before, unit, 'the reading before');
       const range = usualBefore(readings, today);
       const shade = range ? `Shaded: usual for you, ${range.low.toFixed(1)} to ${kilos(range.high, unit)}. ` : '';
       const earliest = shiftDay(today, 1 - 28);
       const weighed = [...readings.keys()].filter((day) => day >= earliest).length;
       element.replaceChildren(
-        ...latestReading(dayLabel(date, today), kilos(value, unit), compared),
+        ...latestReading(dayLabel(date, today), kilos(value, unit), comparedText(readings, date, value, unit)),
         weightPlot(readings, today, CHART_DAYS, unit, range),
         small(`${shade}Line: 7-day average.${range ? ' Rings: outside your usual.' : ''}`),
         fourWeeks(today, (day) => readings.has(day), { label: 'Days you weighed', caption: `Weighed on ${weighed} of 28 days` }),
@@ -135,58 +137,96 @@ function overview() {
   };
 }
 
+function historyWeeks(records, refresh) {
+  const today = localDate();
+  const readings = weightsIn(records);
+  const unit = weightUnit(records);
+  const preference = preferenceOf(records);
+  const items = [...readings].reverse().map(([date, value]) => {
+    const record = liveOn(records, date);
+    const [before] = inShownUnit([{ ...record, value: record.was ?? record.value }, ...records.filter(({ id }) => id === UNITS.id)]);
+    return {
+      date, key: date, name: dayLabel(date, today), detail: record.time && timeText(record.time), note: record.note, value: kilos(value, unit),
+      was: record.was === undefined || !preference.weight ? undefined : kilos(before.value, unit),
+      label: `Edit the weight of ${dayLabel(date, today)}`,
+      onOpen: () => weightSheet(records, refresh, date),
+    };
+  });
+  return items.length
+    ? historyByWeek(items, (week) => `${week.length} ${week.length === 1 ? 'reading' : 'readings'}`, today)
+    : [note('No weights yet.')];
+}
+
 function historyView(refresh) {
   const element = el('div', {});
-  return {
-    element,
-    show(records) {
-      const today = localDate();
-      const readings = weightsIn(records);
-      const unit = weightUnit(records);
-      const preference = preferenceOf(records);
-      const items = [...readings].reverse().map(([date, value]) => {
-        const record = liveOn(records, date);
-        const [before] = inShownUnit([{ ...record, value: record.was ?? record.value }, ...records.filter(({ id }) => id === UNITS.id)]);
-        return {
-          date, key: date, name: dayLabel(date, today), detail: record.time && timeText(record.time), note: record.note, value: kilos(value, unit),
-          was: record.was === undefined || !preference.weight ? undefined : kilos(before.value, unit),
-          label: `Edit the weight of ${dayLabel(date, today)}`,
-          onOpen: () => weightSheet(records, refresh, date),
-        };
-      });
-      element.replaceChildren(...(items.length
-        ? historyByWeek(items, (week) => `${week.length} ${week.length === 1 ? 'reading' : 'readings'}`, today)
-        : [note('No weights yet.')]));
-    },
-  };
+  return { element, show: (records) => element.replaceChildren(...historyWeeks(records, refresh)) };
+}
+
+function usualSection(records) {
+  const today = localDate();
+  const readings = weightsIn(records);
+  const unit = weightUnit(records);
+  const normal = recentMedian(readings, today, WEIGHT_NORMAL_READINGS);
+  const { thisMonth, lastMonth } = monthMedians(readings, today, WEIGHT_MONTH_READINGS);
+  const median = (name, value, detail) => ({
+    name, detail, value: value === null ? 'Not yet' : kilos(value, unit),
+  });
+  return section('What is usual', entryRows([
+    median('Normal weight', normal, normal === null ? `Needs ${WEIGHT_NORMAL_READINGS} readings in 8 weeks` : 'Middle of the last 8 weeks'),
+    median(`Middle of ${monthWord(today)}`, thisMonth, thisMonth === null ? `Needs ${WEIGHT_MONTH_READINGS} readings` : undefined),
+    median(`Middle of ${monthWord(shiftDay(`${today.slice(0, 7)}-01`, -1))}`, lastMonth, lastMonth === null ? `Needs ${WEIGHT_MONTH_READINGS} readings` : undefined),
+  ]));
 }
 
 function patternsView() {
   const element = el('div', {});
   return {
     element,
-    show(records) {
-      const today = localDate();
-      const readings = weightsIn(records);
-      const unit = weightUnit(records);
-      const normal = recentMedian(readings, today, WEIGHT_NORMAL_READINGS);
-      const { thisMonth, lastMonth } = monthMedians(readings, today, WEIGHT_MONTH_READINGS);
-      const median = (name, value, detail) => ({
-        name, detail, value: value === null ? 'Not yet' : kilos(value, unit),
-      });
-      element.replaceChildren(
-        section('What is usual', entryRows([
-          median('Normal weight', normal, normal === null ? `Needs ${WEIGHT_NORMAL_READINGS} readings in 8 weeks` : 'Middle of the last 8 weeks'),
-          median(`Middle of ${monthWord(today)}`, thisMonth, thisMonth === null ? `Needs ${WEIGHT_MONTH_READINGS} readings` : undefined),
-          median(`Middle of ${monthWord(shiftDay(`${today.slice(0, 7)}-01`, -1))}`, lastMonth, lastMonth === null ? `Needs ${WEIGHT_MONTH_READINGS} readings` : undefined),
-        ])),
-        findingsSection([WEIGHT.id], 'Weight'));
-    },
+    show: (records) => element.replaceChildren(usualSection(records), findingsSection([WEIGHT.id], 'Weight')),
+  };
+}
+
+function widePage(refresh) {
+  const findings = findingsSection([WEIGHT.id], 'Weight', 'Finding');
+  const chart = measurementsView(refresh, 0);
+  const tape = measurementsView(refresh, 1);
+  const chartCard = whole(section('Your weight', chart.element));
+  const tapeCard = section('Tape', tape.element);
+  return (records) => {
+    const today = localDate();
+    const readings = weightsIn(records);
+    const unit = weightUnit(records);
+    const [date, value] = [...readings].at(-1) ?? [];
+    setPageAdd('Add a weight', () => weightSheet(records, refresh));
+    chart.show(records);
+    tape.show(records);
+    const range = date && usualBefore(readings, today);
+    const weighed = [...readings.keys()].filter((day) => day > shiftDay(today, -28)).length;
+    return {
+      main: [
+        el('section', {}, ...(date ? [
+          ...latestReading(dayLabel(date, today), kilos(value, unit), comparedText(readings, date, value, unit)),
+          ...(range ? [usualBand({
+            from: Math.min(range.low, value) - 1, to: Math.max(range.high, value) + 1, low: range.low, high: range.high, now: value,
+            text: `Usual for you: ${range.low.toFixed(1)} to ${kilos(range.high, unit)}`,
+          })] : []),
+          el('h3', {}, 'Last 4 weeks'),
+          dayStrip(today, (day) => readings.has(day), 'Days you weighed'),
+          small(`Weighed on ${weighed} of 28 days`),
+        ] : [note('No weights yet. The + button adds one.')])),
+        findings,
+        chartCard,
+        usualSection(records),
+        tapeCard,
+      ],
+      side: [section('History', ...historyWeeks(records, refresh))],
+    };
   };
 }
 
 export const WEIGHT_PAGES = {
   load,
+  wide: widePage,
   pages: [
     { path: '', label: 'Overview', view: withAdd(overview) },
     { path: 'measurements', label: 'Measurements', view: withAdd(measurementsView) },

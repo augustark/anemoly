@@ -1,6 +1,6 @@
 import { localDate, shiftDay, dayLabel, dateLabel } from './trackers.js';
 import { addMonths, monthStart } from './due.js';
-import { lengthText, clockText, clockTime, clockMinutes, clockQuantiles, wallClock, SLEEP_TIMES } from './sleep.js';
+import { lengthText, clockText, clockTime, clockMinutes, clockQuantiles, wallClock, timeAxis, SLEEP_TIMES } from './sleep.js';
 import {
   FASTING, FAST_TIMES, FASTING_STARTED_KEY, USUAL_LENGTH_FASTS, USUAL_TIMES_FASTS, fastFromTimes, fastedMinutes,
   fastList, fastLengths, usualFastTimes, planSaveFast, isTooLong,
@@ -8,7 +8,7 @@ import {
 import { readingsOf, sleepDays, usualValue, daysPerWeek, weeklyDays, USUAL_WINDOW_DAYS } from './facts.js';
 import { againstUsual, usualRange } from './daily.js';
 import {
-  el, button, note, saveWithUndo, undoToast, replaceHash, withUnits,
+  el, button, note, saveWithUndo, undoToast, replaceHash, setPageAdd, withUnits,
 } from './ui.js';
 import { entriesOfTrackers } from './store.js';
 import { openSheet } from './sheet.js';
@@ -16,6 +16,7 @@ import { saveFast, removeFast, removeFastDay, finishFast } from './fasttimer.js'
 import {
   section, small, latestReading, actions, mainButton, entryRows, historyByWeek, weeklyCycle, weekdayName, fourWeeks,
   usualRuler, findingLink, monthWord, findingsSection, comparedWithSleep, sinceText, draftSheet,
+  whole, dayColumns, comparedWith,
 } from './trackerparts.js';
 
 const PAGE_HASH = '#/tracker/fasting';
@@ -31,7 +32,7 @@ const MINUTE_MS = 60_000;
 const DAY_MINUTES = 24 * 60;
 const NOT_YET = 'Not yet';
 
-const load = () => entriesOfTrackers([FASTING.id, FAST_TIMES.id, 'sleep', SLEEP_TIMES.id]);
+const load = () => entriesOfTrackers([FASTING.id, FAST_TIMES.id, 'sleep', SLEEP_TIMES.id, 'training']);
 const loadOwn = () => entriesOfTrackers([FASTING.id, FAST_TIMES.id]);
 
 const startedAtNow = () => localStorage.getItem(FASTING_STARTED_KEY);
@@ -204,10 +205,19 @@ function runningPanel(records, startedAt, today, refresh) {
       el('a', { className: 'button plain', href: FASTING_RUNNING_HASH }, 'Full screen'))]));
 }
 
-function lastFast(records, today, refresh) {
+function tick(panel, records, startedAt, today) {
+  const ticking = setInterval(() => {
+    if (!panel.isConnected) return clearInterval(ticking);
+    panel.querySelector('.number').replaceChildren(...withUnits(lengthText(minutesSince(startedAt))));
+    panel.querySelector('.long-ruler').replaceWith(ruler(records, startedAt, today));
+  }, TICK_MS);
+  return ticking;
+}
+
+function lastFast(records, today, refresh, { hasAdd = true } = {}) {
   const [last] = fastList(records, today);
   const buttons = actions(mainButton('Start fast', () => startFast(refresh)),
-    button('Add a fast', () => fastSheet({ records, refresh })));
+    ...(hasAdd ? [button('Add a fast', () => fastSheet({ records, refresh }))] : []));
   if (!last) return [el('p', { className: 'muted reading-label' }, 'No fasts yet.'), buttons];
   const minutes = last.entry ? fastedMinutes(last.entry.value) : null;
   const usual = fastLengths(records, today).usual;
@@ -235,43 +245,45 @@ function overview(refresh) {
         label: 'Days a fast ended', caption: `Filled: a fast ended.${startedAt ? ' Orange dot: running now.' : ''}`,
       }),
       findingLink([FASTING.id], `${PAGE_HASH}/patterns`));
-    if (startedAt) {
-      ticking = setInterval(() => {
-        if (!element.isConnected) return clearInterval(ticking);
-        current[0].querySelector('.number').replaceChildren(...withUnits(lengthText(minutesSince(startedAt))));
-        current[0].querySelector('.long-ruler').replaceWith(ruler(records, startedAt, today));
-      }, TICK_MS);
-    }
+    if (startedAt) ticking = tick(current[0], records, startedAt, today);
   }
   return { element, show };
 }
 
 // ---------------------------------------------------------------- History
 
+function historyWeeks(records, refresh, today) {
+  const startedAt = startedAtNow();
+  const items = fastList(records, today).map(({ date, entry }) => ({
+    date,
+    key: entry?.id ?? date,
+    name: nearDay(date, today),
+    detail: entry ? timeRange(entry.value, today) : 'Not timed',
+    value: entry ? lengthText(fastedMinutes(entry.value)) : 'Fasted',
+    was: entry?.was && lengthText(fastedMinutes(entry.was)),
+    onOpen: () => openFast({ records, refresh, date, entry }),
+  }));
+  const running = startedAt && entryRows([{
+    key: 'running', name: 'Running', detail: `Since ${sinceText(startedAt, today)}`,
+    value: lengthText(minutesSince(startedAt)), onOpen: () => correctStart(refresh), label: 'Correct the start of the running fast',
+  }]);
+  return [
+    ...(running ? [running] : []),
+    ...historyByWeek(items, (week) => `${week.length} ${week.length === 1 ? 'fast' : 'fasts'}`, today),
+    ...(items.length || running ? [] : [note('No fasts yet.')]),
+  ];
+}
+
+const openFast = ({ records, refresh, date, entry }) =>
+  (entry ? fastSheet({ records, refresh, entry }) : untimedSheet({ records, refresh, date }));
+
 function historyView(refresh) {
   const element = el('div', {});
   return {
     element,
     show(records) {
-      const today = localDate();
-      const startedAt = startedAtNow();
-      const items = fastList(records, today).map(({ date, entry }) => ({
-        date,
-        key: entry?.id ?? date,
-        name: nearDay(date, today),
-        detail: entry ? timeRange(entry.value, today) : 'Not timed',
-        value: entry ? lengthText(fastedMinutes(entry.value)) : 'Fasted',
-        was: entry?.was && lengthText(fastedMinutes(entry.was)),
-        onOpen: () => (entry ? fastSheet({ records, refresh, entry }) : untimedSheet({ records, refresh, date })),
-      }));
-      const running = startedAt && entryRows([{
-        key: 'running', name: 'Running', detail: `Since ${sinceText(startedAt, today)}`,
-        value: lengthText(minutesSince(startedAt)), onOpen: () => correctStart(refresh), label: 'Correct the start of the running fast',
-      }]);
       element.replaceChildren(
-        ...(running ? [running] : []),
-        ...historyByWeek(items, (week) => `${week.length} ${week.length === 1 ? 'fast' : 'fasts'}`, today),
-        ...(items.length || running ? [] : [note('No fasts yet.')]),
+        ...historyWeeks(records, refresh, localDate()),
         actions(button('Add a fast', () => fastSheet({ records, refresh }))));
     },
   };
@@ -345,6 +357,92 @@ function patternsView() {
   };
 }
 
+// ---------------------------------------------------------------- On a wide window
+
+const DAYS_SHOWN_WIDE = 28;
+
+// Each fast by the clock, on the day it ended.
+function fastChart(records, refresh, today, compared) {
+  const fasts = new Map(fastList(records, today).map(({ date, entry }) => [date, entry]));
+  const startedAt = startedAtNow();
+  const dates = Array.from({ length: DAYS_SHOWN_WIDE }, (_, index) => shiftDay(today, index - DAYS_SHOWN_WIDE + 1));
+  const range = rangeOf(records, today);
+  const times = usualFastTimes(records, today);
+  const spanOf = (from, minutes) => ({ start: clockMinutes(from), length: Math.min(minutes, DAY_MINUTES), minutes });
+  const spans = dates.map((date) => {
+    const entry = fasts.get(date);
+    if (entry) return spanOf(entry.value.startedAt, fastedMinutes(entry.value));
+    return date === today && startedAt && !fasts.has(date) ? { ...spanOf(startedAt, minutesSince(startedAt)), isRunning: true } : undefined;
+  });
+  if (!spans.some(Boolean)) return [note('Fasts with times are drawn here.')];
+  const usual = times && { start: times.start, length: (times.end - times.start + DAY_MINUTES) % DAY_MINUTES };
+  const axis = timeAxis([...spans.filter(Boolean), ...(usual ? [usual] : [])]);
+  const barOf = ({ start, length }, className) => {
+    const { left, width } = axis.place(start, length);
+    return { from: left, long: width, className };
+  };
+  const isUnusual = ({ minutes, isRunning }) => Boolean(range) && !isRunning && (minutes < range.low || minutes > range.high);
+  const textOn = (date, span) => {
+    if (span) return `${span.isRunning ? 'running, ' : ''}${lengthText(span.minutes)}`;
+    return fasts.has(date) ? 'fasted, not timed' : 'no fast';
+  };
+  return compared([
+    { name: 'Sleep', marked: new Set([...sleepDays(records, today)].filter(([, day]) => day.night || day.typedMinutes).map(([date]) => date)), what: 'a night with a reading' },
+    { name: 'Training', marked: new Set(readingsOf(records, 'training', today).keys()), what: 'a workout that day' },
+  ], (choice) => [
+    dayColumns({
+      label: 'Fasts of the last 28 days',
+      today,
+      ticks: axis.ticks.map(({ clock, at }) => ({ at, text: clockText(clock).replace(':00', '') })),
+      usual: usual && barOf(usual),
+      days: dates.map((date, index) => {
+        const span = spans[index];
+        const isMarked = choice?.marked.has(date);
+        return {
+          date, isMarked,
+          text: [textOn(date, span), isMarked && choice.what].filter(Boolean).join(', '),
+          bar: span ? barOf(span, span.isRunning ? 'running' : isUnusual(span) ? 'unusual' : '') : undefined,
+          onOpen: () => {
+            if (span?.isRunning) return correctStart(refresh);
+            return fasts.has(date) ? openFast({ records, refresh, date, entry: fasts.get(date) }) : fastSheet({ records, refresh, date });
+          },
+        };
+      }),
+    }),
+    small([
+      times && `Shaded: your usual fast, ${clockText(times.start)} to ${clockText(times.end)}.`,
+      range && 'Outlined: longer or shorter than usual.',
+      spans.some((span) => span?.minutes > DAY_MINUTES) && 'A fast longer than a day is cut off.',
+      dates.some((date) => fasts.has(date) && !fasts.get(date)) && 'Fasts without times are not drawn.',
+    ].filter(Boolean).join(' ')),
+  ]);
+}
+
+function widePage(refresh) {
+  const findings = findingsSection([FASTING.id], 'Fasting', 'Finding');
+  const compared = comparedWith();
+  let ticking;
+  return (records) => {
+    clearInterval(ticking);
+    const today = localDate();
+    const startedAt = startedAtNow();
+    setPageAdd('Add a fast', () => fastSheet({ records, refresh }));
+    const now = startedAt ? runningPanel(records, startedAt, today, refresh)
+      : el('section', {}, ...lastFast(records, today, refresh, { hasAdd: false }));
+    if (startedAt) ticking = tick(now, records, startedAt, today);
+    return {
+      main: [
+        now,
+        findings,
+        whole(section('Last 4 weeks', ...fastChart(records, refresh, today, compared))),
+        section('What is usual', entryRows(usualRows(records, today)), small('Length and times come from timed fasts only.')),
+        section('Weekly cycle', ...fastingCycle(records, today)),
+      ],
+      side: [section('History', ...historyWeeks(records, refresh, today))],
+    };
+  };
+}
+
 // ---------------------------------------------------------------- Full screen
 
 const leave = () => (history.state?.fromApp ? history.back() : replaceHash(PAGE_HASH));
@@ -385,6 +483,7 @@ function runningView(refresh) {
 
 export const FASTING_PAGES = {
   load,
+  wide: widePage,
   pages: [
     { path: '', label: 'Overview', view: overview },
     { path: 'history', label: 'History', view: historyView },

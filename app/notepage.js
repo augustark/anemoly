@@ -18,7 +18,8 @@ import { shrunk, FILE_SIZE_LIMIT, FILE_SIZE_LIMIT_MB, FILE_NAME_LIMIT, FILE_TYPE
 import { openSheet } from './sheet.js';
 import { openMenu } from './menu.js';
 import { dateSheet } from './pickers.js';
-import { byId, el, button, field, say, enqueue, undoToast } from './ui.js';
+import { notePane, redrawNotesList } from './notespage.js';
+import { byId, el, button, field, say, enqueue, undoToast, wideWindow } from './ui.js';
 import { addPhotos, getSettings, photosOf, removePhoto } from './store.js';
 
 const LOAD_FAILED = "Couldn't open that note. Close the app and open it again.";
@@ -134,12 +135,15 @@ async function buildPage(target) {
   const id = target.id ?? crypto.randomUUID();
   const entry = liveNotes(records).find((record) => record.id === id);
   const main = byId('notes');
-  main.classList.remove('writing');
-  main.dataset.view = 'note';
-  const host = byId('notes-content');
-  const actions = byId('notes-actions');
+  const isWide = wideWindow.matches;
+  const host = isWide ? await notePane(entry?.value.kind ?? target.kind ?? 'note') : byId('notes-content');
+  const actions = isWide ? el('span', { className: 'title-actions' }) : byId('notes-actions');
+  if (!isWide) {
+    main.classList.remove('writing');
+    main.dataset.view = 'note';
+  }
   if (target.id && !entry) {
-    byId('notes-title').textContent = 'Note';
+    if (!isWide) byId('notes-title').textContent = 'Note';
     actions.replaceChildren();
     host.replaceChildren(el('p', { className: 'empty' }, 'This note was removed.'), el('p', {}, el('a', { href: '#/notes/kept' }, 'All notebooks')));
     return;
@@ -184,6 +188,7 @@ async function buildPage(target) {
       // Unless later words are already waiting there.
       if (localStorage.getItem(UNSAVED_KEY) === unsaved) localStorage.removeItem(UNSAVED_KEY);
       if (!target.id && location.hash === startHash) history.replaceState(history.state, '', noteHash(id));
+      if (isWide && host.isConnected && host.contains(area ?? writer.paper)) await redrawNotesList();
     }, SAVE_FAILED);
   }
 
@@ -242,7 +247,7 @@ async function buildPage(target) {
         openItem(noteHash(thought.id), thought.value.text, dayLabel(thought.date, today)))))] : []),
   ];
 
-  byId('notes-title').textContent = kindName(kind);
+  if (!isWide) byId('notes-title').textContent = kindName(kind);
   const menuEntry = { id, date: today, value: { createdAt, text: '', ...value } };
   const more = moreButton(menuEntry, async () => {
     await enqueue(async () => {}, SAVE_FAILED);
@@ -336,14 +341,16 @@ async function buildPage(target) {
       });
     });
 
+    const tools = el('div', { className: 'writing-tools while-writing' },
+      el('div', { className: 'places' }, notebook, ...[projectChoice()].filter(Boolean)), writer.bar, ...(isWide ? [actions] : []));
     host.replaceChildren(el('div', { className: 'writer' },
+      ...(isWide ? [tools] : []),
       writer.title, writer.paper, writtenLine, ...connections,
       ...(listed.length ? [heading('Links to'), rowList(removeLinkRows)] : []),
-      el('div', { className: 'writing-tools while-writing' },
-        el('div', { className: 'places' }, notebook, ...[projectChoice()].filter(Boolean)), writer.bar)));
+      ...(isWide ? [] : [tools])));
     host.firstElementChild.addEventListener('focusin', (event) => {
       if (event.target !== writer.title && event.target !== writer.paper) return;
-      main.classList.add('writing');
+      if (!isWide) main.classList.add('writing');
       showHistory();
     });
     host.firstElementChild.addEventListener('keydown', (event) => {
@@ -465,7 +472,8 @@ async function buildPage(target) {
 
     const wish = value.stepFor && liveNotes(records).find((record) => record.id === value.stepFor);
     showFields();
-    host.replaceChildren(el('div', {}, area, writtenLine, fields,
+    host.replaceChildren(el('div', {},
+      ...(isWide ? [el('div', { className: 'headed' }, el('h2', {}, kindName(kind)), actions)] : []), area, writtenLine, fields,
       ...(wish ? [heading('A step for'), rowList([linkRow(wish)])] : []),
       attachments, ...connections));
     await photos.refresh();
@@ -480,7 +488,7 @@ const showItem = (target) => ({
   id: 'notes',
   full: 'write',
   show: () => enqueue(() => {
-    byId('notes-content').replaceChildren();
+    if (!wideWindow.matches) byId('notes-content').replaceChildren();
     return buildPage(target);
   }, LOAD_FAILED),
 });

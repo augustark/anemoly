@@ -1,14 +1,14 @@
 import { TRACKERS, DAY_TAG, localDate, shiftDay, dateLabel, dayHeading } from './trackers.js';
 import { addMonths, monthStart, monthName } from './due.js';
-import { VIEWS, calendarItems, calendarList, calendarOptions, hiddenKinds, describeItem } from './calendar.js';
+import { VIEWS, SORTS, calendarItems, calendarList, calendarOptions, hiddenKinds, describeItem, monthWeek } from './calendar.js';
 import { READABLE } from './conditions.js';
 import { withHabits } from './habits.js';
 import { entriesWithHabits } from './habitactions.js';
 import { trackerHash } from './trackerpage.js';
-import { el, button, byId, isOn, enqueue, fillMonth, setPageAdd } from './ui.js';
+import { el, button, byId, isOn, enqueue, fillMonth, replaceHash, setPageAdd, wideWindow } from './ui.js';
 import { doneButton } from './duepage.js';
 import { entriesOfTrackers, getSettings } from './store.js';
-import { WORKOUT, PLAN, PROGRAM, startOfWeek, columnOf } from './workout.js';
+import { WORKOUT, PLAN, PROGRAM, WEEKDAYS, weekOrder, startOfWeek, columnOf } from './workout.js';
 import { DECISION } from './decisions.js';
 import { TRAINING_HASH } from './workoutactions.js';
 import { EVENT } from './events.js';
@@ -20,8 +20,8 @@ import { icon, iconButton } from './noterow.js';
 import { switchOf, filterSheet, filterButton } from './notespage.js';
 import { openSheet } from './sheet.js';
 import { dateSheet } from './pickers.js';
-import { dateHash, addPage, itemPage } from './calendardate.js';
-import { dayView, weekView, onSwipe, onHoldRange } from './calendarday.js';
+import { CALENDAR_HASH, dateHash, addPage, itemPage } from './calendardate.js';
+import { anyChip, dayView, weekView, onSwipe, onHoldRange } from './calendarday.js';
 
 const LOAD_FAILED = "Couldn't open your calendar. Close the app and open it again.";
 const HIDDEN_KEY = 'anemoly.calendarHidden';
@@ -86,6 +86,8 @@ const kindsOf = ({ trackers, readable }) => {
   return [...kinds, ...past];
 };
 
+const EVERYTHING = { only: '', person: '', hidden: new Set(), options: { history: false } };
+
 const isShown = ({ kind, mark }) => !state.hidden.has(kind) && (mark !== 'past' || state.options.history);
 
 function setShown(data, kinds, shown) {
@@ -100,11 +102,10 @@ function setShown(data, kinds, shown) {
   keep();
 }
 
-function itemsBetween(data, from, to) {
-  const { only, person, options } = state;
+function itemsBetween(data, from, to, { only, person, options, hidden } = state) {
   const byDate = calendarItems(data.records, {
     trackers: data.trackers, today: localDate(), month: monthStart(from), from, to,
-    hidden: state.hidden, only, history: (options.history || only) && data.history,
+    hidden, only, history: (options.history || only) && data.history,
   });
   if (!person) return byDate;
   return new Map([...byDate].map(([date, items]) => [date, items.filter((item) => describeItem(item).people?.includes(person))])
@@ -208,34 +209,104 @@ function monthGrid(ctx, byDate) {
   return grid;
 }
 
-function monthView(ctx) {
-  const month = monthStart(state.day);
-  const byDate = ctx.items(month, shiftDay(state.lastDay, SOON_DAYS));
+function monthHead(ctx) {
   const step = (name, label, by) => iconButton(name, label, () => {
     stepMonth(by);
     ctx.redraw();
   });
-  const title = button(monthName(month), () => goToDate(ctx), { className: 'head-title' });
+  const title = button(monthName(monthStart(state.day)), () => goToDate(ctx), { className: 'head-title' });
   title.append(icon('down'));
-  const chosen = state.lastDay > state.day;
-  const under = chosen
-    ? [
-      el('h2', {}, `${dateLabel(state.day, ctx.today)} to ${dateLabel(state.lastDay, ctx.today)}`),
-      el('p', { className: 'muted small' }, `${daysBetween(state.day, state.lastDay).length} days. The + button adds something for all of them.`),
-      agenda(ctx, daysBetween(state.day, state.lastDay).flatMap((date) => rowsOn(byDate, date).map((row) => ({ ...row, byDate: true }))), 'Nothing on these days.'),
-    ]
-    : [
-      el('h2', {}, dayHeading(state.day, ctx.today)),
-      agenda(ctx, rowsOn(byDate, state.day), 'Nothing on this day'),
-      el('h2', {}, `Next ${NEXT_DAYS} days`),
-      agenda(ctx, daysBetween(shiftDay(state.day, 1), shiftDay(state.day, NEXT_DAYS))
-        .flatMap((date) => rowsOn(byDate, date).map((row) => ({ ...row, byDate: true }))), `Nothing in the next ${NEXT_DAYS} days`),
-    ];
-  return el('div', {},
-    el('div', { className: 'month-head' }, step('left', 'Previous month', -1), title, step('right', 'Next month', 1)),
-    monthGrid(ctx, byDate),
-    state.only ? '' : keysRow(ctx),
-    ...under);
+  return el('div', { className: 'month-head' }, step('left', 'Previous month', -1), title, step('right', 'Next month', 1));
+}
+
+const isRange = () => state.lastDay > state.day;
+
+const chosenDays = (ctx, byDate) => (isRange()
+  ? [
+    el('h2', {}, `${dateLabel(state.day, ctx.today)} to ${dateLabel(state.lastDay, ctx.today)}`),
+    el('p', { className: 'muted small' }, `${daysBetween(state.day, state.lastDay).length} days. The + button adds something for all of them.`),
+    agenda(ctx, daysBetween(state.day, state.lastDay).flatMap((date) => rowsOn(byDate, date).map((row) => ({ ...row, byDate: true }))), 'Nothing on these days.'),
+  ]
+  : [
+    el('h2', {}, dayHeading(state.day, ctx.today)),
+    agenda(ctx, rowsOn(byDate, state.day), 'Nothing on this day'),
+  ]);
+
+const nextDays = (ctx, byDate) => [
+  el('h2', {}, `Next ${NEXT_DAYS} days`),
+  agenda(ctx, daysBetween(shiftDay(state.day, 1), shiftDay(state.day, NEXT_DAYS))
+    .flatMap((date) => rowsOn(byDate, date).map((row) => ({ ...row, byDate: true }))), `Nothing in the next ${NEXT_DAYS} days`),
+];
+
+const monthItems = (ctx) => ctx.items(monthStart(state.day), shiftDay(state.lastDay, SOON_DAYS));
+
+function monthView(ctx) {
+  const byDate = monthItems(ctx);
+  return el('div', {}, monthHead(ctx), monthGrid(ctx, byDate), state.only ? '' : keysRow(ctx),
+    ...chosenDays(ctx, byDate), ...(isRange() ? [] : nextDays(ctx, byDate)));
+}
+
+const ROOM_AROUND_MONTH_PX = 232;
+const DAY_NUMBER_PX = 32;
+const MONTH_ROW_PX = 26;
+const FEWEST_ROWS = 2;
+
+// ponytail: the room is measured when drawn; draw again on resize if a window made taller should show more at once.
+const rowsThatFit = (weeks) =>
+  Math.max(FEWEST_ROWS, Math.floor(((innerHeight - ROOM_AROUND_MONTH_PX) / weeks - DAY_NUMBER_PX) / MONTH_ROW_PX));
+
+function wideMonthView(ctx) {
+  const month = monthStart(state.day);
+  const first = startOfWeek(month);
+  const weeks = [];
+  for (let start = first; start < addMonths(month, 1); start = shiftDay(start, 7)) weeks.push(daysBetween(start, shiftDay(start, 6)));
+  const byDate = ctx.items(first, weeks.at(-1)[6]);
+  const goTo = (date, view = state.options.view) => {
+    select(date);
+    state.options.view = view;
+    keep();
+    ctx.redraw(date);
+  };
+  const cell = (date, day) => {
+    const count = byDate.get(date)?.length ?? 0;
+    const node = button(el('span', {}, String(Number(date.slice(8)))), () => goTo(date), {
+      'data-day': date, 'aria-pressed': String(date === state.day), 'aria-label': `${dateLabel(date, ctx.today)}, ${count} ${count === 1 ? 'item' : 'items'}`,
+      className: `cell${date.startsWith(month.slice(0, 7)) ? '' : ' out'}${date === ctx.today ? ' today' : ''}`,
+    });
+    node.style.gridColumn = String(day + 1);
+    return node;
+  };
+  const rows = rowsThatFit(weeks.length);
+  const element = el('div', { className: 'wide-month' },
+    monthHead(ctx),
+    el('div', { className: 'month-names', 'aria-hidden': 'true' }, ...weekOrder().map((day) => el('span', {}, WEEKDAYS[day]))),
+    ...weeks.map((dates) => {
+      const { placed, hiddenOn } = monthWeek(dates, byDate, rows);
+      return el('div', { className: 'month-week' }, ...dates.map(cell),
+        ...placed.map(({ item, date, from, to, row }) => {
+          const chip = anyChip(ctx, { item, date, ...describeItem(item) });
+          chip.style.gridArea = `${row + 2} / ${from + 1} / auto / ${to + 2}`;
+          return chip;
+        }),
+        ...hiddenOn.flatMap((count, day) => {
+          if (!count) return [];
+          const more = button(`${count} more`, () => goTo(dates[day], 'day'), { className: 'more-items', 'aria-label': `${count} more on ${dateLabel(dates[day], ctx.today)}` });
+          more.style.gridArea = `${rows + 1} / ${day + 1}`;
+          return [more];
+        }));
+    }));
+  onSwipe(element, (by) => {
+    stepMonth(by);
+    ctx.redraw();
+  });
+  return element;
+}
+
+function sortChoice(choose) {
+  const picker = el('select', { 'aria-label': 'Order' }, ...Object.entries(SORTS).map(([value, name]) => el('option', { value }, name)));
+  picker.value = state.options.sort;
+  picker.addEventListener('change', () => choose(picker.value));
+  return picker;
 }
 
 function listView(ctx) {
@@ -247,9 +318,18 @@ function listView(ctx) {
     ctx.redraw();
   });
   const month = monthStart(today);
+  const dated = (title, ...rows) => el('section', { className: 'list-group' }, title, ...rows);
+  const top = el('div', { className: 'list-top' }, earlier);
+  if (wideWindow.matches) {
+    top.append(sortChoice((sort) => {
+      state.options.sort = sort;
+      keep();
+      ctx.redraw();
+    }));
+  }
   const groups = calendarList(byDate, { month, sort: state.options.sort, kinds: kindsOf(ctx.data) });
   if (state.options.sort === 'tracker') {
-    return el('div', {}, earlier, ...groups.flatMap(({ label, rows }) => [el('h2', {}, label), agenda(ctx, rows.map((row) => ({ ...row, byDate: true })), '')]));
+    return el('div', { className: 'list-view' }, top, ...groups.map(({ label, rows }) => dated(el('h2', {}, label), agenda(ctx, rows.map((row) => ({ ...row, byDate: true })), ''))));
   }
   const soon = shiftDay(today, SOON_DAYS);
   if (!groups.some(({ date }) => date === today)) groups.push({ date: today, rows: [] });
@@ -263,10 +343,10 @@ function listView(ctx) {
       laterHeaded = true;
     }
     const later = date > soon;
-    sections.push(el(later ? 'h3' : 'h2', {}, dayHeading(date, today)),
-      agenda(ctx, rows.map((item) => ({ date, item })), 'Nothing on this day'));
+    sections.push(dated(el(later ? 'h3' : 'h2', {}, dayHeading(date, today)),
+      agenda(ctx, rows, 'Nothing on this day')));
   }
-  return el('div', {}, earlier, ...sections);
+  return el('div', { className: 'list-view' }, top, ...sections);
 }
 
 const isFiltered = () => Boolean(state.only || state.person || state.hidden.size || state.options.history);
@@ -330,7 +410,7 @@ function summaryLine(ctx) {
     }));
 }
 
-const VIEW_PAGES = { day: dayView, week: weekView, month: monthView, list: listView };
+const VIEW_PAGES = { day: dayView, week: (ctx) => weekView(ctx), month: monthView, list: listView };
 
 function showHeader({ title, back, actions = [] }) {
   const page = byId('calendar');
@@ -346,27 +426,122 @@ const isAway = () => {
   return state.day !== today;
 };
 
-function viewPage(ctx) {
-  const actions = [];
-  if (state.options.view !== 'list' && isAway()) {
-    actions.push(button('Today', () => {
-      select(localDate());
-      ctx.redraw();
-    }));
-  }
-  actions.push(filterButton(isFiltered(), () => openFilter(ctx)));
-  showHeader({ title: 'Calendar', actions });
+const todayButton = (ctx) => button('Today', () => {
+  select(localDate());
+  ctx.redraw();
+});
+
+function viewSwitch(ctx) {
   const names = Object.fromEntries(VIEWS.map((view) => [view, view[0].toUpperCase() + view.slice(1)]));
-  const views = switchOf('View', names, state.options.view, (view) => {
+  return switchOf('View', names, state.options.view, (view) => {
     state.options.view = view;
     keep();
     ctx.redraw();
   });
-  const view = VIEW_PAGES[state.options.view](ctx);
-  const noTrackers = ctx.data.trackers.some(({ type }) => type === 'due') ? '' : el('p', { className: 'muted' },
-    'No due date trackers are on. ', el('a', { href: '#/trackers' }, 'Choose trackers'));
-  ctx.host.replaceChildren(views, summaryLine(ctx), view.element ?? view, noTrackers);
+}
+
+const noTrackersNote = (ctx) => (ctx.data.trackers.some(({ type }) => type === 'due') ? '' : el('p', { className: 'muted' },
+  'No due date trackers are on. ', el('a', { href: '#/trackers' }, 'Choose trackers')));
+
+// The opened item or the new one, kept while the view beside it is drawn again.
+let openedPart = null;
+
+function smallMonth(ctx, byDate) {
+  const month = el('section', { className: 'small-month' }, monthHead(ctx), monthGrid(ctx, byDate));
+  if (state.options.view === 'week') {
+    const ofWeek = [...month.querySelectorAll('[data-day]')].filter(({ dataset }) => startOfWeek(dataset.day) === startOfWeek(state.day));
+    if (!isRange()) {
+      for (const day of ofWeek) day.classList.add('in-range');
+      ofWeek[0].classList.add('range-start');
+      ofWeek.at(-1).classList.add('range-end');
+    }
+  }
+  return month;
+}
+
+// The view fills the window. Beside it are a small month, the opened item or the chosen day, and what is shown.
+function wideViewPage(ctx) {
+  const { view: name } = state.options;
+  showHeader({ title: 'Calendar', actions: [filterButton(isFiltered(), () => openFilter(ctx))] });
+  const old = ctx.host.querySelector('.view-card');
+  const card = el('div', { className: `view-card ${name}-card` });
+  ctx.scroller = card;
+  const view = (name === 'month' ? wideMonthView : VIEW_PAGES[name])(ctx);
+  const element = view.element ?? view;
+  // Its arrows and title go into the bar above the card.
+  const head = element.querySelector('.month-head') ?? el('h2', {}, state.showEarlier ? 'With earlier days' : 'From today');
+  const bar = el('div', { className: 'calendar-bar' }, head, ...(name === 'list' ? [] : [todayButton(ctx)]), viewSwitch(ctx));
+  card.append(element);
+  const byDate = monthItems(ctx);
+  const side = el('aside', { className: 'side-part', 'aria-label': 'Beside the calendar' },
+    ...(name === 'month' ? [] : [smallMonth(ctx, byDate)]),
+    openedPart ?? el('section', { className: 'day-part' },
+      ...(name === 'day' && !isRange() ? [] : chosenDays(ctx, byDate)),
+      ...(['day', 'month'].includes(name) && !isRange() ? nextDays(ctx, byDate) : [])),
+    ...(state.only ? [] : [el('section', {}, el('h2', {}, 'Show'), keysRow(ctx))]));
+  ctx.host.replaceChildren(el('div', { className: 'main-part' }, bar, summaryLine(ctx), card, noTrackersNote(ctx)), side);
+  if (openedPart) for (const chip of card.querySelectorAll(`[data-href="${CSS.escape(location.hash)}"]`)) chip.setAttribute('aria-current', 'true');
+  if (old?.className === card.className) card.scrollTop = old.scrollTop;
   view.shown?.();
+}
+
+function openPart(ctx) {
+  const title = el('h2', { tabIndex: -1 });
+  const actions = el('span', { className: 'title-actions' });
+  const body = el('div', {});
+  const close = () => replaceHash(CALENDAR_HASH);
+  openedPart = el('section', { className: 'opened-part' }, el('div', { className: 'headed' }, title, actions), body);
+  openedPart.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') close();
+  });
+  const beside = Object.assign(Object.create(ctx), {
+    host: body,
+    header: (own) => {
+      title.textContent = own.title;
+      actions.replaceChildren(...own.actions ?? [], button('Close', close));
+    },
+  });
+  if (state.screen.add) addPage(beside, state.screen);
+  else itemPage(beside, state.screen);
+}
+
+// The 7 days from today, for the Today page on a wide window. A day opens in the Calendar.
+export async function weekAhead(host, refresh) {
+  const data = await loadData();
+  const today = localDate();
+  const ctx = {
+    data, host, today, day: today, lastDay: today,
+    people: personList(data.records),
+    href: hrefOf,
+    add: addWith,
+    select: (day) => {
+      select(day);
+      location.hash = CALENDAR_HASH;
+    },
+    items: (from, to) => itemsBetween(data, from, to, EVERYTHING),
+    refresh, redraw: refresh,
+  };
+  const { element } = weekView(ctx, today);
+  element.querySelector('.month-head').remove();
+  host.replaceChildren(element);
+}
+
+function viewPage(ctx) {
+  if (wideWindow.matches) return wideViewPage(ctx);
+  const actions = [];
+  if (state.options.view !== 'list' && isAway()) {
+    actions.push(todayButton(ctx));
+  }
+  actions.push(filterButton(isFiltered(), () => openFilter(ctx)));
+  showHeader({ title: 'Calendar', actions });
+  const view = VIEW_PAGES[state.options.view](ctx);
+  ctx.host.replaceChildren(viewSwitch(ctx), summaryLine(ctx), view.element ?? view, noTrackersNote(ctx));
+  view.shown?.();
+}
+
+function addWith(prefill) {
+  state.prefill = prefill;
+  location.hash = '#/calendar/add';
 }
 
 async function render() {
@@ -378,10 +553,7 @@ async function render() {
     people: personList(data.records),
     agenda: (rows, empty) => agenda(ctx, rows, empty),
     href: hrefOf,
-    add: (prefill) => {
-      state.prefill = prefill;
-      location.hash = '#/calendar/add';
-    },
+    add: addWith,
     get day() { return state.day; },
     get lastDay() { return state.lastDay; },
     select,
@@ -399,7 +571,11 @@ async function render() {
       target?.focus({ preventScroll: true });
     },
   };
-  if (!state.screen) viewPage(ctx);
+  openedPart = null;
+  if (wideWindow.matches) {
+    if (state.screen) openPart(ctx);
+    viewPage(ctx);
+  } else if (!state.screen) viewPage(ctx);
   else if (state.screen.add) addPage(ctx, state.screen);
   else itemPage(ctx, state.screen);
 }
@@ -414,6 +590,7 @@ export function showCalendarPage({ adding = false, date } = {}) {
   state.prefill = null;
   return enqueue(async () => {
     await render();
+    openedPart?.querySelector('h2').focus({ preventScroll: true });
     setPageAdd('Add a date', () => { location.hash = '#/calendar/add'; });
   }, LOAD_FAILED);
 }

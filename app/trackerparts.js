@@ -12,7 +12,7 @@ import { planAddNote, NOTE_TEXT_LIMIT } from './notes.js';
 import { act } from './noterow.js';
 import { entriesWithHabits } from './habitactions.js';
 import { getSettings, entriesOfTrackers } from './store.js';
-import { el, button, note, withUnits, field, say, table, saving, saveWithUndo } from './ui.js';
+import { el, button, note, withUnits, field, say, table, saving, saveWithUndo, wideWindow } from './ui.js';
 import { openSheet } from './sheet.js';
 import { dateSheet, timeSheet, timeText } from './pickers.js';
 
@@ -33,6 +33,12 @@ export const svg = (tag, attributes = {}, ...children) => {
 export const icon = (name, className = 'icon') => svg('svg', { class: className, 'aria-hidden': 'true' }, svg('use', { href: `#${name}` }));
 
 export const section = (title, ...children) => el('section', {}, el('h2', {}, title), ...children);
+
+// On a wide window each block is a card in two columns. A whole one takes both.
+export function whole(node) {
+  node.classList.add('whole');
+  return node;
+}
 
 export const small = (text) => el('p', { className: 'small-note' }, text);
 
@@ -174,6 +180,62 @@ export function fourWeeks(today, stateOn, { label, caption, side = '' }) {
     small(caption));
 }
 
+// The last 4 weeks as one line of squares, for a wide window. stateOn(date) is true, false or 'running'.
+export function dayStrip(today, stateOn, label) {
+  const dates = Array.from({ length: 7 * WEEKS_SHOWN }, (_, index) => shiftDay(today, index - 7 * WEEKS_SHOWN + 1));
+  const states = dates.map(stateOn);
+  const count = states.filter((state) => state === true).length;
+  return el('div', { className: 'day-strip', role: 'img', 'aria-label': `${label}: ${count} of the last ${dates.length} days` },
+    ...states.map((state) => el('i', { className: state === 'running' ? 'running' : state ? 'yes' : '' })));
+}
+
+// The usual range on a line, with the latest reading as an upright mark.
+export function usualBand({ from = 0, to, low, high, now, text }) {
+  const at = (value) => percent(Math.min(1, Math.max(0, (value - from) / (to - from || 1))));
+  return el('div', { className: 'band' },
+    el('div', { className: 'track', 'aria-hidden': 'true' },
+      el('span', { className: 'usual-part', style: `left: ${at(low)}; right: calc(100% - ${at(high)})` }),
+      el('span', { className: 'now', style: `left: ${at(now)}` })),
+    el('p', {}, text));
+}
+
+// ---------------------------------------------------------------- Columns of days, for a wide window
+
+const DAYS_BETWEEN_NAMES = 7;
+
+// days: { date, text, bar: { from, long, className }?, isMarked, onOpen }, places on the chart from 0 at the top to 1.
+export function dayColumns({ label, days, ticks, usual, today }) {
+  const place = ({ from, long }) => `--from: ${from}; --long: ${long}`;
+  return el('div', { className: 'day-columns', role: 'group', 'aria-label': label },
+    ...ticks.map(({ at, text }) => el('span', { className: 'hour', style: `--at: ${at}`, 'aria-hidden': 'true' }, text)),
+    ...(usual ? [el('span', { className: 'usual-hours', style: place(usual) })] : []),
+    ...days.map(({ date, text, bar, isMarked, onOpen }, index) => {
+      const column = button('', onOpen, { className: 'day-column', 'aria-label': `${dayLabel(date, today)}: ${text}`, title: `${dayLabel(date, today)}: ${text}`, 'data-key': `column ${date}` });
+      column.append(
+        ...(bar ? [el('span', { className: `bar ${bar.className ?? ''}`, style: place(bar) })] : []),
+        ...(isMarked ? [el('span', { className: 'dot' })] : []),
+        el('span', { className: 'date' }, date === today ? 'Today' : index % DAYS_BETWEEN_NAMES ? '' : dayAndMonth(date)));
+      return column;
+    }));
+}
+
+// A switch of trackers above a chart. choices: { name, marked, what }. The choice stays while the page is open.
+export function comparedWith() {
+  let chosen = 0;
+  return (choices, chartFor) => {
+    const panel = el('div', {});
+    const tabs = [undefined, ...choices].map((choice, index) => button(choice?.name ?? 'Nothing', () => show(index)));
+    function show(index) {
+      chosen = index;
+      tabs.forEach((tab, at) => tab.setAttribute('aria-pressed', String(at === index)));
+      const choice = choices[index - 1];
+      panel.replaceChildren(...chartFor(choice), ...(choice ? [small(`Dot: ${choice.what}.`)] : []));
+    }
+    show(Math.min(chosen, choices.length));
+    return [el('div', { className: 'chart-choices' }, el('span', { className: 'small muted' }, 'Compare with'), choiceRow('Compare with', tabs)), panel];
+  };
+}
+
 // A line from `from` to `to`, with the usual range as a box and where I am as a dot.
 export function usualRuler({ from = 0, to, low, high, now, ticks, past = [], pastName = '' }) {
   const at = (value) => percent(Math.min(1, Math.max(0, (value - from) / (to - from))));
@@ -194,11 +256,21 @@ export function usualRuler({ from = 0, to, low, high, now, ticks, past = [], pas
 
 // ---------------------------------------------------------------- Dots
 
-const PLOT = { left: 34, right: 343, top: 8, bottom: 152, width: 343, height: 176 };
+const PHONE_PLOT = { width: 343, height: 176 };
+const WIDE_PLOT_HEIGHT = 300;
+const CARD_PADDING_PX = 40;
+const plotOf = ({ width, height }) => ({ left: 34, right: width, top: 8, bottom: height - 24, width, height });
+
+// ponytail: measured when drawn, so its text shrinks or grows with the window until the page is drawn again.
+export function wholeCardPlot() {
+  const cards = document.querySelector('.cards');
+  return cards ? { width: Math.max(PHONE_PLOT.width, cards.clientWidth - CARD_PADDING_PX), height: WIDE_PLOT_HEIGHT } : PHONE_PLOT;
+}
 const LONGEST_WITH_DAY_LABELS = 100;
 
 // points and each of lines are { date, value }, bands { from, to, low, high }. isRing marks a point as outside usual.
-export function dotPlot({ label, points, from, to, lines = [], bands = [], isRing = () => false, integer = false }) {
+export function dotPlot({ label, points, from, to, lines = [], bands = [], isRing = () => false, integer = false, size = PHONE_PLOT }) {
+  const PLOT = plotOf(size);
   const values = [...points, ...lines.flat()].map(({ value }) => value)
     .concat(bands.flatMap(({ low, high }) => [low, high]));
   const ticks = niceTicks(Math.min(...values), Math.max(...values), { integer });
@@ -234,7 +306,7 @@ export function dotPlot({ label, points, from, to, lines = [], bands = [], isRin
 // Weights (a Map of date to number) as dots, with the 7-day average line and the usual range behind.
 // With `usual` one range covers the chart; without it each week has the range of the 4 weeks before,
 // and only today has a dot: months of daily dots hide the line.
-export function weightPlot(readings, today, days, unit, usual) {
+export function weightPlot(readings, today, days, unit, usual, size) {
   const from = shiftDay(today, 1 - days);
   const points = [...readings].filter(([date]) => date >= from && date <= today).map(([date, value]) => ({ date, value }));
   if (!points.length) return note('No weights in this range.');
@@ -246,7 +318,7 @@ export function weightPlot(readings, today, days, unit, usual) {
   return dotPlot({
     label: `Weight in ${unit} over the last ${days} days, from ${points[0].value} to ${points.at(-1).value}`,
     points: usual === undefined ? points.filter(({ date }) => date === today) : points,
-    from, to: today, bands, isRing: ring, lines: averageRuns(readings, from, today),
+    from, to: today, bands, isRing: ring, lines: averageRuns(readings, from, today), size,
   });
 }
 
@@ -332,11 +404,14 @@ const findingCard = (finding, refresh) => el('div', { className: 'card finding' 
   actions(button('Add a note', () => findingNote(finding), { 'aria-label': `Add a note about: ${finding.sentence}` }),
     button('Not useful', () => hideFinding(finding, refresh), { 'aria-label': `Not useful: ${finding.sentence}` })));
 
-export function findingsSection(ids, name, title = `Findings with ${name}`) {
+// With a title of its own on a wide window it is one card among others, so only the first finding shows and the rest are in a fold.
+export function findingsSection(ids, name, title) {
   const body = el('div', {}, el('p', { className: 'muted', role: 'status' }, 'Looking for findings...'));
   const fill = () => Promise.all([search(ids, () => false), hiddenFindings()]).then(([{ found, compared }, hidden]) => {
     const shown = visibleFindings(found, hidden);
-    if (shown.length) return body.replaceChildren(...shown.map((finding) => findingCard(finding, fill)));
+    const cards = shown.map((finding) => findingCard(finding, fill));
+    if (title && wideWindow.matches && cards.length > 1) return body.replaceChildren(cards[0], foldRow('More findings', ...cards.slice(1)));
+    if (cards.length) return body.replaceChildren(...cards);
     let text = 'Not enough days yet. Findings need about 3 weeks of readings on both sides.';
     if (compared) text = `Nothing has clearly moved${name ? ` with ${name}` : ''} so far.`;
     if (found.length) text = 'The findings here are marked as not useful.';
@@ -346,7 +421,7 @@ export function findingsSection(ids, name, title = `Findings with ${name}`) {
     body.replaceChildren(note("Couldn't look for findings."));
   });
   fill();
-  return section(title, body);
+  return section(title ?? `Findings with ${name}`, body);
 }
 
 function resultNodes({ lines, rows }) {

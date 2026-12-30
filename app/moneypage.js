@@ -1,5 +1,5 @@
 import { TRACKERS, localDate, dayLabel, formatAmount, sumMoney, shiftDay } from './trackers.js';
-import { monthStart, monthName, budgetStatement, openItems, dueStatement } from './due.js';
+import { monthStart, addMonths, monthName, budgetStatement, openItems, dueStatement } from './due.js';
 import {
   USUAL_MONTHS, USUAL_MONTHS_MINIMUM, movements, total, inMonth, moneyOut, usualMonth, sameDayComparison,
   usualCategories, spendingByWeekday, recentMonths, categoryTotals,
@@ -14,7 +14,7 @@ import { dueSection } from './duepage.js';
 import { categoryList, categoryName, planCategory, planLimit, limitInForce, limitStatement, CATEGORY_NAME_LIMIT } from './categories.js';
 import { WEEKDAYS, inWeekOrder } from './workout.js';
 import { entrySheet, formSheet, tradeSheet, loadMoney, saveMoney } from './moneysheet.js';
-import { icon, section, small, actions, mainButton, latestReading, percent } from './trackerparts.js';
+import { icon, section, small, actions, mainButton, latestReading, percent, whole, dotPlot, wholeCardPlot } from './trackerparts.js';
 
 const trackerFor = (id) => TRACKERS.find((tracker) => tracker.id === id);
 const SPENDING = trackerFor('spending');
@@ -221,7 +221,7 @@ async function removeAccount(records, account) {
   await saveMoney(`${account.name} removed.`, [account.record, ...amounts].map((record) => ({ ...record, value: null, deleted: true })));
 }
 
-const accountsPage = redrawn(({ records }) => {
+const accountsBlocks = ({ records }) => {
   const today = localDate();
   const accounts = accountsOf(records);
   const { have, owe, net } = worthOn(records, today);
@@ -232,7 +232,7 @@ const accountsPage = redrawn(({ records }) => {
     return own.length ? el('section', {}, headed(ACCOUNT_GROUPS[type], formatAmount(sum)), moneyList(own.map(accountRow(records)))) : null;
   };
   return [
-    ...latestReading('net worth', formatAmount(net)),
+    ...latestReading('Net worth', formatAmount(net)),
     el('p', { className: 'muted' }, change ? `${moreOrLess(change)} than at the end of last month` : 'The same as at the end of last month'),
     small(`You have ${formatAmount(have)} and owe ${formatAmount(owe)}.`),
     group('everyday'), group('savings'),
@@ -240,7 +240,9 @@ const accountsPage = redrawn(({ records }) => {
     group('debt'),
     actions(button('Add an account', () => accountForm(records))),
   ];
-});
+};
+
+const accountsPage = redrawn(accountsBlocks);
 
 const goalBar = (balance, goal) => [
   el('div', { className: 'budget', 'aria-hidden': 'true' }, el('span', { className: 'done', style: `width: ${percent(Math.min(1, Math.max(0, balance / goal)))}` })),
@@ -301,7 +303,7 @@ function monthLimitForm(records) {
   });
 }
 
-const budgetView = redrawn(({ settings, records }) => {
+const budgetBlocks = ({ settings, records }) => {
   const month = thisMonth();
   const moves = movements(records, localDate());
   const monthMoves = inMonth(moves, month);
@@ -336,7 +338,9 @@ const budgetView = redrawn(({ settings, records }) => {
       return el('li', {}, el('div', { className: 'latest' }, el('a', { className: 'open-name', href: `${ACCOUNT_HASH}${account.key}` }, account.name), el('span', { className: 'value' }, formatAmount(balance))), ...goalBar(balance, account.goal));
     }))),
   ];
-});
+};
+
+const budgetView = redrawn(budgetBlocks);
 
 function billsView(refresh) {
   const due = dueSection(BILLS, refresh);
@@ -398,7 +402,7 @@ function holdingSheet(records, holding) {
   });
 }
 
-const investmentsPage = redrawn(({ records }) => {
+const investmentsBlocks = ({ records }) => {
   const holdings = holdingsOf(records);
   const balances = accountsOf(records).filter(({ type }) => type === 'investments');
   const invested = investedTotal(records);
@@ -420,7 +424,9 @@ const investmentsPage = redrawn(({ records }) => {
     !holdings.length && !balances.length && note('Nothing yet.'),
     actions(button('Add an investment', () => holdingForm(records))),
   ];
-});
+};
+
+const investmentsPage = redrawn(investmentsBlocks);
 
 function usualMonthBlock(moves, today) {
   const usual = usualMonth(moves, today);
@@ -495,6 +501,52 @@ const patterns = redrawn(({ settings, records }) => {
   ];
 });
 
+const MONTHS_CHARTED = 6;
+
+function worthChart(records, today) {
+  const ends = Array.from({ length: MONTHS_CHARTED }, (_, index) => shiftDay(addMonths(thisMonth(), index - MONTHS_CHARTED + 1), -1));
+  const line = [...ends, today].map((date) => ({ date, value: worthOn(records, date).net }));
+  return [
+    dotPlot({ label: `Net worth over ${MONTHS_CHARTED} months, ${formatAmount(line.at(-1).value)} today`, points: [line.at(-1)], lines: [line], from: ends[0], to: today, size: wholeCardPlot() }),
+    small('Net worth at the end of each month, and today.'),
+  ];
+}
+
+function widePage(refresh) {
+  const bills = dueSection(BILLS, refresh, 'Bills');
+  const history = historyView();
+  const historyCard = section('History', history.element);
+  return (data) => {
+    const { settings, records } = data;
+    const today = localDate();
+    const moves = movements(records, today);
+    const monthMoves = inMonth(moves, thisMonth());
+    const cameIn = monthMoves.filter(({ kind }) => kind === INCOME.id);
+    const out = moneyOut(monthMoves);
+    const hasBills = isOn(BILLS, settings);
+    if (hasBills) bills.show(records);
+    history.show(data);
+    const [firstOfAccounts, ...accounts] = accountsBlocks(data).filter(Boolean);
+    return {
+      main: [
+        section('This month', ...latestReading('Kept', formatAmount(sumMoney([total(cameIn), -total(out)]))),
+          factList([['Came in', totalText(cameIn)], ['Went out', totalText(out)]])),
+        ...(hasBills ? [bills.element] : [section('Same day last month', ...sameDayBlock(moves, today).slice(1))]),
+        whole(el('section', {}, el('h2', {}, 'Accounts'), firstOfAccounts, ...accounts.filter((node) => node.tagName !== 'SECTION'),
+          ...(records.length ? worthChart(records, today) : []),
+          el('div', { className: 'side-by-side' }, ...accounts.filter((node) => node.tagName === 'SECTION')))),
+        section('Budget', ...budgetBlocks(data).filter(Boolean)),
+        section('Investments', ...investmentsBlocks(data).filter(Boolean)),
+        el('section', {}, ...monthsBlock(moves, today)),
+        section('What is usual', ...[usualMonthBlock(moves, today), categoryBlock(categoryList(records), moves, today), sameDayBlock(moves, today)]
+          .flat().map((node) => (node.tagName === 'H2' ? el('h3', {}, node.textContent) : node))),
+        ...(listed(SPENDING, settings, moves) ? [el('section', {}, ...weekdayBlock(moves, today))] : []),
+      ],
+      side: [historyCard],
+    };
+  };
+}
+
 function page(path, label, build, inUse, offText) {
   const view = (refresh) => {
     const content = build(refresh);
@@ -514,6 +566,7 @@ function page(path, label, build, inUse, offText) {
 
 export const MONEY_PAGES = {
   load,
+  wide: widePage,
   pages: [
     page('', 'Overview', overview),
     page('history', 'History', historyView),

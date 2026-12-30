@@ -11,19 +11,23 @@ import { PLAN, WORKOUT, PROGRAM, WEEKDAYS, plansLeftOn, unfinishedWorkout, weekO
 import { TRAINING_HASH } from './workoutactions.js';
 import { EVENT } from './events.js';
 import { UNITS, inShownUnit, weightUnit } from './units.js';
-import { SLEEP_STARTED_KEY } from './sleep.js';
+import { SLEEP_STARTED_KEY, lengthText } from './sleep.js';
 import { FASTING_STARTED_KEY } from './fasting.js';
 import { DUE_PAGE_IDS, doneButton, act, undo } from './duepage.js';
 import { tapDone } from './noterow.js';
 import { timeText } from './pickers.js';
 import {
   sleepFacts, weightFacts, spentOn, weekOf, weekMarks, habitState, routineProgress, splitDue, comingEvents, nextPlanned,
-  laterTodos,
+  laterTodos, usualBefore,
 } from './daily.js';
-import { byId, el, button, isOn, note, reconcile, undoToast, saveThenRefresh, withUnits } from './ui.js';
+import { byId, el, button, isOn, note, reconcile, undoToast, saveThenRefresh, wideWindow, withUnits } from './ui.js';
+import { weekAhead } from './calendarpage.js';
+import { usualBand } from './trackerparts.js';
+import { readingsOf } from './facts.js';
 import { entriesOfTrackers, entriesOn } from './store.js';
 
 const LATER_TODOS_SHOWN = 5;
+const DAYS_AHEAD = 7;
 const DUE_KINDS = {
   checkups: 'Checkup', cleaning: 'Cleaning', 'home-maintenance': 'Home maintenance', expirations: 'Expiry',
   'catch-ups': 'Catch-up', 'important-dates': 'Date', bills: 'Bill',
@@ -70,8 +74,19 @@ function tick(name, isDone, onTap) {
 
 const line = (key, signature, ...children) => ({ key, signature, build: () => el('li', {}, ...children.filter(Boolean)) });
 
-const fact = (name, href, value, detail) =>
-  line(name, [value, detail], what(name, href, detail), el('strong', { className: 'value' }, ...withUnits(value)));
+const fact = (name, href, value, detail, band) =>
+  line(name, [value, detail, band], what(name, href, detail), el('strong', { className: 'value' }, ...withUnits(value)),
+    band && usualBand(band));
+
+// The usual range before today with the reading on it, and as much room again on both sides.
+function bandOf(readings, today, textOf) {
+  const usual = usualBefore(readings, today);
+  if (!usual) return undefined;
+  const { low, high } = usual;
+  const now = readings.get(today);
+  const room = high - low;
+  return { from: Math.min(low, now) - room, to: Math.max(high, now) + room, low, high, now, text: `Usual: ${textOf(low)} to ${textOf(high)}` };
+}
 
 function weekTable() {
   const body = el('tbody');
@@ -103,6 +118,7 @@ export function todayPanel(settings, refreshAll) {
   const week = weekTable();
   const later = block('Later to-dos', 'one-line');
   const empty = note('Nothing planned for today.');
+  const ahead = el('div', {});
   const sources = [...dueTrackers.map(({ id }) => id), EVENT.id, PERSON.id, NOTE.id, DECISION.id, JOURNAL.id, ...ROUTINE_SOURCES,
     WORKOUT.id, PLAN.id, PROGRAM.id, UNITS.id, 'spending', 'sleep', 'weight', 'training', 'fasting'];
 
@@ -208,9 +224,16 @@ export function todayPanel(settings, refreshAll) {
     const shown = inShownUnit(records);
     const rows = [];
     const sleep = sleepFacts(shown, today);
-    if (on('sleep') && sleep.on === today) rows.push(fact('Sleep', '#/tracker/sleep', sleep.value, sleep.detail));
-    const weight = weightFacts(shown, today, weightUnit(records));
-    if (on('weight') && weight.on === today) rows.push(fact('Weight', '#/tracker/weight', weight.value, weight.detail));
+    if (on('sleep') && sleep.on === today) {
+      rows.push(fact('Sleep', '#/tracker/sleep', sleep.value, sleep.detail,
+        wideWindow.matches && bandOf(readingsOf(shown, 'sleep', today), today, (hours) => lengthText(Math.round(hours * 60)))));
+    }
+    const unit = weightUnit(records);
+    const weight = weightFacts(shown, today, unit);
+    if (on('weight') && weight.on === today) {
+      rows.push(fact('Weight', '#/tracker/weight', weight.value, weight.detail,
+        wideWindow.matches && bandOf(readingsOf(shown, 'weight', today), today, (own) => `${own.toFixed(1)} ${unit}`)));
+    }
     const spent = spentOn(records, today);
     if (on('spending') && spent.length) {
       rows.push(fact('Spending', '#/tracker/money', formatAmount(sumMoney(spent.map(({ value }) => amountOf(value)))),
@@ -265,6 +288,19 @@ export function todayPanel(settings, refreshAll) {
     week.show(weekRows(records, today, habits));
     later.show(laterRows(records, today));
     empty.hidden = !due.element.hidden || !next.element.hidden;
+    if (wideWindow.matches) await weekAhead(ahead, refreshAll);
   }
-  return { elements: [due.element, next.element, lookAgain.element, empty, readings.element, week.element, later.element], refresh };
+  // above: what the log puts first, such as the timers running now.
+  function layout(...above) {
+    const beside = [readings.element, lookAgain.element, week.element, later.element];
+    if (!wideWindow.matches) return [...above, due.element, next.element, lookAgain.element, empty, readings.element, week.element, later.element];
+    return [
+      el('div', { className: 'main-part' },
+        el('div', { className: 'today-cards' }, ...above, due.element, next.element, empty),
+        el('section', { className: 'ahead' },
+          el('div', { className: 'headed' }, el('h2', {}, `Next ${DAYS_AHEAD} days`), el('a', { className: 'button', href: '#/calendar' }, 'Calendar')), ahead)),
+      el('aside', { className: 'side-part', 'aria-label': 'Beside today' }, ...beside),
+    ];
+  }
+  return { layout, refresh };
 }

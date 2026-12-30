@@ -168,6 +168,18 @@ function alsoText(record, records, { before, after }) {
   return others.length ? `Also in this time: ${others.join('; ')}.` : null;
 }
 
+// Before and after in a few words, or null while there are too few readings. The levels that count are added up.
+export function comparedWords(trackerId, { bars, rows }) {
+  if (bars) return bars.rows.map(({ text }) => text);
+  if (!rows) return null;
+  const { counted } = TRACKERS.find(({ id }) => id === trackerId) ?? {};
+  const shown = counted ? rows.filter(([option]) => counted.includes(option)) : rows.slice(0, 1);
+  return [1, 2].map((side) => {
+    const [, total] = shown[0][side].split(' of ');
+    return `${shown.reduce((sum, row) => sum + Number(row[side].split(' of ')[0]), 0)} of ${total}`;
+  });
+}
+
 // Takes live records that have been through asHabitReading.
 export const loggedDatesOf = (records) => new Set(records
   .filter(({ trackerId }) => DAILY_IDS.includes(trackerId) || isHabitWatch(trackerId))

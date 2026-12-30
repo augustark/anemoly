@@ -164,3 +164,9 @@ test('a backup brings back what a note is about, and refuses a wrong list', () =
   assert.deepEqual(restored(['sleep', 'habit:read']).entries[0].value.about, ['sleep', 'habit:read']);
   for (const about of [[], ['sleep', 'sleep'], 'sleep', [1], ['unknown']]) assert.ok(restored(about).error);
 });
+
+test('a note of only a title is saved', () => {
+  const { error, writes: [saved] } = planWrite([], 'n', { title: 'Groceries', blocks: [] }, '2026-12-30', { kind: 'note' });
+  assert.equal(error, undefined);
+  assert.deepEqual([saved.value.title, saved.value.text], ['Groceries', 'Groceries']);
+});

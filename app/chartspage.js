@@ -23,7 +23,7 @@ const LONGEST_ROW_LABEL = 16;
 const DATE_LABEL_SPACING = 90;
 const MOST_DATE_LABELS = 4;
 const WIDEST_BAR = 24;
-const USUAL_BAND = new Set(['sleep', 'weight']);
+export const USUAL_BAND = new Set(['sleep', 'weight']);
 
 let range = RANGES[0];
 
@@ -141,7 +141,7 @@ const observer = new ResizeObserver((observed) => {
 const SHAPE_NAMES = { grid: 'marks by day', bars: 'daily totals as bars', line: 'dots' };
 
 // Dots over the usual range, with the 7-day average as the only line.
-function showAsUsual(chart, readings, today) {
+export function showAsUsual(chart, readings, today) {
   const from = shiftDay(today, 1 - chart.axis.length);
   chart.usual = usualBefore(readings, shiftDay(today, 1));
   chart.average = averageRuns(readings, from, today)

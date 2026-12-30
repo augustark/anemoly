@@ -11,7 +11,7 @@ import {
 } from './facts.js';
 import { againstUsual, usualRange, recentValues } from './daily.js';
 import {
-  el, button, note, saveChange, saveWithUndo, undoToast, replaceHash, withUnits,
+  el, button, note, saveChange, saveWithUndo, undoToast, replaceHash, setPageAdd, withUnits,
 } from './ui.js';
 import { entriesOfTrackers, changeTracker } from './store.js';
 import { openSheet } from './sheet.js';
@@ -19,6 +19,7 @@ import { saveSleep, removeSleep, finishSleep } from './sleeptimer.js';
 import {
   svg, section, small, latestReading, actions, mainButton, entryRows, historyByWeek, weeklyCycle, weekdayName,
   fourWeeks, usualRuler, findingLink, monthWord, findingsSection, comparedWithSleep, sinceText, draftSheet,
+  whole, usualBand, dayColumns, comparedWith,
 } from './trackerparts.js';
 import { timeText } from './pickers.js';
 
@@ -113,26 +114,43 @@ function nightSheet({ records, refresh, date, entries }) {
 
 // ---------------------------------------------------------------- Overview
 
-function nightColumns(records, today) {
+// What a chart of the last `count` nights needs. The axis is missing when no night has times.
+function nightsToDraw(records, today, count) {
   const days = sleepDays(records, today);
-  const dates = Array.from({ length: NIGHTS_SHOWN }, (_, index) => shiftDay(today, index - NIGHTS_SHOWN + 1));
+  const dates = Array.from({ length: count }, (_, index) => shiftDay(today, index - count + 1));
   const times = usualSleepTimes(days, today);
   const usual = times && { start: times.bed, length: aroundDay(times.wake - times.bed) };
   const nights = dates.map((date) => days.get(date)?.night);
   const spans = nights.map((night) => night
     && { start: clockMinutes(night.startedAt), length: wallMinutesBetween(night.startedAt, night.wokeAt) });
-  if (!spans.some(Boolean)) {
+  const range = usualRange(recentValues(records, SLEEP.id, today).map(hoursMinutes), USUAL_TIMES_NIGHTS);
+  const unusual = (date) => {
+    const minutes = dayMinutes(days.get(date));
+    return Boolean(range && minutes !== null) && (minutes < range.low || minutes > range.high);
+  };
+  const axis = spans.some(Boolean) ? timeAxis([...spans.filter(Boolean), ...(usual ? [usual] : [])]) : undefined;
+  return { days, dates, times, usual, spans, range, unusual, axis };
+}
+
+function nightsCaption({ days, dates, times, usual, range }) {
+  const untimed = dates.some((date) => days.get(date)?.typedMinutes > 0 && !days.get(date).night);
+  return small([
+    usual && `Shaded: your usual time asleep, ${clockText(times.bed)} to ${clockText(times.wake)}.`,
+    range && 'Outlined: longer or shorter than usual.',
+    !usual && `Your usual times appear after ${USUAL_TIMES_NIGHTS} timed nights.`,
+    untimed && 'Nights with only hours are not drawn.',
+  ].filter(Boolean).join(' '));
+}
+
+function nightColumns(records, today) {
+  const drawn = nightsToDraw(records, today, NIGHTS_SHOWN);
+  const { days, dates, usual, spans, unusual, axis } = drawn;
+  if (!axis) {
     return dates.some((date) => dayMinutes(days.get(date)) !== null)
       ? [small('The last 7 nights have hours but no times, so there is nothing to draw.')]
       : [];
   }
-  const axis = timeAxis([...spans.filter(Boolean), ...(usual ? [usual] : [])]);
   const y = (fraction) => CHART.top + fraction * CHART.height;
-  const range = usualRange(recentValues(records, SLEEP.id, today).map(hoursMinutes), USUAL_TIMES_NIGHTS);
-  const unusual = (date) => {
-    const minutes = dayMinutes(days.get(date));
-    return range && (minutes < range.low || minutes > range.high);
-  };
   const bars = dates.flatMap((date, index) => {
     const column = CHART.firstColumn + index * CHART.step;
     const isToday = date === today;
@@ -158,13 +176,7 @@ function nightColumns(records, today) {
     ] : []),
     ...axis.ticks.map(({ clock, at }) => svg('text', { x: 0, y: y(at) + 4 }, clockText(clock).replace(':00', ''))),
     ...bars);
-  const untimed = dates.some((date) => days.get(date)?.typedMinutes > 0 && !days.get(date).night);
-  return [plot, small([
-    usual && `Shaded: your usual time asleep, ${clockText(times.bed)} to ${clockText(times.wake)}.`,
-    range && 'Outlined: longer or shorter than usual.',
-    !usual && `Your usual times appear after ${USUAL_TIMES_NIGHTS} timed nights.`,
-    untimed && 'Nights with only hours are not drawn.',
-  ].filter(Boolean).join(' '))];
+  return [plot, nightsCaption(drawn)];
 }
 
 function lastNight(records, today) {
@@ -257,15 +269,17 @@ function historyView(refresh) {
     show(records) {
       const today = localDate();
       const items = historyItems(records, refresh, today);
-      element.replaceChildren(...(items.length
-        ? historyByWeek(items, (week) => {
-          const nights = week.filter(({ isNight }) => isNight).length;
-          return `${nights} ${nights === 1 ? 'night' : 'nights'}`;
-        }, today)
-        : [note('No sleep readings yet.')]), actions(button('Add a night', () => sleepSheet({ records, refresh }))));
+      element.replaceChildren(...historyWeeks(items, today), actions(button('Add a night', () => sleepSheet({ records, refresh }))));
     },
   };
 }
+
+const historyWeeks = (items, today) => (items.length
+  ? historyByWeek(items, (week) => {
+    const nights = week.filter(({ isNight }) => isNight).length;
+    return `${nights} ${nights === 1 ? 'night' : 'nights'}`;
+  }, today)
+  : [note('No sleep readings yet.')]);
 
 // ---------------------------------------------------------------- Patterns
 
@@ -331,6 +345,16 @@ export function sleepCycle(records, today) {
   });
 }
 
+// Days another tracker has a reading, for a chart of nights.
+function comparedTrackers(records) {
+  const dates = (trackerId) => records.filter((record) => record.trackerId === trackerId).map(({ date }) => date);
+  return [
+    { name: 'Training', marked: new Set(dates('training')), what: 'a workout' },
+    // A fast is dated by the day it ended, so the one that started that evening ended the next day.
+    { name: 'Fasting', marked: new Set(dates('fasting').map((date) => shiftDay(date, -1))), what: 'a fast that started' },
+  ];
+}
+
 function patternsView() {
   const element = el('div', {});
   return {
@@ -339,20 +363,68 @@ function patternsView() {
       const today = localDate();
       const readings = readingsOf(records, SLEEP.id, today);
       const usual = usualValue(readings, today);
-      const fasting = records.filter(({ trackerId }) => trackerId === 'fasting');
-      const dates = (trackerId) => new Set(records.filter((record) => record.trackerId === trackerId).map(({ date }) => date));
       element.replaceChildren(
         section('What is usual', entryRows(usualRows(records, today))),
         section('Weekly cycle', ...sleepCycle(records, today)),
         findingsSection([SLEEP.id], 'Sleep'),
-        section('Compare with another tracker', ...comparedWithSleep(records, today, [
-          { name: 'Training', marked: dates('training'), what: 'a workout' },
-          // A fast is dated by the day it ended, so the one that started that evening ended the next day.
-          { name: 'Fasting', marked: new Set(fasting.map(({ date }) => shiftDay(date, -1))), what: 'a fast that started' },
-        ], usual === null ? null : hoursMinutes(usual))));
+        section('Compare with another tracker', ...comparedWithSleep(records, today, comparedTrackers(records), usual === null ? null : hoursMinutes(usual))));
     },
   };
 }
+
+// ---------------------------------------------------------------- On a wide window
+
+const NIGHTS_SHOWN_WIDE = 28;
+
+function widePage(refresh) {
+  const findings = findingsSection([SLEEP.id], 'Sleep', 'Finding');
+  const compared = comparedWith();
+  return (records) => {
+    const today = localDate();
+    const startedAt = localStorage.getItem(SLEEP_STARTED_KEY);
+    const drawn = nightsToDraw(records, today, NIGHTS_SHOWN_WIDE);
+    const { days, dates, usual, spans, range, unusual, axis } = drawn;
+    const items = historyItems(records, refresh, today);
+    const openNight = new Map(items.filter(({ key, date }) => key === date).map(({ date, onOpen }) => [date, onOpen]));
+    setPageAdd('Add a night', () => sleepSheet({ records, refresh }));
+    const last = dayMinutes(days.get([...days.keys()].at(-1)));
+    const chart = (choice) => [dayColumns({
+      label: 'Time asleep on the last 28 nights',
+      today,
+      ticks: axis.ticks.map(({ clock, at }) => ({ at, text: clockText(clock).replace(':00', '') })),
+      usual: usual && asBar(axis.place(usual.start, usual.length)),
+      days: dates.map((date, index) => {
+        const minutes = dayMinutes(days.get(date));
+        return {
+          date,
+          text: [minutes === null ? 'no reading' : lengthText(minutes), choice?.marked.has(shiftDay(date, -1)) && choice.what].filter(Boolean).join(', '),
+          bar: spans[index] && { ...asBar(axis.place(spans[index].start, spans[index].length)), className: unusual(date) ? 'unusual' : '' },
+          isMarked: choice?.marked.has(shiftDay(date, -1)),
+          onOpen: openNight.get(date) ?? (() => sleepSheet({ records, refresh, date })),
+        };
+      }),
+    }), nightsCaption(drawn)];
+    return {
+      main: [
+        el('section', {}, ...lastNight(records, today),
+          ...(range && last !== null ? [usualBand({
+            from: Math.min(range.low, last) - HOUR, to: Math.max(range.high, last) + HOUR, low: range.low, high: range.high, now: last,
+            text: `Usual for you: ${lengthText(Math.round(range.low))} to ${lengthText(Math.round(range.high))}`,
+          })] : []),
+          actions(startedAt ? mainButton(`Asleep since ${clockTime(startedAt)}`, goRunning) : mainButton('Start sleep', startSleep))),
+        findings,
+        whole(section('Last 4 weeks', ...(axis
+          ? compared(comparedTrackers(records).map((choice) => ({ ...choice, what: `${choice.what} the day before` })), chart)
+          : [note('Nights with times are drawn here.')]))),
+        section('What is usual', entryRows(usualRows(records, today))),
+        section('Weekly cycle', ...sleepCycle(records, today)),
+      ],
+      side: [section('History', ...historyWeeks(items, today))],
+    };
+  };
+}
+
+const asBar = ({ left, width }) => ({ from: left, long: width });
 
 // ---------------------------------------------------------------- While running
 
@@ -453,6 +525,7 @@ function runningView(refresh) {
 
 export const SLEEP_PAGES = {
   load,
+  wide: widePage,
   pages: [
     { path: '', label: 'Overview', view: overview },
     { path: 'history', label: 'History', view: historyView },

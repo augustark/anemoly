@@ -1,5 +1,5 @@
 import { onUpgradeBlocked, removePhotosOfRemovedNotes } from './store.js';
-import { byId, say, replaceHash, setPageAdd } from './ui.js';
+import { byId, say, replaceHash, setPageAdd, wideWindow } from './ui.js';
 import { startDropdowns } from './menu.js';
 import { startPickers } from './pickers.js';
 import { closesOutside, makeSheet } from './sheet.js';
@@ -34,11 +34,9 @@ const CHARTS_HASH = '#/charts';
 const CONDITIONS_HASH = '#/conditions';
 const FINDINGS_HASH = '#/findings';
 const SINCE_HASH = '#/findings/since';
+const THEME_KEY = 'anemoly.theme';
 const UPGRADE_BLOCKED = 'Close other Anemoly tabs to finish updating.';
 const PAGES_WITHOUT_PHONE_BAR = ['workout'];
-
-// Matches the breakpoint in style.css.
-const wideWindow = matchMedia('(min-width: 60rem)');
 
 const bar = byId('bar');
 const sideMenu = byId('drawer');
@@ -177,7 +175,20 @@ window.addEventListener('hashchange', () => {
   showRoutedPage();
 });
 
-wideWindow.addEventListener('change', () => sideMenu.close());
+// The two layouts are built apart, so the page is drawn again in the other one.
+wideWindow.addEventListener('change', () => {
+  sideMenu.close();
+  window.dispatchEvent(new Event('redraw'));
+});
+
+const root = document.documentElement;
+const savedTheme = localStorage.getItem(THEME_KEY);
+if (savedTheme) root.dataset.theme = savedTheme;
+byId('theme').onclick = () => {
+  const isDark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  root.dataset.theme = isDark ? 'light' : 'dark';
+  localStorage.setItem(THEME_KEY, root.dataset.theme);
+};
 
 onUpgradeBlocked((blocked) => say(blocked ? UPGRADE_BLOCKED : ''));
 navigator.storage?.persist?.().catch(console.error);

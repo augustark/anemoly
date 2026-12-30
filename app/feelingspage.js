@@ -16,7 +16,7 @@ import { entriesOfTrackers, getSettings, changeTracker, changeTrackers, readingI
 import { weekdayOf, startOfWeek } from './workout.js';
 import { addMonths, monthStart } from './due.js';
 import {
-  section, small, historyByWeek, weeklyCycle, findingsSection, comparedWithSleep, facts, monthWord, monthCountsTable, olderStrength,
+  section, small, historyByWeek, weeklyCycle, findingsSection, comparedWithSleep, facts, monthWord, monthCountsTable, olderStrength, whole,
 } from './trackerparts.js';
 
 const PAGE_HASH = '#/tracker/feelings';
@@ -274,6 +274,40 @@ function pattern(tracker, settings, records, today) {
   ];
 }
 
+const isOff = ({ settings }) => !FEELINGS.some((tracker) => isOn(tracker, settings));
+
+function widePage(refresh) {
+  let day;
+  let cards = [];
+  const how = el('div', { className: 'side-by-side' });
+  const howCard = whole(section('How you are', el('p', { className: 'muted small' }, 'Today. It saves as you tap.'), how));
+  return (data) => {
+    if (isOff(data)) return { main: [whole(offNote('Mood, Energy and Stress are off. '))] };
+    const { settings, records } = data;
+    const today = localDate();
+    if (day !== today) {
+      day = today;
+      cards = FEELINGS.map((tracker) => ({ tracker, ...feelingCard(tracker, today, refresh) }));
+      how.replaceChildren(...cards.map(({ element }) => element));
+    }
+    const choices = reasonChoices(records, today);
+    for (const card of cards) {
+      card.element.hidden = !isOn(card.tracker, settings);
+      card.show(feelingDays(records, card.tracker, today).get(today), choices);
+    }
+    const shown = { trackers: FEELINGS.filter((tracker) => isOn(tracker, settings)), settings, records, today };
+    return {
+      main: [
+        howCard,
+        whole(section('Past 4 weeks', ...shown.trackers.flatMap((tracker, index) => [el('h3', {}, tracker.label),
+          levelStrip(tracker, readingsOf(records, tracker.id, today), today, index === shown.trackers.length - 1)]))),
+        whole(el('section', { className: 'patterns-card' }, el('h2', {}, 'Patterns'), ...patterns(shown))),
+      ],
+      side: [section('History', ...history(shown))],
+    };
+  };
+}
+
 // Kept outside the view, so the chosen reading stays after a visit to a day.
 let patternOf = FEELINGS[0].id;
 
@@ -283,6 +317,7 @@ function patterns({ trackers, settings, records, today }) {
   function show(chosen) {
     patternOf = chosen.id;
     tabs.forEach((tab, index) => tab.setAttribute('aria-pressed', String(trackers[index] === chosen)));
+    panel.className = 'pattern-parts';
     panel.replaceChildren(...pattern(chosen, settings, records, today));
   }
   show(trackers.find(({ id }) => id === patternOf) ?? trackers[0]);
@@ -307,6 +342,7 @@ const view = (render) => () => {
 
 export const FEELING_PAGES = {
   load,
+  wide: widePage,
   pages: [
     { path: '', label: 'Overview', view: view(overview) },
     { path: 'history', label: 'History', view: view(history) },

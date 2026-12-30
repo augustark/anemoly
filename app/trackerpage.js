@@ -3,7 +3,11 @@ import { monthStart } from './due.js';
 import { readingsByDate } from './conditions.js';
 import { trackerNotes } from './aboutnotes.js';
 import { JOURNAL_PAGES } from './journalpage.js';
-import { byId, el, enqueue, replaceHash, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
+import {
+  byId, el, enqueue, isOn, keepPlace, replaceHash, monthNav, dayButton, fillMonth, pressDay, wideWindow,
+} from './ui.js';
+import { getSettings } from './store.js';
+import { whole } from './trackerparts.js';
 import { smallTrackerPages } from './smallpages.js';
 import { TRAINING_PAGES } from './trainingpage.js';
 import { SLEEP_PAGES } from './sleeppage.js';
@@ -51,6 +55,9 @@ const NAMED_PAGES = {
   ...Object.fromEntries(TRACKERS.filter(({ id }) => DUE_PAGE_IDS.includes(id))
     .map((tracker) => [tracker.id, { title: tracker.label, trackerIds: [tracker.id], ...dueTrackerPages(tracker) }])),
 };
+// Their names in the list of trackers on a wide window, where the title is too long or too wide.
+const SHORT_NAMES = { feelings: 'Mood', people: 'Time with people', interests: 'Hobbies' };
+const FULL_SCREENS = ['night', 'forest'];
 // Page links that depend on switches start as they were last seen, so moving between pages does not move them.
 const linksInUse = new Set();
 
@@ -139,6 +146,77 @@ function frame(tracker, backHash, links = []) {
   return host;
 }
 
+// ---------------------------------------------------------------- On a wide window
+
+// The pages of the trackers switched on, one link each, in the groups of Settings with Body first.
+function trackerList(current, settings) {
+  const pages = new Map();
+  for (const tracker of TRACKERS) {
+    const id = pageIdOf(tracker.id);
+    if (id && !pages.has(id) && isOn(tracker, settings)) pages.set(id, tracker.domain);
+  }
+  const groups = [...Map.groupBy(pages.keys(), (id) => pages.get(id))].sort(([a], [b]) => (b === 'Body') - (a === 'Body'));
+  return groups.flatMap(([domain, ids]) => [el('p', {}, domain), ...ids.map((id) => {
+    const link = el('a', { href: pageHash({ id }, '') }, SHORT_NAMES[id] ?? NAMED_PAGES[id].title);
+    if (id === current) link.setAttribute('aria-current', 'page');
+    return link;
+  })]);
+}
+
+// Nodes that stay are not moved, so typing in them goes on.
+function placeNodes(host, nodes) {
+  for (const node of [...host.children]) if (!nodes.includes(node)) node.remove();
+  nodes.forEach((node, index) => {
+    if (host.children[index] !== node) host.insertBefore(node, host.children[index] ?? null);
+  });
+}
+
+// A page without its own wide layout, and a page of one item, take the middle as they are on a phone.
+function phoneViewDraw(view) {
+  const card = whole(el('section', { className: 'one-page' }, view.element));
+  return async (data) => {
+    await view.show(data);
+    return { main: [card] };
+  };
+}
+
+// The other trackers, the page as cards, and its history. A tracker with `items` lists them in place of the other trackers.
+function showWidePage(tracker, named, page, itemId) {
+  const { wide, load, trackerIds, items } = named;
+  const isItemPage = itemId !== undefined && !items;
+  const tabs = wide || isItemPage ? [] : named.pages.filter(({ view, label }) => view && label);
+  const host = frame(tracker, isItemPage ? pageHash(tracker, page.backPath ?? page.path) : tabHash(tracker),
+    tabs.length > 1 ? tabs.map((other) => pageLink(tracker, other, page.path)) : []);
+  const list = el('nav', { className: 'pane-list', 'aria-label': items ?? 'Trackers' });
+  const cards = el('div', { className: items ? 'pane-sheet' : 'cards' });
+  const side = el('aside', { className: 'pane-side', hidden: !wide });
+  const panes = el('div', { className: `panes${items ? ' item-panes' : ''}` }, list, cards, side);
+  host.replaceChildren(panes);
+  return enqueue(async () => {
+    const drawWide = wide?.(refresh, itemId);
+    const drawPage = isItemPage || !wide ? phoneViewDraw(isItemPage ? page.itemView(itemId, refresh) : page.view(refresh)) : drawWide;
+    const notes = isItemPage || tracker.id === PAGE_WITHOUT_NOTES ? [] : (await trackerNotes(tracker.label, trackerIds)).map(whole);
+    async function refresh() {
+      const [data, settings] = [await load(), await getSettings()];
+      // The item page last, because it names the page and its + button.
+      const history = isItemPage ? drawWide?.(data) : undefined;
+      const drawn = await drawPage(data);
+      const beside = (history ?? drawn).side ?? [];
+      keepPlace(panes, () => {
+        placeNodes(list, drawn.list ?? trackerList(tracker.id, settings));
+        placeNodes(cards, [...drawn.main, ...notes]);
+        side.hidden = !beside.length;
+        placeNodes(side, beside);
+      });
+    }
+    await refresh();
+    const part = [...cards.querySelectorAll('h2')].find((title) => page.path && title.textContent === page.label);
+    part?.scrollIntoView();
+  }, LOAD_FAILED);
+}
+
+// ---------------------------------------------------------------- Routing
+
 // An item page has no page links: switching from it would leave its list behind it in the history.
 function showNamedPage(tracker, { pages, load, trackerIds }, page, itemId) {
   const hasNotes = itemId === undefined && PATHS_WITH_NOTES.includes(page.path) && tracker.id !== PAGE_WITHOUT_NOTES;
@@ -171,5 +249,6 @@ export function trackerPageFor(hash) {
   const screen = { id, label: named.title };
   const page = named.pages.find((candidate) => candidate.path === path);
   if (rest.length || !(itemId === undefined ? page?.view : page?.itemView)) return undefined;
-  return { id: 'tracker', nav: id, full: page.full, show: () => showNamedPage(screen, named, page, itemId) };
+  const show = () => (wideWindow.matches && !FULL_SCREENS.includes(page.full) ? showWidePage : showNamedPage)(screen, named, page, itemId);
+  return { id: 'tracker', nav: id, full: page.full, show };
 }

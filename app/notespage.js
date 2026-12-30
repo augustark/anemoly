@@ -4,7 +4,7 @@ import {
   NOTEBOOK_NAME_LIMIT, WISH_ENDS, WISH_NOW, REOPENED, TODO_FILTERS, aboutText, askLater, doneTodos, endWish, isOpenWish,
   liveNotes, looseThoughts, notesOfKind, pickOne, planWrite, shortened, todoGroups, wishes, wishesToLookAt, wishKind,
 } from './notes.js';
-import { byNotebook, noteHash, notebookNames, planOrganize, planRenameNotebook } from './notebook.js';
+import { byNotebook, noteHash, noteIdIn, notebookNames, planOrganize, planRenameNotebook } from './notebook.js';
 import {
   act, actWithUndo, dayInSentence, detailOf, countText, icon, iconButton, loadRowDetails, monthAndYear,
   moreButton, noteRow, openItem, openedLately, priceText, recentList, remember, showNotebooks, tick,
@@ -17,7 +17,9 @@ import { trackerHash } from './trackerpage.js';
 import { JOURNAL, entryText } from './journal.js';
 import { openMenu } from './menu.js';
 import { openSheet } from './sheet.js';
-import { byId, el, button, field, enqueue, isOn, isRepeatTap, replaceHash, setPageAdd } from './ui.js';
+import {
+  byId, el, button, field, enqueue, isOn, isRepeatTap, keepPlace, replaceHash, setPageAdd, wideWindow,
+} from './ui.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 
 const LOAD_FAILED = "Couldn't open your notes. Close the app and open it again.";
@@ -132,6 +134,8 @@ function fold(title, rows) {
   return el('details', { className: 'fold', 'data-fold': title }, summary, rowList(rows));
 }
 
+const notebookLabel = (name) => name || 'No notebook';
+
 function notebookView() {
   const rename = (name) => {
     const input = el('input', { type: 'text', maxLength: NOTEBOOK_NAME_LIMIT, autocomplete: 'off', value: name });
@@ -156,7 +160,6 @@ function notebookView() {
     const groups = byNotebook(records);
     if (!groups.length) return [nothing('No notes yet. Tap + to write one.')];
     if (chosen.notebook !== null && !groups.some(({ name }) => name === chosen.notebook)) chosen.notebook = null;
-    const label = (name) => name || 'No notebook';
     const rowOf = (entry) => noteRow(entry, redraw,
       { detail: [dayLabel(entry.date, localDate()), countText(entry.id)].filter(Boolean).join(', ') });
     const chip = (name, value) => button(name, () => {
@@ -165,11 +168,11 @@ function notebookView() {
     }, { 'aria-pressed': String(chosen.notebook === value) });
     const shown = groups.filter(({ name }) => chosen.notebook === null || name === chosen.notebook);
     return [
-      ...(notebookNames(records).length
-        ? [el('div', { className: 'chips', role: 'group', 'aria-label': 'Notebook' }, chip('All', null), ...groups.map(({ name }) => chip(label(name), name)))]
+      ...(notebookNames(records).length && !wideWindow.matches
+        ? [el('div', { className: 'chips', role: 'group', 'aria-label': 'Notebook' }, chip('All', null), ...groups.map(({ name }) => chip(notebookLabel(name), name)))]
         : []),
       ...shown.flatMap(({ name, notes }) => [
-        ...(chosen.notebook === null && notebookNames(records).length ? [heading(label(name), notes.length)] : []),
+        ...(chosen.notebook === null && notebookNames(records).length ? [heading(notebookLabel(name), notes.length)] : []),
         rowList(notes.map(rowOf))]),
       ...(chosen.notebook ? [el('div', { className: 'actions' }, button('Rename this notebook', () => rename(chosen.notebook)))] : []),
     ];
@@ -407,24 +410,31 @@ function organizeView() {
       // By the handle on a phone, so that the page can still be scrolled.
       if (event.button || (event.pointerType !== 'mouse' && !onHandle)) return;
       let from = event.clientY;
+      let fromX = event.clientX;
       moved = false;
-      const move = ({ pointerId, clientY }) => {
-        if (pointerId !== event.pointerId || (!moved && Math.abs(clientY - from) < DRAG_STARTS_PX)) return;
+      const isBeside = wideWindow.matches;
+      const move = ({ pointerId, clientX, clientY }) => {
+        const far = isBeside ? Math.hypot(clientX - fromX, clientY - from) : Math.abs(clientY - from);
+        if (pointerId !== event.pointerId || (!moved && far < DRAG_STARTS_PX)) return;
         moved = true;
         node.classList.add('dragging');
-        const zone = clientY < zones.rest.previousElementSibling.getBoundingClientRect().bottom ? zones.note : zones.rest;
+        const isOverNote = isBeside ? clientX > zones.rest.getBoundingClientRect().right
+          : clientY < zones.rest.previousElementSibling.getBoundingClientRect().bottom;
+        const zone = isOverNote ? zones.note : zones.rest;
         const next = [...zone.children].find((other) => {
           const { top, height } = other.getBoundingClientRect();
           return other !== node && clientY < top + height / 2;
         }) ?? null;
         if (node.parentElement !== zone || node.nextElementSibling !== next) {
           node.style.transform = '';
-          const before = node.getBoundingClientRect().top;
+          const before = node.getBoundingClientRect();
           zone.insertBefore(node, next);
-          from += node.getBoundingClientRect().top - before;
+          const after = node.getBoundingClientRect();
+          from += after.top - before.top;
+          fromX += after.left - before.left;
           remembered();
         }
-        node.style.transform = `translateY(${clientY - from}px)`;
+        node.style.transform = `translate(${isBeside ? clientX - fromX : 0}px, ${clientY - from}px)`;
       };
       const end = ({ pointerId, type, target }) => {
         if (pointerId !== event.pointerId) return;
@@ -455,6 +465,14 @@ function organizeView() {
     zones.rest = el('ol', { className: 'zone', 'data-zone': 'rest', 'data-empty': thoughts.length ? 'All of them are in the note' : 'No thoughts to sort.', 'aria-label': 'Thoughts' },
       ...thoughts.filter((entry) => !taken.includes(entry)).map(card));
     make.disabled = !taken.length;
+    if (wideWindow.matches) {
+      return {
+        list: [el('h2', {}, 'Thoughts'), zones.rest],
+        sheet: [el('h2', {}, 'The note'),
+          muted('Drag thoughts into the note and put them in order. Clicking one also moves it, and the up and down arrow keys order it.'),
+          zones.note, el('div', { className: 'actions' }, make, el('a', { className: 'button', href: HASHES.thoughts }, 'Cancel'))],
+      };
+    }
     return [
       muted('Drag thoughts into the note and put them in order. Tapping one also moves it.'),
       el('h2', {}, 'The note'), zones.note, el('h2', {}, 'Thoughts'), zones.rest,
@@ -526,24 +544,103 @@ async function load() {
   return { records, habits, everything };
 }
 
-// The focused control is found again in the redrawn page by its row and its name.
-function redrawKeepingPlace(host, nodes) {
-  const active = host.contains(document.activeElement) ? document.activeElement : null;
-  const nameOf = (node) => node.getAttribute('aria-label') ?? node.textContent;
-  const rows = [...host.querySelectorAll('li')];
-  const index = active ? rows.indexOf(active.closest('li')) : -1;
-  const name = active && nameOf(active);
-  const openFolds = [...host.querySelectorAll('details[open]')].map(({ dataset }) => dataset.fold);
-  host.replaceChildren(...nodes);
-  for (const details of host.querySelectorAll('details')) details.open = openFolds.includes(details.dataset.fold);
-  if (!active || host.contains(active)) return;
-  const same = [...host.querySelectorAll('button, a, select')].find((node) => nameOf(node) === name);
-  const target = same ?? host.querySelectorAll('li')[Math.max(0, index)]?.querySelector('button, a') ?? byId('notes-title');
-  target.focus({ preventScroll: true });
+// ---------------------------------------------------------------- On a wide window
+
+const LIST_OF_KIND = { inbox: HASHES.thoughts, todo: HASHES.todos, note: HASHES.kept, wish: HASHES.wishlist };
+const WIDE_ADDS = { ...ADDS, [HASHES.thoughts]: ['Add a thought', 'inbox'], [HASHES.kept]: ['Add a note', 'note'] };
+// The list beside the open note. It keeps its filters while notes are opened from it.
+const wideList = { hash: '', panes: null, draw: null };
+
+function pageLinks(records) {
+  const current = wideList.hash === HASHES.organize ? HASHES.thoughts : wideList.hash;
+  const names = notebookNames(records);
+  return SWITCHED.flatMap(({ hash, name, symbol }) => {
+    const isKept = hash === HASHES.kept;
+    const link = el('a', { href: hash, onclick: () => { if (isKept) chosen.notebook = null; } }, icon(symbol), name);
+    if (hash === current && !(isKept && chosen.notebook !== null)) link.setAttribute('aria-current', 'page');
+    const notebooks = isKept && names.length ? byNotebook(records).map(({ name: notebook }) => {
+      const own = el('a', { href: HASHES.kept, className: 'notebook', onclick: () => {
+        chosen.notebook = notebook;
+        // From the notebook page itself the address stays the same, so nothing else draws it again.
+        if (location.hash === HASHES.kept) redraw();
+      } }, notebookLabel(notebook));
+      if (hash === current && chosen.notebook === notebook) own.setAttribute('aria-current', 'page');
+      return own;
+    }) : [];
+    if (isKept) link.addEventListener('click', () => { if (location.hash === HASHES.kept) redraw(); });
+    return [link, ...notebooks];
+  });
 }
+
+function newNotePanes() {
+  const panes = el('div', { className: 'panes note-panes' },
+    el('nav', { className: 'pane-list', 'aria-label': 'Notes pages' }), el('div', { className: 'note-list' }), el('div', { className: 'pane-sheet' }));
+  byId('notes-content').replaceChildren(panes);
+  return panes;
+}
+
+// Shows a list, unless it is there already, and resolves to the pane an item opens in.
+async function showWideList(hash) {
+  redrawPage = () => window.dispatchEvent(new Event('redraw'));
+  const main = byId('notes');
+  main.dataset.view = 'list';
+  main.classList.remove('writing');
+  byId('notes-title').textContent = 'Notes';
+  const isSame = wideList.hash === hash && wideList.panes?.isConnected;
+  if (!isSame) {
+    const own = [];
+    const render = VIEWS[hash]((...nodes) => own.splice(0, own.length, ...nodes));
+    const panes = wideList.panes?.isConnected ? wideList.panes : newNotePanes();
+    const [pages, list, sheet] = panes.children;
+    const find = button('Search everything you wrote', () => {
+      query = '';
+      location.hash = HASHES.search;
+    }, { className: 'search-bar' });
+    find.prepend(icon('search'));
+    const draw = async () => {
+      const data = await load();
+      const openId = noteIdIn(location.hash);
+      if (openId && !liveNotes(data.records).some(({ id }) => id === openId)) return replaceHash(hash);
+      const drawn = render(data);
+      const isSearch = hash === HASHES.search;
+      const actions = byId('notes-actions');
+      const wanted = isSearch ? own[0] : find;
+      if (actions.firstElementChild !== wanted) actions.replaceChildren(wanted);
+      const filters = isSearch ? own.slice(1) : own;
+      keepPlace(panes, () => {
+        pages.replaceChildren(...pageLinks(data.records));
+        list.replaceChildren(...(filters.length ? [el('div', { className: 'list-tools' }, ...filters)] : []), ...(drawn.list ?? drawn));
+        if (drawn.sheet) sheet.replaceChildren(...drawn.sheet);
+      });
+      for (const link of list.querySelectorAll('.open-item')) {
+        if (link.getAttribute('href') === location.hash) link.setAttribute('aria-current', 'page');
+      }
+    };
+    Object.assign(wideList, { hash, panes, draw });
+  }
+  const add = WIDE_ADDS[hash];
+  if (add) setPageAdd(add[0], () => { location.hash = `#/notes/new/${add[1]}`; });
+  await wideList.draw();
+  return wideList.panes.lastElementChild;
+}
+
+const showWideNotes = (hash) => enqueue(async () => {
+  const sheet = await showWideList(hash);
+  if (hash === HASHES.search && !query) byId('notes-actions').querySelector('input').focus();
+  if (hash !== HASHES.organize) sheet.replaceChildren(nothing('Open one from the list to read or change it here.'));
+}, LOAD_FAILED);
+
+// Where a note opens beside the list it came from, or beside the list of its kind.
+export function notePane(kind) {
+  const isListed = wideList.panes?.isConnected && wideList.hash !== HASHES.organize;
+  return showWideList(isListed ? wideList.hash : LIST_OF_KIND[kind]);
+}
+
+export const redrawNotesList = () => wideList.draw();
 
 export function showNotesPage() {
   const hash = location.hash;
+  if (wideWindow.matches) return showWideNotes(hash);
   const add = ADDS[hash];
   if (add) setPageAdd(add[0], () => { location.hash = `#/notes/new/${add[1]}`; });
   const main = byId('notes');
@@ -582,7 +679,7 @@ export function showNotesPage() {
         actions.replaceChildren(...wanted);
         if (actions.contains(typing)) typing.focus();
       }
-      redrawKeepingPlace(host, nodes);
+      keepPlace(host, () => host.replaceChildren(...nodes), byId('notes-title'));
     };
     redrawPage = () => enqueue(draw, LOAD_FAILED);
     await draw();
