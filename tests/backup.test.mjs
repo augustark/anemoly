@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   buildBackup, backupFileName, parseBackup, shouldRestore, restoreSummary, lastBackupText, isBackupDue, NOT_A_BACKUP, DAMAGED, TOO_NEW,
 } from '../app/backup.js';
@@ -57,6 +58,15 @@ test('new backups are format 7, and formats 1, 3, 4, 5 and 6 still restore', () 
   const settings = [{ id: 'mood', on: false, editedAt: AT }];
   assert.equal(buildBackup({ entries, settings }).format, 7);
   for (const format of [1, 3, 4, 5, 6]) assert.deepEqual(parseBackup(file(entries, settings, { format })), { entries, settings });
+});
+
+// Made-up records of every type the last format 6 release (7ec2f8c) could save, accepted unchanged by its own reader.
+test('a whole format 6 backup restores unchanged', () => {
+  const text = readFileSync(new URL('format6.json', import.meta.url), 'utf8');
+  const { format, entries, settings } = JSON.parse(text);
+  assert.equal(format, 6);
+  assert.equal(new Set(entries.map(({ trackerId }) => trackerId)).size, 52);
+  assert.deepEqual(parseBackup(text), { entries, settings });
 });
 
 test('files that are not ours, or newer', () => {

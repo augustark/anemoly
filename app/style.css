@@ -116,6 +116,8 @@ button, input, select, textarea {
 button { min-width: var(--target); padding: 0 1rem; border-radius: var(--radius-control); font: var(--type-small); cursor: pointer; touch-action: manipulation; transition: scale var(--press), opacity var(--press); }
 button:active { scale: 0.97; }
 @media (hover: hover) { button:hover { filter: brightness(0.97); } }
+/* A scaled or filtered button becomes the frame of its own ::after, so a tap beside the name would miss the row. */
+button:is(.open-row, .open-name, .open-card):is(:active, :hover) { scale: none; filter: none; }
 button.main, button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 input, textarea { min-width: 0; padding: 0 0.875rem; }
 textarea { padding-block: 0.75rem; resize: vertical; }
@@ -650,6 +652,8 @@ button.tick[aria-pressed="true"] { background: none; }
 .was { position: relative; z-index: 1; display: flex; align-items: center; gap: 0.25rem; min-height: 0; padding: 0 0.5rem; border-radius: 1rem; background: var(--empty); color: var(--muted); font: var(--type-axis); }
 .was::after { content: ""; position: absolute; inset: -0.625rem -0.25rem; }
 .was .icon { width: 0.875rem; height: 0.875rem; }
+/* The button beside the title is taller than it, and would slide under the handle. */
+.sheet:has(.when) h2 { margin-top: 0.5rem; }
 .sheet .when { display: flex; justify-content: flex-end; gap: 0.5rem; margin: -2.25rem 0 0; }
 .sheet .actions .main:disabled { opacity: 0.45; }
 .sheet .entry-line { min-height: 3rem; margin-top: 0.75rem; }
@@ -907,6 +911,7 @@ button.hour { user-select: none; -webkit-touch-callout: none; }
 .week-columns .now-line { left: 0; }
 .keys { display: flex; flex-wrap: wrap; gap: 0.5rem 0.25rem; margin-top: 0.75rem; font: var(--type-small); }
 .keys button { display: inline-flex; align-items: center; gap: 0.3125rem; min-height: var(--target); padding: 0 0.5rem; border: 1px solid transparent; font: var(--type-small); }
+.keys [aria-pressed="true"] { background: var(--held); color: inherit; font-weight: 500; }
 .keys [aria-pressed="false"] { border: 1px dashed var(--control); background: none; color: var(--muted); }
 .kinds .segments { flex-wrap: wrap; }
 .kinds .segments button { flex: none; min-height: var(--target); padding: 0 0.875rem; border: 1px solid transparent; }
@@ -929,10 +934,15 @@ button.hour { user-select: none; -webkit-touch-callout: none; }
 .month .day.selected .mark:is(.plan, .event, .past), .keys [aria-pressed="true"] .mark:is(.plan, .event, .past) { background: currentColor; }
 .month-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: var(--target); margin-top: 0.5rem; font: var(--type-heading); }
 .month-head > :last-child { justify-self: end; }
+.month-head .head-title { padding: 0; background: none; font: var(--type-heading); }
 .head-title svg { width: 1.125rem; height: 1.125rem; color: var(--muted); }
 .month-head .icon-button svg { width: 1.25rem; height: 1.25rem; }
 .agenda li { display: grid; grid-template-columns: 0.875rem 1fr auto; gap: 0.625rem; align-items: center; min-height: var(--target); padding: 0.5rem 0; }
 .agenda .mark { justify-self: center; }
+.agenda a { min-height: 0; text-decoration: none; }
+.agenda li { position: relative; }
+.agenda a::after { content: ""; position: absolute; inset: 0; border-radius: 0.75rem; }
+.agenda li > button { position: relative; }
 .block.held { opacity: 0.85; outline: 2px solid var(--text); }
 .block:not([style*="--lane"]) { --lane: 0; --lanes: 1; }
 .week-view .week-scroll { height: 70vh; height: 70dvh; }
@@ -969,12 +979,17 @@ a.open-name { color: inherit; text-decoration: none; }
 .rows > li { padding: 0.5rem 0; }
 .money-list > li { display: flex; align-items: center; gap: 0.75rem; min-height: 3.5rem; }
 .money-list .what { display: grid; justify-items: start; min-width: 0; overflow-wrap: anywhere; }
-.money-list .value { flex: none; font: var(--type-strong); white-space: nowrap; }
+.money-list .value { flex: none; font: var(--type-strong); font-weight: 700; white-space: nowrap; }
 .rows .open-name { justify-content: flex-start; min-height: var(--target); margin: -0.625rem 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: var(--type-strong); text-align: left; }
 .rows .open-name { min-width: var(--target); }
 .rows a.open-name { display: flex; align-items: center; }
+.money-list > li { position: relative; }
+.money-list .open-name::after { content: ""; position: absolute; inset: 0; border-radius: 1rem; }
+@media (hover: hover) { .money-list .open-name:hover::after { background: var(--hover); } }
 .budget { position: relative; height: 0.625rem; margin: 0.375rem 0; border-radius: 0.3125rem; background: var(--empty); }
 .budget > span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; }
+/* The usual range stays behind what was spent. */
+.budget .range { background: var(--usual); border-radius: 0; }
 .budget .done { background: var(--text); }
 .budget .limit { top: -0.1875rem; bottom: -0.1875rem; width: 2px; background: var(--control); }
 .two-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.5rem; margin-top: 0.5rem; }
@@ -1308,17 +1323,12 @@ input.name-title { min-height: var(--target); margin-top: 0.25rem; }
   .list-group { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 1rem; padding-block: 0.5rem; }
   .list-group > :is(h2, h3) { position: sticky; top: 0; align-self: start; margin: 0; padding-top: 0.875rem; font: var(--type-strong); font-weight: 700; }
   .small-month .month-head { display: flex; margin: 0; }
-  .small-month .head-title { order: -1; margin-right: auto; padding: 0; background: none; font: var(--type-heading); }
+  .small-month .head-title { order: -1; margin-right: auto; }
   .small-month .month { row-gap: 0.125rem; }
   .small-month .marks { display: none; }
   .small-month .month .day { display: grid; place-items: center; min-height: 2.25rem; padding: 0; }
   .side-part .keys { gap: 0.5rem; }
   .side-part .keys button { padding: 0 0.75rem; }
-  .side-part .keys [aria-pressed="true"] { background: var(--held); color: inherit; font-weight: 500; }
-  .agenda a { min-height: 0; text-decoration: none; }
-  .agenda li { position: relative; }
-  .agenda a::after { content: ""; position: absolute; inset: 0; border-radius: 0.75rem; }
-  .agenda li > button { position: relative; }
   .side-part .agenda .mark { display: none; }
   .side-part .agenda li { grid-template-columns: 1fr auto; }
   .opened-part .card { padding: 0; background: none; }

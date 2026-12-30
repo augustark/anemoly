@@ -132,6 +132,12 @@ function pageLink(tracker, { path, label, inUse }, current) {
   return link;
 }
 
+// The links scroll sideways on a phone, so the page shown could be out of sight.
+function centreCurrent(nav) {
+  const link = nav.querySelector('[aria-current]');
+  if (link) nav.scrollLeft = link.offsetLeft - nav.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2;
+}
+
 function frame(tracker, backHash, links = []) {
   // Set before the readings load, so the focused heading is never empty or the last tracker's.
   byId('tracker-title').textContent = tracker.label;
@@ -141,6 +147,7 @@ function frame(tracker, backHash, links = []) {
   nav.hidden = !links.length;
   nav.setAttribute('aria-label', `${tracker.label} pages`);
   nav.replaceChildren(...links);
+  centreCurrent(nav);
   const host = byId('tracker-content');
   host.replaceChildren();
   return host;
@@ -223,12 +230,16 @@ function showNamedPage(tracker, { pages, load, trackerIds }, page, itemId) {
   const tabs = pages.filter(({ view, label }) => view && label);
   const links = itemId === undefined && tabs.length > 1 ? tabs.map((other) => pageLink(tracker, other, page.path)) : [];
   const host = frame(tracker, itemId === undefined ? tabHash(tracker) : pageHash(tracker, page.backPath ?? page.path), links);
-  const showLinksInUse = (data) => links.forEach((link, index) => {
-    const { inUse } = tabs[index];
-    if (!inUse) return;
-    link.hidden = !inUse(data.settings);
-    linksInUse[link.hidden ? 'delete' : 'add'](link.getAttribute('href'));
-  });
+  const showLinksInUse = (data) => {
+    const wasHidden = links.map((link) => link.hidden);
+    links.forEach((link, index) => {
+      const { inUse } = tabs[index];
+      if (!inUse) return;
+      link.hidden = !inUse(data.settings);
+      linksInUse[link.hidden ? 'delete' : 'add'](link.getAttribute('href'));
+    });
+    if (links.some((link, index) => link.hidden !== wasHidden[index])) centreCurrent(byId('tracker-pages'));
+  };
   return enqueue(async () => {
     const refresh = async () => {
       const data = await load();

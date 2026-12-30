@@ -1,6 +1,7 @@
 import { amountOf, sumMoney } from './trackers.js';
 import { addMonths, monthStart, isPayment, paidAmount } from './due.js';
-import { median, dailyTotals } from './charts.js';
+import { dailyTotals } from './charts.js';
+import { usualRange } from './daily.js';
 import { usualByWeekday } from './facts.js';
 
 export const USUAL_MONTHS = 6;
@@ -34,11 +35,6 @@ function fullMonths(moves, today) {
     .filter((month) => month.length);
 }
 
-export function usualMonth(moves, today) {
-  const months = fullMonths(moneyOut(moves), today);
-  return months.length < USUAL_MONTHS_MINIMUM ? null : toCent(median(months.map(total)));
-}
-
 export function sameDayComparison(moves, today) {
   const until = (to) => {
     const from = monthStart(to);
@@ -56,13 +52,26 @@ const categoryTotal = (moves, category) => total(spendingOnly(moves).filter(({ l
 export const categoryTotals = (listed, moves) =>
   categoriesIn(listed, moves).map((category) => ({ category, total: categoryTotal(moves, category) }));
 
-export function usualCategories(listed, moves, today) {
-  const months = fullMonths(spendingOnly(moves), today);
+const kept = (moves) => sumMoney([total(moves.filter(({ kind }) => kind === 'income')), -total(moneyOut(moves))]);
+
+// The usual range of the full months: whole months, and for `ByNow` and the categories only up to today's day of the month.
+export function usualMoney(listed, moves, today) {
+  const months = fullMonths(moves, today).filter((month) => moneyOut(month).length);
   if (months.length < USUAL_MONTHS_MINIMUM) return null;
-  return categoriesIn(listed, months.flat())
-    .map((category) => ({ category, total: toCent(median(months.map((month) => categoryTotal(month, category)))) }))
-    .filter((row) => row.total > 0)
-    .sort((a, b) => b.total - a.total);
+  const range = (values) => {
+    const { low, high } = usualRange(values, USUAL_MONTHS_MINIMUM);
+    return { low: toCent(low), high: toCent(high) };
+  };
+  const byNow = months.map((month) => month.filter(({ date }) => date.slice(8) <= today.slice(8)));
+  const hasIncome = months.some((month) => moneyOut(month).length < month.length);
+  return {
+    out: range(months.map((month) => total(moneyOut(month)))),
+    outByNow: range(byNow.map((month) => total(moneyOut(month)))),
+    kept: hasIncome ? range(months.map(kept)) : null,
+    categories: categoriesIn(listed, months.flat())
+      .map((category) => ({ category, ...range(byNow.map((month) => categoryTotal(month, category))) }))
+      .filter(({ high }) => high > 0),
+  };
 }
 
 export function spendingByWeekday(moves, today) {

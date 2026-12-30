@@ -32,6 +32,10 @@ export const undo = ({ record }) => () =>
 const remove = ({ record }) => () =>
   changeLinked(record.id, (current) => (isOpen(current) ? [{ ...current, value: null, deleted: true }] : []));
 
+export const skipDue = (item, refresh) => {
+  if (!isRepeatTap('skip due')) act(markDone(item, { skipped: true }), refresh);
+};
+
 export const doneButton = (item, refresh) => {
   const label = item.tracker.doneLabel ?? 'Done';
   const { name } = item.record.value;
@@ -99,7 +103,7 @@ function paidForm(item, refresh, cancel) {
   const { record, tracker } = item;
   const { name, amount: usual } = record.value;
   const amount = el('input', {
-    type: 'text', inputMode: 'decimal', autocomplete: 'off', placeholder: usual ?? '', 'aria-label': `Amount paid: ${name}`,
+    type: 'text', inputMode: 'decimal', autocomplete: 'off', value: usual ?? '', 'aria-label': `Amount paid: ${name}`,
   });
   const account = item.accounts && el('select', {}, ...item.accounts.map(([key, label]) => el('option', { value: key }, label)));
   const form = el('form', { className: 'due-form', noValidate: true },
@@ -167,7 +171,7 @@ const describe = (item) => {
     .filter(Boolean).join(', ');
 };
 
-function itemRow(item, refresh, unfolded, undoPast) {
+function itemRow(item, refresh, unfolded, undoPast, startsPaying) {
   const { record, tracker } = item;
   const { name } = record.value;
   const row = el('li', {});
@@ -177,9 +181,7 @@ function itemRow(item, refresh, unfolded, undoPast) {
     const other = tracker.hasAmount && button('Other amount', showPaidForm, { 'aria-label': `Other amount: ${name}` });
     const details = tracker.hasCost
       && button('Done with details', showDetailsForm, { 'aria-label': `Done with details: ${name}` });
-    const skip = tracker.hasAmount && record.value.repeat && button('Skip', () => {
-      if (!isRepeatTap('skip due')) act(markDone(item, { skipped: true }), refresh);
-    }, { 'aria-label': `Skip: ${name}` });
+    const skip = tracker.hasAmount && record.value.repeat && button('Skip', () => skipDue(item, refresh), { 'aria-label': `Skip: ${name}` });
     const actions = el('div', { className: 'actions' },
       ...(tracker.yearly ? [] : [doneButton(item, refresh)]),
       ...[details, other, skip].filter(Boolean),
@@ -227,7 +229,8 @@ function itemRow(item, refresh, unfolded, undoPast) {
     form.querySelector('input').focus();
   }
 
-  showSummary();
+  if (startsPaying) showPaidForm();
+  else showSummary();
   return row;
 }
 
@@ -235,7 +238,7 @@ export const addDue = (tracker, id, fields, date, refresh) => act(() =>
   putEntry({ id, trackerId: tracker.id, date, value: dueValue(fields, date) }), refresh);
 
 // The rows of open items in one list, for reconcile.
-export function dueRows(list, refresh) {
+export function dueRows(list, refresh, { startsPaying = false } = {}) {
   const unfolded = new Set();
   const undoPast = async (record) => {
     await act(undo({ record }), refresh);
@@ -251,7 +254,7 @@ export function dueRows(list, refresh) {
       signature: JSON.stringify([
         item.record.editedAt, item.date, names, undoable, categoryLabel, past.map(({ id, editedAt }) => [id, editedAt]),
       ]),
-      build: () => itemRow({ ...item, names, past, undoable, categoryLabel, accounts: tracker.id === 'bills' && accountChoices(records) }, refresh, unfolded, undoPast),
+      build: () => itemRow({ ...item, names, past, undoable, categoryLabel, accounts: item.tracker.id === 'bills' && accountChoices(records) }, refresh, unfolded, undoPast, startsPaying),
     };
   };
 }
@@ -364,41 +367,37 @@ function doneSection(tracker, refresh, comingUp, only) {
   };
 }
 
-// The next one first, then one line each for later and done ones. A line opens everything that can be done with it.
-function duePageParts(tracker) {
-  const word = tracker.phrase === 'expiry' ? 'Done' : 'Last done';
-  // `element` holds the page, to find a row again after an Undo.
-  return (refresh, element) => {
-    let records = [];
-    let shownSheet;
+// The sheets that open one item, one chain of done times or an empty form. `element` holds the page, to find a row after an Undo.
+export function dueSheets(tracker, refresh, element) {
+  let records = [];
+  let shownSheet;
 
-    function open(title, content, show) {
-      const dialog = openSheet({ title, content: [content], actions: [button('Close', () => dialog.close())] });
-      shownSheet = { dialog, show };
-      dialog.addEventListener('close', () => { shownSheet = undefined; });
-      show(records);
-      return dialog;
-    }
+  function open(title, content, show) {
+    const dialog = openSheet({ title, content: [content], actions: [button('Close', () => dialog.close())] });
+    shownSheet = { dialog, show };
+    dialog.addEventListener('close', () => { shownSheet = undefined; });
+    show(records);
+    return dialog;
+  }
 
-    function openItem(id) {
+  return {
+    openItem(id, options) {
       const list = el('ul', { className: 'due-items' });
-      const row = dueRows(list, refresh);
+      const row = dueRows(list, refresh, options);
       open(tracker.label, list, (next) => {
         const items = openItems(next, tracker, localDate()).filter(({ record }) => record.id === id);
         if (!items.length) return shownSheet.dialog.close();
         return reconcile(list, items.map((item) => row(next, item)), list);
       });
-    }
-
-    function openDone(chain) {
+    },
+    openDone(chain) {
       const done = doneSection(tracker, refresh, element, chain);
       open(tracker.label, done.element, (next) => {
         if (!lastDone(next, tracker).some((one) => chainOf(one) === chain)) return shownSheet.dialog.close();
         return done.show(next);
       });
-    }
-
-    function add() {
+    },
+    add() {
       const form = dueForm(tracker, {
         save: async (fields, date) => {
           const saved = await addDue(tracker, crypto.randomUUID(), fields, date, refresh);
@@ -407,7 +406,21 @@ function duePageParts(tracker) {
         },
       });
       open(`Add to ${tracker.label}`, form, () => {});
-    }
+    },
+    // Draws the open sheet from the readings the page now shows.
+    show(next) {
+      records = next;
+      return shownSheet?.show(records);
+    },
+  };
+}
+
+// The next one first, then one line each for later and done ones. A line opens everything that can be done with it.
+function duePageParts(tracker) {
+  const word = tracker.phrase === 'expiry' ? 'Done' : 'Last done';
+  return (refresh, element) => {
+    let records = [];
+    const { openItem, openDone, add, show } = dueSheets(tracker, refresh, element);
 
     const line = (key, name, detail, onOpen, side, sideClass) => el('li', {}, el('div', { className: 'what' },
       button(name, onOpen, { className: 'open-row', 'data-key': key }),
@@ -446,7 +459,7 @@ function duePageParts(tracker) {
       if (!data.on.length) return place({ next: [offNote(`${tracker.label} is off. `)] });
       setPageAdd(`Add to ${tracker.label}`, add);
       place(draw());
-      return shownSheet?.show(records);
+      return show(records);
     };
   };
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  movements, total, moneyOut, usualMonth, sameDayComparison, categoryTotals, usualCategories, spendingByWeekday,
+  movements, total, moneyOut, usualMoney, sameDayComparison, categoryTotals, spendingByWeekday,
 } from '../app/money.js';
 import { shiftDay } from '../app/trackers.js';
 
@@ -39,23 +39,24 @@ test('the same day last month is clamped to a shorter month', () => {
   assert.equal(sameDayComparison(moves([spend('2026-11-27', 4)]), TODAY).lastMonth.total, null);
 });
 
-test('usual month needs three full months, leaves out this one and rounds to cents', () => {
+test('usual money needs three full months, and leaves out this one', () => {
   const two = [spend('2026-10-05', 10.01), spend('2026-11-05', 10.02), spend('2026-12-05', 999)];
-  assert.equal(usualMonth(moves(two), TODAY), null);
-  assert.equal(usualMonth(moves([...two, bill('2026-09-01', '2026-09-01', 1)]), TODAY), 10.01);
-  const four = [...two, spend('2026-09-05', 1), spend('2026-08-05', 20)];
-  assert.equal(usualMonth(moves(four), TODAY), 10.02);
-  assert.equal(usualMonth(moves([...two, spend('2026-05-05', 1)]), TODAY), null);
+  assert.equal(usualMoney([], moves(two), TODAY), null);
+  assert.equal(usualMoney([], moves([...two, spend('2026-05-05', 1)]), TODAY), null);
+  const { out, kept } = usualMoney([], moves([...two, bill('2026-09-01', '2026-09-01', 1)]), TODAY);
+  assert.deepEqual(out, { low: 5.51, high: 10.02 });
+  assert.equal(kept, null);
 });
 
-test('category medians count a month without the category as nothing', () => {
-  const records = [
-    spend('2026-09-01', 30), spend('2026-10-01', 10), spend('2026-11-01', 20),
-    spend('2026-09-02', 5, 'Fun'),
-    spend('2026-10-02', 8, 'Pets'), spend('2026-11-02', 9, 'Pets'),
-  ];
-  assert.deepEqual(usualCategories(['Food', 'Fun'], moves(records), TODAY),
-    [{ category: 'Food', total: 20 }, { category: 'Pets', total: 8 }]);
+test('usual by today leaves out what came later in each month, and a category not bought counts as nothing', () => {
+  const income = (date) => ({ trackerId: 'income', date, value: 100 });
+  const records = ['2026-09', '2026-10', '2026-11'].flatMap((month, index) =>
+    [spend(`${month}-26`, 10 * (index + 1)), spend(`${month}-27`, 500), income(`${month}-01`)]);
+  const { outByNow, out, kept, categories } = usualMoney(['Food', 'Home'], moves([...records, spend('2026-09-02', 5, 'Fun')]), TODAY);
+  assert.deepEqual(outByNow, { low: 17.5, high: 25 });
+  assert.deepEqual(out, { low: 517.5, high: 525 });
+  assert.deepEqual(kept, { low: -425, high: -417.5 });
+  assert.deepEqual(categories, [{ category: 'Food', low: 15, high: 25 }, { category: 'Fun', low: 0, high: 2.5 }]);
 });
 
 test('a category found only in the records is listed after the usual ones', () => {

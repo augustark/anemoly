@@ -3,7 +3,7 @@ import { AMOUNT_RULES, localDate, dayLabel, parseNumber, formatAmount } from './
 import { CATEGORY, categoryList } from './categories.js';
 import { EVERYDAY, INVESTED, LEDGER_IDS, BALANCE, BALANCE_AMOUNT, BALANCE_TRACKERS, HOLDING, TRANSFER } from './balances.js';
 import { accountsOf, holdingsOf } from './ledger.js';
-import { el, button, field, saveWithUndo, saving, isRepeatTap } from './ui.js';
+import { el, button, field, saveWithUndo, saving, isRepeatTap, say } from './ui.js';
 import { addPhotos, entriesOfTrackers, photosOf } from './store.js';
 import { openSheet } from './sheet.js';
 import { dateSheet } from './pickers.js';
@@ -14,6 +14,7 @@ export const MONEY_IDS = [...new Set([...LEDGER_IDS, 'budget', 'category-limit',
   EVERYDAY.id, ...BALANCE_TRACKERS.map(({ id }) => id), HOLDING.id])];
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'Backspace'];
+const RECEIPT_FAILED = "The amount is saved, but the photo couldn't be kept.";
 const TYPED = /^\d{0,7}(\.\d{0,2})?$/;
 const KINDS = { spending: 'Spending', income: 'Income', [TRANSFER.id]: 'Transfer' };
 
@@ -31,6 +32,13 @@ export const choiceList = (value, options) => {
 export const accountChoices = (records) => accountsOf(records)
   .filter(({ type }) => type !== 'investments')
   .map(({ key, name }) => [key, name]);
+
+// A photo is only kept for a record that exists, so the entry is saved before it.
+const keepReceipt = (id, photo) => addPhotos(id, [{ id: crypto.randomUUID(), createdAt: new Date().toISOString(), image: photo }])
+  .catch((error) => {
+    console.error(error);
+    return false;
+  });
 
 // `entry` is one from entriesOf when it is changed; `photo` is a new receipt to keep with it.
 export async function entrySheet({ type = 'spending', entry, account, photo } = {}) {
@@ -110,8 +118,8 @@ export async function entrySheet({ type = 'spending', entry, account, photo } = 
     const record = { id, trackerId: old?.trackerId ?? draft.type, date: old && isBill ? old.date : draft.date, value: changed };
     if (isBill) record.value.doneOn = draft.date;
     dialog.close();
-    if (photo) await addPhotos(id, [{ id: crypto.randomUUID(), createdAt: new Date().toISOString(), image: photo }]);
-    await saveMoney(`${formatAmount(typed)} saved.`, [record]);
+    const isSaved = await saveMoney(`${formatAmount(typed)} saved.`, [record]);
+    if (photo && isSaved && !await keepReceipt(id, photo)) say(RECEIPT_FAILED);
   });
 
   const remove = () => {

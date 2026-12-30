@@ -1,20 +1,22 @@
-import { TRACKERS, localDate, dayLabel, formatAmount, sumMoney, shiftDay } from './trackers.js';
-import { monthStart, addMonths, monthName, budgetStatement, openItems, dueStatement } from './due.js';
+import { TRACKERS, localDate, dayLabel, nearLabel, formatAmount, sumMoney, shiftDay } from './trackers.js';
+import { monthStart, addMonths, monthName, budgetOf, budgetStatement, openItems, dueStatement, daysUntil } from './due.js';
 import {
-  USUAL_MONTHS, USUAL_MONTHS_MINIMUM, movements, total, inMonth, moneyOut, usualMonth, sameDayComparison,
-  usualCategories, spendingByWeekday, recentMonths, categoryTotals,
+  USUAL_MONTHS_MINIMUM, movements, total, inMonth, moneyOut, usualMoney, sameDayComparison, spendingByWeekday,
+  recentMonths, categoryTotals,
 } from './money.js';
 import { el, button, factList, note, isOn, say } from './ui.js';
 import { getSettings, saveValue } from './store.js';
-import { EVERYDAY, BALANCE, HOLDING, BALANCE_NAME_LIMIT } from './balances.js';
+import { EVERYDAY, HOLDING, BALANCE_NAME_LIMIT } from './balances.js';
 import {
   ACCOUNT_GROUPS, accountsOf, balanceAt, entriesOf, effectOn, holdingsOf, worthOn, correctionRecord, accountRecord,
 } from './ledger.js';
-import { dueSection } from './duepage.js';
+import { dueSheets, skipDue } from './duepage.js';
 import { categoryList, categoryName, planCategory, planLimit, limitInForce, limitStatement, CATEGORY_NAME_LIMIT } from './categories.js';
-import { WEEKDAYS, inWeekOrder } from './workout.js';
 import { entrySheet, formSheet, tradeSheet, loadMoney, saveMoney } from './moneysheet.js';
-import { icon, section, small, actions, mainButton, latestReading, percent, whole, dotPlot, wholeCardPlot } from './trackerparts.js';
+import {
+  icon, section, small, actions, mainButton, latestReading, inlineReading, facts, percent, whole, dotPlot, wholeCardPlot,
+  usualBand, fourWeeks, weeklyCycle, weekdayName, comparisonBars,
+} from './trackerparts.js';
 
 const trackerFor = (id) => TRACKERS.find((tracker) => tracker.id === id);
 const SPENDING = trackerFor('spending');
@@ -25,6 +27,7 @@ const DUE_SHOWN = 3;
 const LATEST_SHOWN = 4;
 const HISTORY_TYPES = ['All', 'Spending', 'Income', 'Transfer'];
 const ACCOUNT_HASH = '#/tracker/money/account/';
+const CATEGORY_SYMBOLS = { Food: 'food', Transport: 'transport', Home: 'home', Fun: 'fun' };
 const SYMBOLS = { everyday: 'bank', savings: 'goal', debt: 'card', investments: 'invest' };
 
 const load = async () => ({ settings: await getSettings(), records: await loadMoney() });
@@ -36,7 +39,6 @@ const lastMonthEnd = () => shiftDay(thisMonth(), -1);
 // Money is counted whether or not its tracker is on; only an off tracker with nothing recorded is left out.
 const listed = (tracker, settings, moves) => isOn(tracker, settings) || moves.some(({ kind }) => kind === tracker.id);
 
-const amountText = (amount) => (amount == null ? 'no amount' : formatAmount(amount));
 const signed = (amount) => `${amount < 0 ? '−' : '+'}${formatAmount(Math.abs(amount))}`;
 const moreOrLess = (amount) => `${formatAmount(Math.abs(amount))} ${amount < 0 ? 'less' : 'more'}`;
 
@@ -66,9 +68,9 @@ function moneyRow({ symbol, name, detail, value, open, href, extra = [] }) {
     el('span', { className: 'value' }, value));
 }
 
-const entrySymbol = ({ type, bill }) => {
+const entrySymbol = ({ type, bill, category }) => {
   if (bill) return 'bill';
-  return { Income: 'money-in', Transfer: 'transfer' }[type] ?? 'money-out';
+  return { Income: 'money-in', Transfer: 'transfer' }[type] ?? CATEGORY_SYMBOLS[category] ?? 'tag';
 };
 
 function entryRow(entry, { accounts, categories }, onAccount) {
@@ -110,8 +112,41 @@ const investmentsRow = (records) => moneyRow({
   symbol: 'invest', name: 'Investments', href: '#/tracker/money/investments', value: formatAmount(investedTotal(records)),
 });
 
-const budgetOf = (records, month) =>
-  budgetStatement({ limits: of(records, BUDGET), spending: of(records, SPENDING), bills: of(records, BILLS) }, month);
+const usualOf = (records, today) =>
+  usualMoney(categoryList(records).map(({ key }) => key), movements(records, today), today);
+
+const rangeText = ({ low, high }) => (low === high ? formatAmount(low) : `${formatAmount(low)} to ${formatAmount(high)}`);
+
+const ENDINGS = { one: 'st', two: 'nd', few: 'rd', other: 'th' };
+const ordinals = new Intl.PluralRules('en', { type: 'ordinal' });
+const byToday = (today) => {
+  const day = Number(today.slice(8));
+  return `by the ${day}${ENDINGS[ordinals.select(day)]}`;
+};
+
+// What is left of the month's limit, the bills still to come out of it, and what is out against my usual.
+function leftBlocks(records, today) {
+  const month = monthStart(today);
+  const spent = { limits: of(records, BUDGET), spending: of(records, SPENDING), bills: of(records, BILLS) };
+  const budget = budgetOf(spent, month);
+  if (!budget) return [note('No limit set for this month.')];
+  const { limit, left } = budget;
+  const daysLeft = daysUntil(addMonths(month, 1), today) - 1;
+  const lasts = daysLeft ? `, ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go` : '';
+  const { carried } = budgetStatement(spent, month);
+  const due = openItems(records, BILLS, today).filter(({ date, record }) => monthStart(date) <= month && record.value.amount != null);
+  const after = sumMoney([left, ...due.map(({ record }) => -record.value.amount)]);
+  const dueText = due.length && `${after < 0 ? `${formatAmount(-after)} over` : formatAmount(after)} after ${due.map(({ record }) => record.value.name).join(', ')}`;
+  const out = sumMoney([limit.value, -left]);
+  const usual = usualOf(records, today)?.outByNow;
+  return [
+    inlineReading(formatAmount(Math.abs(left)), `${left < 0 ? 'over' : 'left of'} ${formatAmount(limit.value)}${lasts}`),
+    ...(dueText ? [el('p', { className: 'muted' }, dueText)] : []),
+    ...(carried === null ? [] : [small(`The limit from ${monthName(limit.date)}.`)]),
+    usual ? usualBand({ to: Math.max(limit.value, out, usual.high), ...usual, now: out, text: `${formatAmount(out)} out. Usual ${byToday(today)}: ${rangeText(usual)}` })
+      : small(`${formatAmount(out)} out. Your usual appears after ${USUAL_MONTHS_MINIMUM} full months.`),
+  ];
+}
 
 function dueNext(records, today) {
   const items = openItems(records, BILLS, today).slice(0, DUE_SHOWN);
@@ -133,7 +168,7 @@ const overview = redrawn(({ settings, records }) => {
   const out = moneyOut(monthMoves);
   const invested = holdingsOf(records).length > 0;
   return [
-    isOn(BUDGET, settings) && el('p', { className: 'statement' }, budgetOf(records, thisMonth()).text || 'No limit set for this month.'),
+    ...(isOn(BUDGET, settings) ? leftBlocks(records, today) : []),
     headed('Accounts', `Net worth ${formatAmount(worthOn(records, today).net)}`),
     moneyList([...books.accounts.filter(({ type }) => type !== 'investments').map(accountRow(records)),
       ...(invested || investedTotal(records) ? [investmentsRow(records)] : [])]),
@@ -234,6 +269,7 @@ const accountsBlocks = ({ records }) => {
   return [
     ...latestReading('Net worth', formatAmount(net)),
     el('p', { className: 'muted' }, change ? `${moreOrLess(change)} than at the end of last month` : 'The same as at the end of last month'),
+    ...(records.length ? worthChart(records, today) : []),
     small(`You have ${formatAmount(have)} and owe ${formatAmount(owe)}.`),
     group('everyday'), group('savings'),
     section('Investments', moneyList([investmentsRow(records)])),
@@ -305,7 +341,9 @@ function monthLimitForm(records) {
 
 const budgetBlocks = ({ settings, records }) => {
   const month = thisMonth();
-  const moves = movements(records, localDate());
+  const today = localDate();
+  const moves = movements(records, today);
+  const usual = new Map(usualOf(records, today)?.categories.map((row) => [row.category, row]));
   const monthMoves = inMonth(moves, month);
   const categories = categoryList(records);
   const totals = categoryTotals(categories.map(({ key }) => key), monthMoves);
@@ -313,23 +351,25 @@ const budgetBlocks = ({ settings, records }) => {
   const categoryRow = ({ category: key, total: spent }) => {
     const category = categories.find((one) => one.key === key);
     const limit = limitInForce(records, key, month);
-    const full = Math.max(limit ?? 0, spent, 1) * 1.15;
+    const { low, high } = usual.get(key) ?? {};
+    const full = Math.max(limit ?? 0, spent, high ?? 0, 1) * 1.15;
     return el('li', {},
       el('div', { className: 'latest' }, button(category.name, () => categoryForm(records, category), { className: 'open-name' }), el('span', { className: 'value' }, formatAmount(spent))),
       el('div', { className: 'budget', 'aria-hidden': 'true' },
+        ...(high ? [el('span', { className: 'range', style: `left: ${percent(low / full)}; width: ${percent((high - low) / full)}` })] : []),
         el('span', { className: 'done', style: `width: ${percent(spent / full)}` }),
         ...(limit ? [el('span', { className: 'limit', style: `left: ${percent(limit / full)}` })] : [])),
       small(limitStatement(spent, limit) || 'No limit set'));
   };
   return [
     ...(isOn(BUDGET, settings) ? [
-      el('p', { className: 'statement' }, budgetOf(records, month).text || 'No limit set.'),
+      ...leftBlocks(records, today),
       small('Spending and paid bills are counted.'),
       actions(button('Change the month’s limit', () => monthLimitForm(records))),
     ] : []),
     ...(listed(SPENDING, settings, moves) ? [
       section('Categories', el('ul', { className: 'rows' }, ...totals.map(categoryRow))),
-      small('Dark: spent this month. Upright line: your limit.'),
+      small(`Dark: spent this month.${usual.size ? ` Shaded: usual ${byToday(today)}.` : ''} Upright line: your limit.`),
       actions(button('Add a category', () => categoryForm(records))),
     ] : []),
     listed(BILLS, settings, moves) && factList([['Paid bills', totalText(monthMoves.filter(({ kind }) => kind === BILLS.id))]]),
@@ -342,12 +382,50 @@ const budgetBlocks = ({ settings, records }) => {
 
 const budgetView = redrawn(budgetBlocks);
 
+const inDays = (days) => {
+  if (days < 0) return `due ${-days} day${days === -1 ? '' : 's'} ago`;
+  return ['due today', 'tomorrow'][days] ?? `in ${days} days`;
+};
+
 function billsView(refresh) {
-  const due = dueSection(BILLS, refresh);
-  return {
-    element: due.element,
-    show: ({ records }) => due.show(records),
+  const element = el('div', {});
+  const sheets = dueSheets(BILLS, refresh, element);
+  const amountOf = ({ record }) => record.value.amount ?? 0;
+  const billRow = (today) => ({ record, date }) => {
+    const { name, amount, repeat } = record.value;
+    return moneyRow({
+      symbol: 'bill', name, open: () => sheets.openItem(record.id), value: amount == null ? '' : formatAmount(amount),
+      detail: [nearLabel(date, today), Math.abs(daysUntil(date, today)) > 1 && inDays(daysUntil(date, today)), repeat && `every ${repeat}`].filter(Boolean).join(' · '),
+    });
   };
+
+  function nextBlocks(next, today) {
+    const { id, value: { name, amount, repeat } } = next.record;
+    const when = nearLabel(next.date, today).replace(/^(Today|Tomorrow|Yesterday)$/, (word) => word.toLowerCase());
+    return [
+      amount == null ? inlineReading(name, when) : inlineReading(formatAmount(amount), `for ${name}, ${when}`),
+      el('p', { className: 'muted' }, `Next bill, ${inDays(daysUntil(next.date, today))}`),
+      actions(mainButton('Mark paid', () => sheets.openItem(id, { startsPaying: true })),
+        ...(repeat ? [button('Skip this time', () => skipDue(next, refresh))] : [])),
+    ];
+  }
+
+  function show({ records }) {
+    const today = localDate();
+    const items = openItems(records, BILLS, today);
+    const monthly = items.filter(({ record }) => record.value.repeat === 'month');
+    const paidOn = new Set(movements(records, today).filter(({ kind }) => kind === BILLS.id).map(({ date }) => date));
+    element.replaceChildren(
+      ...(items.length ? nextBlocks(items[0], today) : [note('No bills yet. Add one and it also shows in the Calendar.')]),
+      ...[...Map.groupBy(items, ({ date }) => monthStart(date))].map(([month, due]) => el('section', {},
+        headed(monthName(month), `${formatAmount(sumMoney(due.map(amountOf)))} due`), moneyList(due.map(billRow(today))))),
+      ...(monthly.length ? [section('Every month', facts([
+        ['Bills', formatAmount(sumMoney(monthly.map(amountOf))), monthly.map(({ record }) => record.value.name).join(', ')]]))] : []),
+      ...(paidOn.size ? [fourWeeks(today, (date) => paidOn.has(date), { label: 'Days a bill was paid', caption: 'Filled: a bill was paid that day.' })] : []),
+      actions(button('Add a bill', sheets.add)));
+    return sheets.show(records);
+  }
+  return { element, show };
 }
 
 function holdingForm(records, holding) {
@@ -428,47 +506,46 @@ const investmentsBlocks = ({ records }) => {
 
 const investmentsPage = redrawn(investmentsBlocks);
 
-function usualMonthBlock(moves, today) {
-  const usual = usualMonth(moves, today);
-  return [
-    el('h2', {}, 'Usual month'),
-    usual === null
-      ? note(`This needs ${USUAL_MONTHS_MINIMUM} full months with spending or paid bills.`)
-      : factList([['Money out', formatAmount(usual)]]),
-    el('p', { className: 'hint' }, `The middle of up to ${USUAL_MONTHS} full months.`),
-  ];
+function usualBlocks(records, moves, today) {
+  const usual = usualOf(records, today);
+  if (!usual) return [note(`This needs ${USUAL_MONTHS_MINIMUM} full months with spending or paid bills.`)];
+  const categories = categoryList(records);
+  const spent = new Map(categoryTotals([], inMonth(moves, monthStart(today))).map(({ category, total: amount }) => [category, amount]));
+  return [facts([
+    ['A month', rangeText(usual.out), 'Out, with bills'],
+    ...(usual.kept ? [['Kept in a month', rangeText(usual.kept)]] : []),
+    ...usual.categories.map((range) => [categoryName(categories, range.category), rangeText(range),
+      `${byToday(today).replace('by', 'By')}. Now ${formatAmount(spent.get(range.category) ?? 0)}`]),
+  ])];
 }
 
 function sameDayBlock(moves, today) {
-  const range = ({ to, total: amount }) => {
-    const day = Number(to.slice(8));
-    return [`${day === 1 ? '' : '1 to '}${day} ${monthName(to)}`, amount === null ? 'No readings' : formatAmount(amount)];
-  };
   const { thisMonth: current, lastMonth } = sameDayComparison(moves, today);
-  return [el('h2', {}, 'Money out by the same day'), factList([range(current), range(lastMonth)])];
-}
-
-function categoryBlock(categories, moves, today) {
-  const rows = usualCategories(categories.map(({ key }) => key), moves, today);
-  let content;
-  if (!rows) content = note(`This needs ${USUAL_MONTHS_MINIMUM} full months with spending.`);
-  else if (!rows.length) content = note('No usual categories yet.');
-  else content = factList(rows.map((row) => [categoryName(categories, row.category), amountText(row.total)]));
-  return [el('h2', {}, 'Usual spending by category'), content];
+  const names = [current, lastMonth].map(({ to }) => monthName(to).split(' ')[0]);
+  const heading = el('h2', {}, `${names[0]} and ${names[1]}`);
+  if (current.total === null || lastMonth.total === null) return [heading, note('This needs money out in both months.')];
+  const change = sumMoney([current.total, -lastMonth.total]);
+  return [
+    heading,
+    el('p', {}, `${byToday(today).replace('by', 'By')}, ${change ? `${moreOrLess(change)} went out than` : 'as much went out as'} in ${names[1]}.`),
+    comparisonBars({
+      from: 0, to: Math.max(current.total, lastMonth.total) * 1.1,
+      rows: [current, lastMonth].map(({ total: amount }, index) => ({ name: names[index], value: amount, text: formatAmount(amount) })),
+    }),
+  ];
 }
 
 function weekdayBlock(moves, today) {
+  const heading = el('h2', {}, 'Weekly cycle');
   const rows = spendingByWeekday(moves, today);
-  let content;
-  if (!rows) content = note('This appears after 4 weeks of spending.');
-  else if (!rows.length) content = note('No usual amounts yet.');
-  else content = factList(inWeekOrder(rows.map(({ day }) => day)).map((day) =>
-    [WEEKDAYS[day], formatAmount(rows.find((row) => row.day === day).average)]));
-  return [
-    el('h2', {}, 'Spending by weekday'),
-    el('p', { className: 'hint' }, 'Average over the last 8 weeks. Only days with spending are counted.'),
-    content,
-  ];
+  if (!rows) return [heading, note('This appears after 4 weeks of spending.')];
+  if (!rows.length) return [heading, note('No usual amounts yet.')];
+  const values = Array.from({ length: 7 }, (_, day) => rows.find((row) => row.day === day)?.average ?? 0);
+  const peak = values.indexOf(Math.max(...values));
+  return [heading, ...weeklyCycle({
+    statement: `Most is spent on ${weekdayName(peak)}s.`, values, peak, words: formatAmount,
+    caption: 'Each column: average over the last 8 weeks. Only days with spending are counted.',
+  })];
 }
 
 function monthsBlock(moves, today) {
@@ -477,12 +554,12 @@ function monthsBlock(moves, today) {
     came: total(found.filter(({ kind }) => kind === INCOME.id)),
     went: total(moneyOut(found)),
   }));
-  if (!rows.length) return [el('h2', {}, 'In and out by month'), note('Nothing logged yet.')];
+  if (!rows.length) return [el('h2', {}, 'In and out'), note('Nothing logged yet.')];
   const highest = Math.max(...rows.flatMap(({ came, went }) => [came, went]), 1);
   const bar = (amount, className) => el('i', { className, style: `height: ${(amount / highest) * 7}rem` });
   const label = rows.map(({ name, came, went }) => `${name}: ${formatAmount(came)} in, ${formatAmount(went)} out`).join('. ');
   return [
-    el('h2', {}, 'In and out by month'),
+    el('h2', {}, 'In and out'),
     el('div', { className: 'flows', role: 'img', 'aria-label': label }, ...rows.map(({ name, came, went }) =>
       el('span', {}, el('b', {}, bar(came, 'in'), bar(went, 'out')), name, el('small', {}, formatAmount(sumMoney([came, -went])))))),
     el('p', { className: 'flow-key small muted' }, el('span', {}, el('i', { className: 'in' }), 'Came in'),
@@ -494,9 +571,9 @@ const patterns = redrawn(({ settings, records }) => {
   const today = localDate();
   const moves = movements(records, today);
   return [
-    ...usualMonthBlock(moves, today),
+    section('What is usual', ...usualBlocks(records, moves, today)),
     ...monthsBlock(moves, today),
-    ...(listed(SPENDING, settings, moves) ? [...weekdayBlock(moves, today), ...categoryBlock(categoryList(records), moves, today)] : []),
+    ...(listed(SPENDING, settings, moves) ? weekdayBlock(moves, today) : []),
     ...sameDayBlock(moves, today),
   ];
 });
@@ -513,7 +590,8 @@ function worthChart(records, today) {
 }
 
 function widePage(refresh) {
-  const bills = dueSection(BILLS, refresh, 'Bills');
+  const bills = billsView(refresh);
+  const billsCard = section('Bills', bills.element);
   const history = historyView();
   const historyCard = section('History', history.element);
   return (data) => {
@@ -524,22 +602,21 @@ function widePage(refresh) {
     const cameIn = monthMoves.filter(({ kind }) => kind === INCOME.id);
     const out = moneyOut(monthMoves);
     const hasBills = isOn(BILLS, settings);
-    if (hasBills) bills.show(records);
+    if (hasBills) bills.show(data);
     history.show(data);
     const [firstOfAccounts, ...accounts] = accountsBlocks(data).filter(Boolean);
     return {
       main: [
         section('This month', ...latestReading('Kept', formatAmount(sumMoney([total(cameIn), -total(out)]))),
           factList([['Came in', totalText(cameIn)], ['Went out', totalText(out)]])),
-        ...(hasBills ? [bills.element] : [section('Same day last month', ...sameDayBlock(moves, today).slice(1))]),
+        ...(hasBills ? [billsCard] : []),
         whole(el('section', {}, el('h2', {}, 'Accounts'), firstOfAccounts, ...accounts.filter((node) => node.tagName !== 'SECTION'),
-          ...(records.length ? worthChart(records, today) : []),
           el('div', { className: 'side-by-side' }, ...accounts.filter((node) => node.tagName === 'SECTION')))),
         section('Budget', ...budgetBlocks(data).filter(Boolean)),
         section('Investments', ...investmentsBlocks(data).filter(Boolean)),
         el('section', {}, ...monthsBlock(moves, today)),
-        section('What is usual', ...[usualMonthBlock(moves, today), categoryBlock(categoryList(records), moves, today), sameDayBlock(moves, today)]
-          .flat().map((node) => (node.tagName === 'H2' ? el('h3', {}, node.textContent) : node))),
+        section('What is usual', ...usualBlocks(records, moves, today)),
+        el('section', {}, ...sameDayBlock(moves, today)),
         ...(listed(SPENDING, settings, moves) ? [el('section', {}, ...weekdayBlock(moves, today))] : []),
       ],
       side: [historyCard],
