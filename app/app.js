@@ -5,9 +5,9 @@ import { startPickers } from './pickers.js';
 import { closesOutside, makeSheet } from './sheet.js';
 import { showCalendarPage } from './calendarpage.js';
 import { startTabBar } from './tabbar.js';
-import { showDecisionsPage } from './decisionspage.js';
+import { showDecisionsPage, decisionPageFor, DECISIONS_HASH } from './decisionspage.js';
 import { showChartsPage } from './chartspage.js';
-import { showDaysCompared, showSinceDate } from './findingspage.js';
+import { showFindingsPage, showSinceDate } from './findingspage.js';
 import { showNotesPage, NOTES_HASHES } from './notespage.js';
 import { notePageFor, leaveNotePage, recoverUnsaved } from './notepage.js';
 import { startCapture, photoPageFor, stopCamera } from './capture.js';
@@ -30,7 +30,6 @@ const UNITS_HASH = '#/units';
 const APPEARANCE_HASH = '#/appearance';
 const CALENDAR_HASH = '#/calendar';
 const ADD_DATE_HASH = '#/calendar/add';
-const DECISIONS_HASH = '#/decisions';
 const CHARTS_HASH = '#/charts';
 const CONDITIONS_HASH = '#/conditions';
 const FINDINGS_HASH = '#/findings';
@@ -71,7 +70,7 @@ const pages = {
   [PROJECTS_HASH]: { id: 'projects', show: showProjectsPage },
   [CHARTS_HASH]: { id: 'insights', show: showChartsPage },
   [CONDITIONS_HASH]: { id: 'insights', show: showConditionsPage },
-  [FINDINGS_HASH]: { id: 'insights', show: showDaysCompared },
+  [FINDINGS_HASH]: { id: 'insights', show: showFindingsPage },
   [SINCE_HASH]: { id: 'insights', show: showSinceDate },
   ...Object.fromEntries(NOTES_HASHES.map((hash) => [hash, { id: 'notes', show: showNotesPage }])),
   [WORKOUT_HASH]: { id: 'workout', full: 'forest', show: showWorkoutPage },
@@ -86,7 +85,7 @@ function markBar(current) {
   }
 }
 
-const pageFor = (hash) => pages[hash] ?? notePageFor(hash) ?? photoPageFor(hash) ?? projectPageFor(hash) ?? trackerPageFor(hash)
+const pageFor = (hash) => pages[hash] ?? notePageFor(hash) ?? photoPageFor(hash) ?? projectPageFor(hash) ?? decisionPageFor(hash) ?? trackerPageFor(hash)
   ?? calendarDatePageFor(hash);
 
 function route() {

@@ -312,7 +312,7 @@ function usualRows(records, today) {
   ];
 }
 
-function cycle(records, today) {
+export function sleepCycle(records, today) {
   const readings = readingsOf(records, SLEEP.id, today);
   const amounts = weeklyAmounts(readings, today);
   const { weekdays, weekends } = weekdayAndWeekend(readings, today);
@@ -343,7 +343,7 @@ function patternsView() {
       const dates = (trackerId) => new Set(records.filter((record) => record.trackerId === trackerId).map(({ date }) => date));
       element.replaceChildren(
         section('What is usual', entryRows(usualRows(records, today))),
-        section('Weekly cycle', ...cycle(records, today)),
+        section('Weekly cycle', ...sleepCycle(records, today)),
         findingsSection([SLEEP.id], 'Sleep'),
         section('Compare with another tracker', ...comparedWithSleep(records, today, [
           { name: 'Training', marked: dates('training'), what: 'a workout' },

@@ -7,12 +7,12 @@ import { readingsOf, usualValue, optionCounts } from './facts.js';
 import { WEEKDAYS, weekOrder, weekdayOf, startOfWeek } from './workout.js';
 import { lengthText, clockTime } from './sleep.js';
 import { sleepDays } from './facts.js';
-import { findingSources, findingsAbout, aboutIds, CAVEAT } from './findings.js';
+import { findingSources, findingsAbout, aboutIds, CAVEAT, HIDDEN_FINDING, hiddenRecord, visibleFindings } from './findings.js';
 import { planAddNote, NOTE_TEXT_LIMIT } from './notes.js';
 import { act } from './noterow.js';
 import { entriesWithHabits } from './habitactions.js';
-import { getSettings } from './store.js';
-import { el, button, note, withUnits, field, say, table } from './ui.js';
+import { getSettings, entriesOfTrackers } from './store.js';
+import { el, button, note, withUnits, field, say, table, saving, saveWithUndo } from './ui.js';
 import { openSheet } from './sheet.js';
 import { dateSheet, timeSheet, timeText } from './pickers.js';
 
@@ -286,16 +286,18 @@ async function search(ids, onStep) {
 // One row on an Overview that opens Patterns. Hidden until something has moved together.
 export function findingLink(ids, href) {
   const element = el('section', { hidden: true });
-  search(ids, ({ found }) => found.length > 0).then(({ found }) => {
-    if (!found.length) return;
+  hiddenFindings().then(async (hidden) => {
+    const { found } = await search(ids, (entry) => visibleFindings(entry.found, hidden).length > 0);
+    const [first] = visibleFindings(found, hidden);
+    if (!first) return;
     element.hidden = false;
     element.replaceChildren(el('h2', {}, 'Finding'), el('a', { className: 'finding-link', href },
-      icon('finding'), el('span', {}, found[0].sentence), icon('right', 'icon muted')));
+      icon('finding'), el('span', {}, first.sentence), icon('right', 'icon muted')));
   }).catch(console.error);
   return element;
 }
 
-const comparisonBars = ({ rows, from, to }) => el('ul', { className: 'comparison-bars' }, ...rows.map(({ name, value, text }) =>
+export const comparisonBars = ({ rows, from, to }) => el('ul', { className: 'comparison-bars' }, ...rows.map(({ name, value, text }) =>
   el('li', {}, el('span', { className: 'pair-line' }, el('span', {}, name), el('strong', { className: 'value' }, ...withUnits(text))),
     el('span', { className: 'line', 'aria-hidden': 'true' }, el('i', { style: `left: ${percent((value - from) / (to - from || 1))}` })))));
 
@@ -317,26 +319,44 @@ function findingNote({ key, sentence }) {
   text.focus();
 }
 
-const findingCard = (finding) => el('div', { className: 'card finding' },
+const hiddenFindings = () => entriesOfTrackers([HIDDEN_FINDING.id]);
+
+const hideFinding = ({ key }, refresh) => saveWithUndo('Hidden.',
+  saving(HIDDEN_FINDING.id, () => [hiddenRecord(key, localDate())]), hiddenFindings, refresh);
+
+const findingCard = (finding, refresh) => el('div', { className: 'card finding' },
   el('p', {}, el('strong', {}, finding.sentence)),
   comparisonBars(finding),
   small(`Compared over ${finding.counts}.`),
   small(CAVEAT),
-  button('Add a note', () => findingNote(finding), { 'aria-label': `Add a note about: ${finding.sentence}` }));
+  actions(button('Add a note', () => findingNote(finding), { 'aria-label': `Add a note about: ${finding.sentence}` }),
+    button('Not useful', () => hideFinding(finding, refresh), { 'aria-label': `Not useful: ${finding.sentence}` })));
 
-export function findingsSection(ids, name) {
+export function findingsSection(ids, name, title = `Findings with ${name}`) {
   const body = el('div', {}, el('p', { className: 'muted', role: 'status' }, 'Looking for findings...'));
-  search(ids, () => false).then(({ found, compared }) => {
-    if (found.length) return body.replaceChildren(...found.map(findingCard));
-    body.replaceChildren(note(compared
-      ? `Nothing has clearly moved with ${name} so far.`
-      : 'Not enough days yet. Findings need about 3 weeks of readings on both sides.'));
+  const fill = () => Promise.all([search(ids, () => false), hiddenFindings()]).then(([{ found, compared }, hidden]) => {
+    const shown = visibleFindings(found, hidden);
+    if (shown.length) return body.replaceChildren(...shown.map((finding) => findingCard(finding, fill)));
+    let text = 'Not enough days yet. Findings need about 3 weeks of readings on both sides.';
+    if (compared) text = `Nothing has clearly moved${name ? ` with ${name}` : ''} so far.`;
+    if (found.length) text = 'The findings here are marked as not useful.';
+    body.replaceChildren(note(text));
   }).catch((error) => {
     console.error(error);
     body.replaceChildren(note("Couldn't look for findings."));
   });
-  return section(`Findings with ${name}`, body);
+  fill();
+  return section(title, body);
 }
+
+function resultNodes({ lines, rows }) {
+  if (lines) return lines.map((text) => el('p', {}, text));
+  return [table(['', 'Before', 'After'], rows, 'month-counts')];
+}
+
+// What one tracker did before and after a date: two marks on a line where there is an average, else counts.
+export const resultCard = (name, result) => el('div', { className: 'card' }, el('p', {}, el('strong', {}, name)),
+  ...(result.bars ? [comparisonBars(result.bars), small(result.lines.at(-1))] : resultNodes(result)));
 
 // ---------------------------------------------------------------- Comparing with nights
 

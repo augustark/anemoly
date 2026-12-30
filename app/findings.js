@@ -7,6 +7,16 @@ import { HABITS, HABIT, HABIT_DONE, habitList, habitTrackers, asHabitReading, HA
 import { UNITS, KG_PER_LB, weightUnit } from './units.js';
 
 export const CAVEAT = 'This shows what moved together, not why.';
+
+// A finding marked "Not useful" stays hidden, by the pair it compares.
+export const HIDDEN_FINDING = { id: 'finding-hidden', label: 'Hidden finding', type: 'hiddenFinding', multiple: true };
+export const hiddenFindingId = (key) => `${HIDDEN_FINDING.id}:${key}`;
+export const hiddenRecord = (key, today) => ({ id: hiddenFindingId(key), trackerId: HIDDEN_FINDING.id, date: today, value: { key } });
+
+export function visibleFindings(found, records) {
+  const hidden = new Set(records.filter(({ deleted }) => !deleted).map(({ value }) => value.key));
+  return found.filter(({ key }) => !hidden.has(key));
+}
 export const MINIMUM_SIDE_DAYS = 8;
 export const MINIMUM_SPAN_DAYS = 21;
 export const MINIMUM_SIDE_WEEKS = 4;

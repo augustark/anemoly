@@ -311,7 +311,7 @@ function usualRows(records, today) {
   ];
 }
 
-function cycle(records, today) {
+export function fastingCycle(records, today) {
   const days = weeklyDays(readingsOf(records, FASTING.id, today), today);
   if (!days) return [note('The weekly cycle appears after 4 weeks of readings.')];
   const { values, peak, seen } = days;
@@ -336,7 +336,7 @@ function patternsView() {
       element.replaceChildren(
         small('Length and times come from timed fasts only.'),
         section('What is usual', entryRows(usualRows(records, today))),
-        section('Weekly cycle', ...cycle(records, today)),
+        section('Weekly cycle', ...fastingCycle(records, today)),
         findingsSection([FASTING.id], 'Fasting'),
         ...(nights.size ? [section('Compare with Sleep', ...comparedWithSleep(records, today,
           [{ name: 'Sleep', marked: started, what: 'a fast that started' }],

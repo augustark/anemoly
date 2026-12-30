@@ -379,7 +379,7 @@ function usualRows(records, today) {
   ];
 }
 
-function cycle(records, today) {
+export function trainingCycle(records, today) {
   const days = weeklyDays(trainingReadings(records), today);
   if (!days) return [note('Appears after 4 weeks of training days.')];
   const statement = days.peak === null
@@ -410,7 +410,7 @@ function patternsView() {
       const nights = sleepDays(records, today);
       element.replaceChildren(
         section('What is usual', entryRows(usualRows(records, today))),
-        section('Weekly cycle', ...cycle(records, today)),
+        section('Weekly cycle', ...trainingCycle(records, today)),
         findings,
         section('Sets by exercise', setsTable(records)),
         ...(nights.size ? [section('Compare with Sleep', ...comparedWithSleep(records, today,

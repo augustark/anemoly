@@ -1,6 +1,7 @@
 import { TRACKERS, DAY_TAG, shiftDay, sumMoney, formatAmount, amountOf } from './trackers.js';
 import { fullDate, dayAndMonth, monthName } from './due.js';
 import { CHARTED, chosenOptions } from './charts.js';
+import { lengthText } from './sleep.js';
 import { DECISION, answersOf, isOpenDecision } from './decisions.js';
 import { withWeightUnit } from './units.js';
 import { HABITS, HABIT, HABIT_DONE, habitList, habitTrackers, isHabitWatch, asHabitReading } from './habits.js';
@@ -74,6 +75,16 @@ function differenceText(tracker, change) {
   return `${measured(size, tracker.unit)} ${change > 0 ? 'more' : less} on average after this decision.`;
 }
 
+const HOURS_AXIS = { sleep: [6, 8] };
+
+function barsOf([before, after], text, [low, high]) {
+  return {
+    rows: [['Before', before], ['After', after]].map(([name, value]) => ({ name, value, text: text(value) })),
+    from: Math.min(low, before, after),
+    to: Math.max(high, before, after),
+  };
+}
+
 function numberResult(tracker, sides) {
   const [before, after] = sides.map(({ entries }) => mean(entries));
   return {
@@ -81,6 +92,10 @@ function numberResult(tracker, sides) {
       `${measured(before, tracker.unit)} before, ${measured(after, tracker.unit)} after, on average.`,
       differenceText(tracker, after - before),
     ],
+    bars: barsOf([before, after],
+      (value) => (tracker.unit === 'hours' ? lengthText(Math.round(value * 60)) : measured(value, tracker.unit)),
+      tracker.id === 'weight' ? [Math.min(before, after) - 1, Math.max(before, after) + 1]
+        : HOURS_AXIS[tracker.id] ?? [0, Math.max(before, after) * 1.2]),
   };
 }
 
@@ -93,6 +108,7 @@ function amountResult(tracker, sides) {
       `${formatAmount(before / 100)} a day before, ${formatAmount(after / 100)} a day after, on average.`,
       change ? `${formatAmount(Math.abs(change) / 100)} a day ${change > 0 ? 'more' : 'less'} on average after this decision.` : SAME,
     ],
+    bars: barsOf([before / 100, after / 100], (value) => `${formatAmount(value)} a day`, [0, (Math.max(before, after) / 100) * 1.2]),
   };
 }
 

@@ -5,6 +5,7 @@ import {
   EXERCISE, WORKOUT, PLAN, PROGRAM, PROGRAM_NAME_LIMIT, PROGRAM_PLAN_LIMIT, PROGRAM_WEEKS_RULES, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
   WEIGHT_RULES, areWeekdays,
 } from './workout.js';
+import { HIDDEN_FINDING, hiddenFindingId } from './findings.js';
 import {
   CATEGORY, CATEGORY_LIMIT, CATEGORY_NAME_LIMIT, CATEGORY_KEY_LIMIT, categoryId, limitId,
 } from './categories.js';
@@ -56,7 +57,7 @@ const given = (fields) => Object.fromEntries(Object.entries(fields).filter(([, f
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, SLEEP_ALARM, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, TRANSFER, HOLDING, EVENT, PERSON, PEOPLE_DETAILS, UNITS, APPEARANCE, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, HABIT_SKIP, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, SLEEP_ALARM, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, TRANSFER, HOLDING, EVENT, PERSON, PEOPLE_DETAILS, UNITS, APPEARANCE, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, HABIT_SKIP, ROUTINE, ROUTINE_DAY, NOTE, HIDDEN_FINDING, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 // Photos have a file of their own, so this one only says how many it leaves out.
 export const buildBackup = ({ entries, settings, photosLeftOut = 0 }, now = new Date()) =>
@@ -331,6 +332,10 @@ const valueReaders = {
       ...(answers && { answers: answers.map(readAnswer) }),
       ...(previousId && { previousId }),
     };
+  },
+  hiddenFinding(value, tracker, { id }) {
+    ensure(isObject(value) && isText(value.key) && id === hiddenFindingId(value.key));
+    return { key: value.key };
   },
   exercise(value) {
     ensure(isObject(value));

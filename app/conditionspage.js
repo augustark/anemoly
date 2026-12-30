@@ -1,41 +1,47 @@
 import { localDate } from './trackers.js';
 import { READABLE, latestReading } from './conditions.js';
-import { SLEEP_STARTED_KEY, clockTime } from './sleep.js';
+import { SLEEP_STARTED_KEY, clockTime, lengthText } from './sleep.js';
 import { FASTING_STARTED_KEY, startText } from './fasting.js';
 import { WORKOUT, unfinishedWorkout } from './workout.js';
 import { PROJECT, projectList } from './interests.js';
 import { runningText } from './sessiontimer.js';
-import { byId, el, enqueue, isOn } from './ui.js';
+import { byId, el, enqueue, isOn, withUnits } from './ui.js';
+import { section } from './trackerparts.js';
 import { entriesOfTrackers, getSettings } from './store.js';
 import { withHabits } from './habits.js';
 import { entriesWithHabits } from './habitactions.js';
 import { trackerName } from './trackerpage.js';
 
 const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
-const INTRO = 'Your latest reading from each tracker, and the one before it.';
+
+const linked = (text, href) => el('a', { href }, text);
+
+function latestRow(name, value, when, before) {
+  return el('li', {},
+    el('div', { className: 'what' }, el('span', {}, name), el('span', { className: 'detail' }, when)),
+    el('span', { className: 'value' }, ...withUnits(value)),
+    ...(before ? [el('span', { className: 'detail before' }, before)] : []));
+}
+
+const latestList = (rows) => el('ul', { className: 'entry-rows readings-list' }, ...rows);
 
 export function runningNow(records) {
   const sleepStartedAt = localStorage.getItem(SLEEP_STARTED_KEY);
   const fastStartedAt = localStorage.getItem(FASTING_STARTED_KEY);
   const session = runningText(projectList(records));
   const running = [
-    sleepStartedAt && el('a', { href: '#/log' }, `Sleep timer, since ${clockTime(sleepStartedAt)}`),
-    fastStartedAt && el('a', { href: '#/log' }, `Fast timer, since ${startText(fastStartedAt)}`),
-    session && el('a', { href: '#/log' }, session),
-    unfinishedWorkout(records) && el('a', { href: '#/workout' }, 'Workout, not finished yet'),
+    sleepStartedAt && latestRow(linked('Sleep', '#/log'), '', `Since ${clockTime(sleepStartedAt)}`),
+    fastStartedAt && latestRow(linked('Fasting', '#/log'), '', `Since ${startText(fastStartedAt)}`),
+    session && latestRow(linked('Session', '#/log'), '', session),
+    unfinishedWorkout(records) && latestRow(linked('Workout', '#/workout'), '', 'Not finished yet'),
   ].filter(Boolean);
-  if (!running.length) return [];
-  return [el('section', {}, el('h2', {}, 'Running now'), el('ul', {}, ...running.map((link) => el('li', {}, link))))];
+  return running.length ? [section('Running now', latestList(running))] : [];
 }
 
-function readingRow(name, { latest, previous }) {
-  return el('li', {},
-    el('div', { className: 'latest' },
-      el('span', { className: 'item-name' }, name),
-      el('span', {}, latest.text)),
-    el('span', { className: 'detail' }, latest.when),
-    ...(previous ? [el('span', { className: 'detail' }, `Before: ${previous.text}, ${previous.when}`)] : []));
-}
+const asLengths = ({ latest, previous }) => {
+  const asLength = (own) => own && { ...own, text: lengthText(Math.round(parseFloat(own.text) * 60)) };
+  return { latest: asLength(latest), previous: asLength(previous) };
+};
 
 async function readingRows() {
   const settings = await getSettings();
@@ -47,11 +53,11 @@ async function readingRows() {
     const reading = latestReading(tracker, records, today);
     if (!reading) return [];
     const name = trackerName(tracker);
-    return [{ domain: tracker.domain, row: readingRow(name, reading) }];
+    const { latest, previous } = tracker.id === 'sleep' ? asLengths(reading) : reading;
+    const before = previous && `Before: ${previous.text}, ${previous.when}`;
+    return [{ domain: tracker.domain, row: latestRow(name, latest.text, latest.when, before) }];
   });
 }
-
-const readingList = (rows) => el('ul', { className: 'due-items' }, ...rows.map(({ row }) => row));
 
 const noReadings = () => el('p', { className: 'empty' }, 'No readings yet.');
 
@@ -61,7 +67,7 @@ export function showConditionsPage() {
     host.replaceChildren();
     const rows = await readingRows();
     const sections = [...Map.groupBy(rows, ({ domain }) => domain)].map(([domain, inDomain]) =>
-      el('section', {}, el('h2', {}, domain), readingList(inDomain)));
-    host.append(el('p', { className: 'intro' }, INTRO), ...runningNow(await entriesOfTrackers([WORKOUT.id, PROJECT.id])), ...(sections.length ? sections : [noReadings()]));
+      section(domain, latestList(inDomain.map(({ row }) => row))));
+    host.append(...runningNow(await entriesOfTrackers([WORKOUT.id, PROJECT.id])), ...(sections.length ? sections : [noReadings()]));
   }, LOAD_FAILED);
 }

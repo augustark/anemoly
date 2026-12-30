@@ -1,30 +1,33 @@
-import { localDate } from './trackers.js';
+import { localDate, dateLabel } from './trackers.js';
 import { fullDate } from './due.js';
 import { CHARTED } from './charts.js';
 import {
   DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES, defaultRevisit, answersOf, canEdit, isOpenDecision,
-  revisitProblem, decisionProblem, decisionValue, planAnswer, planChange, planEdit, planRemove,
-  openDecisions, closedDecisions,
+  decisionProblem, decisionValue, planAnswer, planChange, planEdit, planRemove,
+  openDecisions, closedDecisions, dueForRevisit,
 } from './decisions.js';
 import { CAVEAT, trackersToRead, comparisonOf } from './compare.js';
-import { byId, el, button, field, say, enqueue, saveThenRefresh, isOn, reconcile, twoStep } from './ui.js';
+import { byId, el, button, field, note, say, enqueue, isOn, saveChange, saveWithUndo, redrawPage, replaceHash, setPageAdd } from './ui.js';
 import {
   HABITS, FIRST_HABIT_ID, habitList, habitName, habitTrackers, isHabitWatch, REMOVED_HABIT,
 } from './habits.js';
 import { habitRecords, removedFirstHabit } from './habitactions.js';
 import { putEntry, changeLinked, entriesOfTrackers, entriesWithTotals, getSettings } from './store.js';
+import { openSheet } from './sheet.js';
+import { dateSheet } from './pickers.js';
+import { moreButton } from './habitparts.js';
+import { actions, mainButton, section, small, entryRows, foldRow, facts, resultCard, sheetRow } from './trackerparts.js';
 
-const SAVE_FAILED = "Couldn't save that. Try again.";
 const LOAD_FAILED = "Couldn't open your decisions. Close the app and open it again.";
+export const DECISIONS_HASH = '#/decisions';
+const decisionHash = (id) => `${DECISIONS_HASH}/${encodeURIComponent(id)}`;
 
-const act = (write, refresh) => saveThenRefresh(write, refresh, SAVE_FAILED, LOAD_FAILED);
+const load = () => entriesOfTrackers([DECISION.id]);
 
-const textInput = (maxLength, value = '') => el('input', { type: 'text', maxLength, autocomplete: 'off', value });
+const textInput = (maxLength, value = '') => el('input', { type: 'text', maxLength, autocomplete: 'off', value, className: 'boxed' });
 
-const dateInput = (date) => el('input', { type: 'date', defaultValue: date, max: '9999-12-31' });
-
-function watchPicker(choices, linked) {
-  const boxes = choices.map(({ id, label }) => ({
+function watchPicker(offered, linked, onChange = () => {}) {
+  const boxes = offered.map(({ id, label }) => ({
     label,
     box: el('input', { type: 'checkbox', value: id, defaultChecked: linked.includes(id) }),
   }));
@@ -33,208 +36,226 @@ function watchPicker(choices, linked) {
     const full = chosen().length >= WATCH_LIMIT;
     for (const { box } of boxes) box.disabled = full && !box.checked;
   };
-  const element = el('fieldset', { className: 'watch-picker', onchange: limit },
-    el('legend', {}, 'Trackers to watch (up to three)'),
-    ...boxes.map(({ box, label }) => el('label', {}, box, label)));
+  const element = el('fieldset', {
+    className: 'watch-picker',
+    onchange: () => {
+      limit();
+      onChange();
+    },
+  }, el('legend', {}, `Trackers to watch (up to ${WATCH_LIMIT})`),
+  el('div', { className: 'small-boxes' }, ...boxes.map(({ box, label }) => el('label', {}, box, label))));
   limit();
-  return { element, chosen, limit };
+  return { element, chosen };
 }
 
-function submittingForm(nodes, { submitLabel, cancel, read, save, clear }) {
-  const submit = el('button', { type: 'submit' }, submitLabel);
-  const form = el('form', { className: 'due-form', noValidate: true }, ...nodes,
-    el('div', { className: 'actions' }, submit, ...(cancel ? [button('Cancel', cancel)] : [])));
-  let saving = false;
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (saving) return;
-    const { fields, problem } = read();
-    if (problem) return say(problem);
-    saving = true;
-    if (await save(fields)) clear?.(form);
-    saving = false;
+// The decision, its regret, revisit date and watched trackers. onSave runs after each finished change.
+function decisionFields(value, offered, onSave = () => {}) {
+  let revisit = value.revisit;
+  const text = el('textarea', {
+    className: 'boxed', rows: 2, maxLength: TEXT_LIMIT, value: value.decision ?? '',
+    placeholder: 'What did you decide?', 'aria-label': 'Decision', onchange: () => onSave(),
+  });
+  const regret = textInput(TEXT_LIMIT, value.regret);
+  regret.onchange = () => onSave();
+  const dateRow = el('div', {});
+  const showDate = () => dateRow.replaceChildren(sheetRow('Revisit date', dateLabel(revisit, localDate()), () =>
+    dateSheet({ title: 'Revisit date', start: revisit }, (chosen) => {
+      if (!chosen) return;
+      revisit = chosen;
+      showDate();
+      dateRow.querySelector('button').focus();
+      onSave();
+    })));
+  showDate();
+  const watch = watchPicker(offered, value.trackers ?? [], () => onSave());
+  return {
+    nodes: [
+      text,
+      el('div', { className: 'card' }, el('h2', {}, 'The trade'), field("Regret I'm accepting", regret), dateRow),
+      el('div', { className: 'card' }, watch.element),
+    ],
+    read: () => ({ decision: text.value, regret: regret.value, revisit, trackers: watch.chosen() }),
   };
-  return form;
 }
 
-function decisionForm({ value, revisit, choices, adding, leading = [], clearAfterSave, ...actions }) {
-  const decision = textInput(TEXT_LIMIT, value?.decision);
-  const regret = textInput(TEXT_LIMIT, value?.regret);
-  const date = dateInput(revisit);
-  const watch = watchPicker(choices(value?.trackers ?? []), value?.trackers ?? []);
-  return submittingForm(
-    [...leading, field('Decision', decision), field("Regret I'm accepting", regret), field('Revisit date', date), watch.element],
-    {
-      ...actions,
-      read() {
-        const fields = { decision: decision.value, regret: regret.value, revisit: date.value, trackers: watch.chosen() };
-        return { fields, problem: decisionProblem(fields, adding ? localDate() : undefined) };
-      },
-      clear: clearAfterSave ? (form) => {
-        form.reset();
-        watch.limit();
-      } : undefined,
-    });
+async function context() {
+  const settings = await getSettings();
+  const habitData = await habitRecords();
+  const choices = (linked) => {
+    const habits = habitTrackers(habitList(habitData, settings, linked));
+    const offered = CHARTED
+      .flatMap((tracker) => (tracker.id === HABITS.id ? habits : [tracker]))
+      .filter((tracker) => linked.includes(tracker.id)
+        || (!tracker.away && isOn({ ...tracker, id: tracker.switchId ?? tracker.id }, settings)))
+      .map(({ id, label }) => ({ id, label }));
+    // A watched habit since removed stays ticked, so that editing does not drop it unasked.
+    const gone = linked.filter((id) => (id === FIRST_HABIT_ID || isHabitWatch(id))
+      && !offered.some((choice) => choice.id === id));
+    return [...offered, ...gone.map((id) => ({ id, label: REMOVED_HABIT }))];
+  };
+  const nameOf = (id) => {
+    if (id === FIRST_HABIT_ID || isHabitWatch(id)) return habitName(habitData, settings, id);
+    return CHARTED.find((candidate) => candidate.id === id)?.label ?? id;
+  };
+  return { choices, nameOf };
 }
 
-function answerForm(record, choice, { cancel, choices, refresh }) {
-  const seen = answersOf(record).length;
-  const note = textInput(ANSWER_NOTE_LIMIT);
-  const noteField = field('Note (optional)', note);
-  const answer = (plan) => act(() => changeLinked(record.id, plan), refresh);
-
-  if (choice === 'change') {
-    const newId = crypto.randomUUID();
-    return decisionForm({
-      value: record.value, revisit: defaultRevisit(localDate()), choices, adding: true, leading: [noteField],
-      submitLabel: 'Save change', cancel,
-      save: (fields) => answer((current) =>
-        planChange(current, { note: note.value.trim(), fields, newId }, seen, localDate())),
-    });
-  }
-  const next = choice === 'keep' && dateInput(defaultRevisit(localDate()));
-  return submittingForm([noteField, ...(next ? [field('Next revisit date', next)] : [])], {
-    submitLabel: choice === 'keep' ? 'Save keep' : 'Save drop',
-    cancel,
-    read: () => ({ fields: next?.value, problem: next ? revisitProblem(next.value, localDate()) : undefined }),
-    save: (revisit) => answer((current) =>
-      planAnswer(current, { choice, note: note.value.trim(), revisit }, seen, localDate())),
+function addSheet(offered, refresh) {
+  const fields = decisionFields({ revisit: defaultRevisit(localDate()) }, offered);
+  const dialog = openSheet({
+    title: 'New decision',
+    content: fields.nodes,
+    actions: [mainButton('Add', async () => {
+      const read = fields.read();
+      const problem = decisionProblem(read, localDate());
+      if (problem) return say(problem);
+      dialog.close();
+      await saveChange(async () => {
+        await putEntry({ id: crypto.randomUUID(), trackerId: DECISION.id, date: localDate(), value: decisionValue(read) });
+      }, refresh);
+    }), button('Close', () => dialog.close())],
   });
 }
 
-export function resultNodes({ lines, rows }) {
-  if (lines) return lines.map((text) => el('p', {}, text));
-  const headings = ['', 'Before', 'After'].map((text) => el(text ? 'th' : 'td', {}, text));
-  return [el('table', {}, el('tr', {}, ...headings),
-    ...rows.map(([option, ...counts]) => el('tr', {}, ...[option, ...counts].map((text) => el('td', {}, text)))))];
-}
+const lastAnswer = (record) => answersOf(record).at(-1);
+const answeredText = ({ on, choice }) => `${CHOICES[choice][0].toUpperCase()}${CHOICES[choice].slice(1)} ${fullDate(on)}`;
 
-function beforeAndAfter(record, nameOf) {
-  const body = el('div', {});
-  const details = el('details', { className: 'comparison' }, el('summary', {}, 'Before and after'), body);
-  details.ontoggle = () => {
-    if (!details.open) return;
-    enqueue(async () => {
-      const records = [...await entriesWithTotals(trackersToRead(record)), ...await removedFirstHabit()];
-      const { periodText, results, also } = comparisonOf(record, records, localDate());
-      body.replaceChildren(
-        el('p', {}, periodText),
-        ...results.flatMap((result) => [el('h3', {}, nameOf(result.id)), ...resultNodes(result)]),
-        ...(also ? [el('p', {}, also)] : []),
-        el('p', { className: 'detail' }, CAVEAT));
-    }, LOAD_FAILED);
-  };
-  return details;
-}
+const rowsOf = (records, detailOf) => entryRows(records.map((record) => ({
+  key: record.id,
+  name: record.value.decision,
+  detail: detailOf(record),
+  onOpen: () => { location.hash = decisionHash(record.id); },
+  onward: true,
+})));
 
-function decisionRow(record, lines, context) {
-  const { id, value } = record;
-  const { refresh, choices, nameOf } = context;
-  const open = isOpenDecision(record);
-  const row = el('li', {});
-  const panel = el('div', {});
-  const past = el('ul', { className: 'answers' }, ...answersOf(record).map(({ on, choice, note }) =>
-    el('li', {}, `${fullDate(on)}: ${CHOICES[choice]}.${note ? ` ${note}` : ''}`)));
-
-  const named = (text, onclick, properties) =>
-    button(text, onclick, { 'aria-label': `${text}: ${value.decision}`, ...properties });
-  const swap = (content) => {
-    panel.replaceChildren(content);
-    content.querySelector('input, button').focus();
-  };
-
-  const showActions = (focused) => {
-    const revisit = open && named('Revisit', showChoices);
-    const edit = canEdit(record) && named('Edit', showEdit);
-    const remove = twoStep({
-      action: `remove decision ${id}`, trigger: 'Remove', confirm: 'Remove', className: 'remove',
-      'aria-label': `Remove: ${value.decision}`, question: 'Remove this decision and its answers?',
-      run: () => act(() => changeLinked(id, planRemove), refresh),
-    });
-    panel.replaceChildren(el('div', { className: 'actions' }, ...[revisit, edit, remove].filter(Boolean)));
-    ({ revisit, edit })[focused]?.focus();
-  };
-
-  function showChoices() {
-    const choose = (choice) => () => swap(answerForm(record, choice, { ...context, cancel: () => showActions('revisit') }));
-    swap(el('div', { className: 'actions' },
-      named('Keep', choose('keep')), named('Change', choose('change')), named('Drop', choose('drop')),
-      button('Cancel', () => showActions('revisit'))));
-  }
-
-  function showEdit() {
-    swap(decisionForm({
-      value, revisit: value.revisit, choices, submitLabel: 'Save', cancel: () => showActions('edit'),
-      save: (fields) => act(() => changeLinked(id, (current) => planEdit(current, fields)), refresh),
-    }));
-  }
-
-  row.append(...lines.map((text, index) => el('span', { className: index ? 'detail' : 'item-name' }, text)), past, ...(value.trackers?.length ? [beforeAndAfter(record, nameOf)] : []), panel);
-  showActions();
-  return row;
-}
+const headed = (title, records, detailOf) => el('section', {},
+  el('div', { className: 'headed' }, el('h2', {}, title), el('span', { className: 'count' }, String(records.length))),
+  rowsOf(records, detailOf));
 
 export function showDecisionsPage() {
   return enqueue(async () => {
     const host = byId('decisions-content');
-    host.replaceChildren();
-    const settings = await getSettings();
-    const habitData = await habitRecords();
-    const choices = (linked) => {
-      const habits = habitTrackers(habitList(habitData, settings, linked));
-      const offered = CHARTED
-        .flatMap((tracker) => (tracker.id === HABITS.id ? habits : [tracker]))
-        .filter((tracker) => linked.includes(tracker.id)
-          || (!tracker.away && isOn({ ...tracker, id: tracker.switchId ?? tracker.id }, settings)))
-        .map(({ id, label }) => ({ id, label }));
-      // A watched habit since removed stays ticked, so that editing does not drop it unasked.
-      const gone = linked.filter((id) => (id === FIRST_HABIT_ID || isHabitWatch(id))
-        && !offered.some((choice) => choice.id === id));
-      return [...offered, ...gone.map((id) => ({ id, label: REMOVED_HABIT }))];
-    };
-    const nameOf = (id) => {
-      if (id === FIRST_HABIT_ID || isHabitWatch(id)) return habitName(habitData, settings, id);
-      return CHARTED.find((candidate) => candidate.id === id)?.label ?? id;
-    };
-    const heading = byId('decisions').querySelector('h1');
-    const groups = [['Open', openDecisions], ['Closed', closedDecisions]].map(([title, pick]) => {
-      const list = el('ul', { className: 'due-items' });
-      return { pick, list, element: el('section', { hidden: true }, el('h2', {}, title), list) };
-    });
-
-    const refresh = async () => {
-      const records = await entriesOfTrackers([DECISION.id]);
-      const byRecordId = new Map(records.map((record) => [record.id, record]));
-      for (const { pick, list, element } of groups) {
-        const items = pick(records).map((record) => {
-          const { decision, regret, revisit, trackers, previousId } = record.value;
-          const previous = byRecordId.get(previousId);
-          const lines = [
-            decision,
-            `Regret: ${regret}`,
-            `Made ${fullDate(record.date)}`,
-            isOpenDecision(record) && `Revisit ${fullDate(revisit)}`,
-            trackers?.length && `Watching: ${trackers.map(nameOf).join(', ')}`,
-            previous && `Changed from: ${previous.value.decision}`,
-          ].filter(Boolean);
-          return {
-            key: record.id,
-            signature: JSON.stringify([record.editedAt, lines]),
-            build: () => decisionRow(record, lines, { refresh, choices, nameOf }),
-          };
-        });
-        reconcile(list, items, heading);
-        element.hidden = !items.length;
-      }
-    };
-
-    const add = decisionForm({
-      revisit: defaultRevisit(localDate()), choices, adding: true, clearAfterSave: true, submitLabel: 'Add',
-      save: (fields) => act(() => putEntry({
-        id: crypto.randomUUID(), trackerId: DECISION.id, date: localDate(), value: decisionValue(fields),
-      }), refresh),
-    });
-    await refresh();
-    host.append(el('details', {}, el('summary', {}, 'Add a decision'), add), ...groups.map(({ element }) => element));
+    const page = byId('decisions');
+    page.querySelector('h1').textContent = 'Decisions';
+    page.querySelector('.back').setAttribute('href', '#/');
+    byId('decisions-actions').replaceChildren();
+    const { choices } = await context();
+    setPageAdd('Add a decision', () => addSheet(choices([]), redrawPage));
+    const records = await load();
+    const today = localDate();
+    const due = dueForRevisit(records, today);
+    const open = openDecisions(records).filter((record) => !due.includes(record));
+    const closed = closedDecisions(records);
+    host.replaceChildren(...[
+      due.length > 0 && headed('To revisit', due, ({ value }) => `Regret: ${value.regret}`),
+      open.length > 0 && headed('Open', open, ({ value }) => `Revisit ${fullDate(value.revisit)}`),
+      closed.length > 0 && foldRow('Closed', rowsOf(closed, (record) => answeredText(lastAnswer(record)))),
+      !records.length && note('No decisions yet.'),
+    ].filter(Boolean));
   }, LOAD_FAILED);
 }
+
+function beforeAndAfter(record, nameOf) {
+  const body = el('div', {});
+  const fold = foldRow('Before and after', body);
+  fold.ontoggle = () => {
+    if (!fold.open) return;
+    enqueue(async () => {
+      const records = [...await entriesWithTotals(trackersToRead(record)), ...await removedFirstHabit()];
+      const { periodText, results, also } = comparisonOf(record, records, localDate());
+      body.replaceChildren(
+        small(periodText),
+        ...results.map((result) => resultCard(nameOf(result.id), result)),
+        ...(also ? [el('p', {}, also)] : []),
+        small(CAVEAT));
+    }, LOAD_FAILED);
+  };
+  return fold;
+}
+
+function answerCard(record, due) {
+  const seen = answersOf(record).length;
+  const remark = textInput(ANSWER_NOTE_LIMIT);
+  const today = localDate();
+  const answer = (message, plan) => saveWithUndo(message,
+    async () => { await changeLinked(record.id, plan); }, load, redrawPage);
+  const answered = (choice) => () => {
+    const revisit = choice === 'keep' ? defaultRevisit(today) : undefined;
+    const message = choice === 'keep' ? `Kept. Back ${fullDate(revisit)}.` : 'Dropped.';
+    answer(message, (current) => planAnswer(current, { choice, note: remark.value.trim(), revisit }, seen, today));
+  };
+  const change = async () => {
+    const newId = crypto.randomUUID();
+    const { decision, regret, trackers = [] } = record.value;
+    const fields = { decision, regret, trackers, revisit: defaultRevisit(today) };
+    const saved = await answer('Changed. Edit the new decision here.',
+      (current) => planChange(current, { note: remark.value.trim(), fields, newId }, seen, today));
+    if (saved) location.hash = decisionHash(newId);
+  };
+  return el('div', { className: 'card' },
+    el('h2', {}, due ? 'Time to revisit' : 'Still right?'),
+    field('Note (optional)', remark),
+    actions(button('Keep', answered('keep')), button('Change', change), button('Drop', answered('drop'))));
+}
+
+function onePage(record, records, { choices, nameOf }) {
+  const { id, value } = record;
+  const today = localDate();
+  const due = dueForRevisit(records, today).some((own) => own.id === id);
+  const previous = records.find((own) => own.id === value.previousId);
+  const answer = isOpenDecision(record) && record.date < today && answerCard(record, due);
+  let main;
+  if (canEdit(record)) {
+    const fields = decisionFields(value, choices(value.trackers ?? []), () => {
+      const read = fields.read();
+      const problem = decisionProblem(read);
+      if (problem) return say(problem);
+      saveChange(async () => { await changeLinked(id, (current) => planEdit(current, read)); }, async () => {});
+    });
+    main = fields.nodes;
+  } else {
+    main = [
+      el('h2', { className: 'decision-text' }, value.decision),
+      facts([
+        ['Regret', value.regret],
+        ...(isOpenDecision(record) ? [['Revisit', fullDate(value.revisit)]] : []),
+        ...(value.trackers?.length ? [['Watching', value.trackers.map(nameOf).join(', ')]] : []),
+      ]),
+    ];
+  }
+  const [decision, ...rest] = main;
+  return [
+    decision,
+    ...(due && answer ? [answer] : []),
+    ...rest,
+    small(`Made ${fullDate(record.date)}`),
+    ...(previous ? [rowsOf([previous], () => 'Changed from this')] : []),
+    ...(answersOf(record).length ? [section('Past answers', facts(answersOf(record).map((given) =>
+      [answeredText(given), '', given.note])))] : []),
+    ...(value.trackers?.length ? [beforeAndAfter(record, nameOf)] : []),
+    ...(!due && answer ? [answer] : []),
+  ];
+}
+
+function showDecision(hash) {
+  return enqueue(async () => {
+    const host = byId('decisions-content');
+    const page = byId('decisions');
+    page.querySelector('h1').textContent = 'Decision';
+    page.querySelector('.back').setAttribute('href', DECISIONS_HASH);
+    const records = await load();
+    const record = records.find((own) => decisionHash(own.id) === hash);
+    if (!record) return replaceHash(DECISIONS_HASH);
+    byId('decisions-actions').replaceChildren(moreButton('this decision', () => [[{
+      name: 'Remove',
+      symbol: 'trash',
+      isDanger: true,
+      run: () => saveWithUndo('Removed.', async () => { await changeLinked(record.id, planRemove); }, load, redrawPage),
+    }]]));
+    host.replaceChildren(...onePage(record, records, await context()));
+  }, LOAD_FAILED);
+}
+
+export const decisionPageFor = (hash) => (hash.startsWith(`${DECISIONS_HASH}/`)
+  ? { id: 'decisions', show: () => showDecision(hash) }
+  : undefined);

@@ -1,9 +1,12 @@
-import { DAY_TAG, localDate, formatNumber } from './trackers.js';
-import { dayAndMonth, shortMonthAndYear } from './due.js';
+import { DAY_TAG, localDate, shiftDay, formatNumber } from './trackers.js';
+import { dayAndMonth, shortMonthAndYear, daysUntil } from './due.js';
 import { CHARTED, RANGES, MONTHS_SHOWN, chartFor } from './charts.js';
 import { DECISION } from './decisions.js';
 import { withWeightUnit, nameWithUnit } from './units.js';
 import { byId, el, button, enqueue, isOn } from './ui.js';
+import { readingsOf } from './facts.js';
+import { usualBefore, averageRuns } from './daily.js';
+import { icon } from './trackerparts.js';
 import { getSettings } from './store.js';
 import { withHabits } from './habits.js';
 import { entriesWithHabits } from './habitactions.js';
@@ -20,6 +23,7 @@ const LONGEST_ROW_LABEL = 16;
 const DATE_LABEL_SPACING = 90;
 const MOST_DATE_LABELS = 4;
 const WIDEST_BAR = 24;
+const USUAL_BAND = new Set(['sleep', 'weight']);
 
 let range = RANGES[0];
 
@@ -91,14 +95,19 @@ function barMarks(chart, frame) {
 function lineMarks(chart, frame) {
   const { y, rules } = scaled(chart, frame);
   const { x, left, width } = frame;
-  const normal = chart.normal === null ? [] : [line('normal', left, y(chart.normal), width - RIGHT, y(chart.normal))];
+  const band = chart.usual ? [svg('rect', {
+    class: 'band', x: left, width: width - RIGHT - left, y: y(chart.usual.high), height: y(chart.usual.low) - y(chart.usual.high),
+  })] : [];
+  const normal = chart.normal === null || chart.usual ? [] : [line('normal', left, y(chart.normal), width - RIGHT, y(chart.normal))];
   const joins = chart.runs.filter((run) => run.length > 1).map((run) =>
     svg('polyline', { class: 'join', points: run.map(({ slot, value }) => `${x(slot)},${y(value)}`).join(' ') }));
   const radius = Math.max(2.5, Math.min(4, frame.slotWidth / 2 + 1));
   const averages = (chart.average ?? []).map((run) =>
     svg('polyline', { class: 'average', points: run.map(({ slot, value }) => `${x(slot)},${y(value)}`).join(' ') }));
-  const dots = chart.points.map(({ slot, value }) => svg('circle', { class: 'dot', cx: x(slot), cy: y(value), r: radius }));
-  return [...rules, ...normal, ...joins, ...averages, ...dots];
+  const isOutside = (value) => chart.usual && (value < chart.usual.low || value > chart.usual.high);
+  const dots = chart.points.map(({ slot, value }) =>
+    svg('circle', { class: isOutside(value) ? 'dot ring' : 'dot', cx: x(slot), cy: y(value), r: radius }));
+  return [...rules, ...band, ...normal, ...joins, ...averages, ...dots];
 }
 
 const MARKS = { grid: gridMarks, bars: barMarks, line: lineMarks };
@@ -131,6 +140,16 @@ const observer = new ResizeObserver((observed) => {
 
 const SHAPE_NAMES = { grid: 'marks by day', bars: 'daily totals as bars', line: 'dots' };
 
+// Dots over the usual range, with the 7-day average as the only line.
+function showAsUsual(chart, readings, today) {
+  const from = shiftDay(today, 1 - chart.axis.length);
+  chart.usual = usualBefore(readings, shiftDay(today, 1));
+  chart.average = averageRuns(readings, from, today)
+    .map((run) => run.map(({ date, value }) => ({ slot: daysUntil(date, from), value })));
+  chart.averageText = chart.average.length ? 'Line: 7-day average.' : null;
+  chart.runs = [];
+}
+
 export const forgetFigures = () => observer.disconnect();
 
 export function figure(name, chart, { titled = true } = {}) {
@@ -142,7 +161,7 @@ export function figure(name, chart, { titled = true } = {}) {
 
   const notes = [
     chart.monthly && `Last ${MONTHS_SHOWN} months.`,
-    chart.normalText,
+    chart.usual ? 'Shaded: your usual.' : chart.normalText,
     chart.averageText,
     ...chart.markers.map(({ date, text }) => `Line on ${dayAndMonth(date)}: ${text}`),
   ].filter(Boolean);
@@ -153,7 +172,8 @@ export function figure(name, chart, { titled = true } = {}) {
     ...(titled ? [el('h2', {}, name)] : []),
     plot,
     el('figcaption', {}, ...notes.map((note) => el('p', { className: 'hint' }, note))),
-    ...(table ? [el('details', {}, el('summary', { 'aria-label': `Readings: ${name}` }, 'Readings'), table)] : []));
+    ...(table ? [el('details', { className: 'row-fold' },
+      el('summary', { 'aria-label': `Readings: ${name}` }, el('span', {}, 'Readings'), icon('down')), table)] : []));
 }
 
 export function rangePicker(show) {
@@ -164,7 +184,7 @@ export function rangePicker(show) {
   };
   const buttons = RANGES.map((days) => button(`${days} days`, () => pick(days), { value: String(days) }));
   return {
-    element: el('div', { className: 'range', role: 'group', 'aria-label': 'Range' }, ...buttons),
+    element: el('div', { className: 'switch', role: 'group', 'aria-label': 'Range' }, ...buttons),
     show: () => pick(range),
   };
 }
@@ -188,6 +208,9 @@ export function showChartsPage() {
         const chart = chartFor(tracker, records, decisions, today, days);
         const { unit } = withWeightUnit(tracker, records);
         const name = tracker.label;
+        if (chart && USUAL_BAND.has(tracker.id)) {
+          showAsUsual(chart, readingsOf(records, tracker.id, today), today);
+        }
         return chart ? [figure(tracker.id === 'weight' ? nameWithUnit(name, unit) : name, chart)] : [];
       });
       figures.replaceChildren(...(drawn.length
