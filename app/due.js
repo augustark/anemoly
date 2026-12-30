@@ -42,8 +42,22 @@ export const isClose = (days, lead) => days <= lead;
 
 export const isOpen = (record) => Boolean(record && !record.deleted && !record.value.doneOn);
 
-export function dueValue({ name, repeat, amount, people, note }, date, previous) {
+export const TIMED_REMINDERS = {
+  '0m': 'At the start', '10m': '10 minutes before', '30m': '30 minutes before', '1h': '1 hour before', '24h': '1 day before',
+};
+// Things with no time of day are reminded at 9:00 AM.
+export const ALL_DAY_REMINDERS = { '0d': 'That day, 9:00 AM', '1d': 'Day before, 9:00 AM', '1w': 'Week before, 9:00 AM' };
+export const reminderChoices = (time) => (time ? TIMED_REMINDERS : ALL_DAY_REMINDERS);
+export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function dueValue(fields, date, previous) {
+  const { name, repeat, amount, people, note } = fields;
+  // A form without these fields, as on a tracker page, keeps what the record has.
+  const { time, reminder, cost } = { ...previous?.value, ...fields };
   const value = { name };
+  if (time) value.time = time;
+  if (reminder && Object.hasOwn(reminderChoices(time), reminder)) value.reminder = reminder;
+  if (cost != null) value.cost = cost;
   if (repeat) value.repeat = repeat;
   if (REPEATS[repeat]?.months) value.repeatDay = (previous?.date === date && previous.value.repeatDay) || dayOfMonth(date);
   if (amount != null) value.amount = amount;
@@ -97,7 +111,11 @@ export function planDone(record, tracker, today, nextId, { paid, skipped, note, 
   const spent = spend ? planCost(record.id, tracker, today, cost, spend, entry) : [];
   if (!repeat) return [{ ...record, value: done }, ...spent];
   const { date, repeatDay } = nextOccurrence(record, tracker, today);
-  const value = { name, repeat, ...(repeatDay && { repeatDay }), ...(amount != null && { amount }) };
+  const { time, reminder } = record.value;
+  const value = {
+    name, repeat, ...(repeatDay && { repeatDay }), ...(amount != null && { amount }),
+    ...(time && { time }), ...(reminder && { reminder }),
+  };
   return [
     { ...record, value: { ...done, nextId } },
     { id: nextId, trackerId: record.trackerId, date, value },
@@ -111,7 +129,8 @@ export const canUndo = (record, next, today) =>
 export function planUndo(record, next, today, entry) {
   if (!canUndo(record, next, today)) return [];
   const { doneOn, nextId, paid, skipped, cost, ...value } = record.value;
-  const writes = [{ ...record, value }];
+  // Without a Spending record the cost may be the one planned while the item was open.
+  const writes = [{ ...record, value: { ...value, ...(cost != null && !entry && { cost }) } }];
   if (next && !next.deleted && next.trackerId === record.trackerId) writes.push({ ...next, value: null, deleted: true });
   if (entry && !entry.deleted) writes.push({ ...entry, value: null, deleted: true });
   return writes;

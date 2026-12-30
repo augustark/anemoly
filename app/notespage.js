@@ -54,7 +54,7 @@ const nothing = (text) => el('p', { className: 'empty' }, text);
 const byDay = (entries, rowOf) => [...Map.groupBy(entries, ({ date }) => date)]
   .flatMap(([date, ofDay]) => [el('h2', {}, dayLabel(date, localDate())), rowList(ofDay.map(rowOf))]);
 
-function switchOf(label, names, chosen, choose) {
+export function switchOf(label, names, chosen, choose) {
   const node = el('div', { className: 'switch', role: 'group', 'aria-label': label });
   node.append(...Object.entries(names).map(([value, name]) => {
     const option = button(name, () => {
@@ -66,7 +66,7 @@ function switchOf(label, names, chosen, choose) {
   return node;
 }
 
-function filterSheet(body, clear) {
+export function filterSheet(body, clear) {
   const dialog = openSheet({ title: 'Filter', content: body, actions: [button('Done', () => dialog.close(), { className: 'main' })] });
   const title = dialog.querySelector('h2');
   const head = el('div', { className: 'sheet-head' });
@@ -77,7 +77,7 @@ function filterSheet(body, clear) {
   }));
 }
 
-const filterButton = (isFiltered, onclick) => iconButton('filter', 'Filter', onclick,
+export const filterButton = (isFiltered, onclick) => iconButton('filter', 'Filter', onclick,
   { className: `icon-button${isFiltered ? ' active' : ''}`, 'aria-haspopup': 'dialog' });
 
 const filteredLine = (text, clear) => el('div', { className: 'filtered' },

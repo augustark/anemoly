@@ -231,3 +231,15 @@ test('paid and skipped survive a backup, and bad combinations are refused', () =
   ];
   for (const extra of bad) assert.deepEqual(parse({ name: 'x', ...extra }), { error: DAMAGED }, JSON.stringify(extra));
 });
+
+test('time and reminder follow a repeat, planned cost does not and survives Undo', () => {
+  const tracker_ = tracker('checkups');
+  const item = record('checkups', TODAY, { name: 'x', repeat: 'month', time: '09:00', reminder: '1h', cost: 40 });
+  const backup = parseBackup(JSON.stringify(buildBackup({ entries: [item], settings: [] })));
+  assert.deepEqual(backup.entries, [item]);
+  const [done, next] = planDone(item, tracker_, TODAY, 'n');
+  assert.equal(next.value.time, '09:00');
+  assert.equal(next.value.reminder, '1h');
+  assert.equal(next.value.cost, undefined);
+  assert.equal(planUndo(done, next, TODAY)[0].value.cost, 40);
+});

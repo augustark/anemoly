@@ -1,5 +1,5 @@
 import { TRACKERS, DAY_TAG, DAY_DETAILS, AMOUNT_RULES, numberError, localDate, shiftDay } from './trackers.js';
-import { REPEATS, DUE_NAME_LIMIT, DUE_NOTE_LIMIT, daysUntil, fullDate } from './due.js';
+import { REPEATS, TIME, reminderChoices, DUE_NAME_LIMIT, DUE_NOTE_LIMIT, daysUntil, fullDate } from './due.js';
 import { DECISION, TEXT_LIMIT, ANSWER_NOTE_LIMIT, WATCH_LIMIT, CHOICES } from './decisions.js';
 import {
   EXERCISE, WORKOUT, PLAN, PROGRAM, PROGRAM_NAME_LIMIT, PROGRAM_PLAN_LIMIT, PROGRAM_WEEKS_RULES, KINDS, EXERCISE_NAME_LIMIT, PLAN_NAME_LIMIT, PLAN_EXERCISE_LIMIT, PLAN_SETS_RULES,
@@ -515,18 +515,21 @@ const valueReaders = {
   },
   event(value, tracker, { date }) {
     ensure(isObject(value));
-    const { name, endDate, time, repeat, until, people } = value;
+    const { name, endDate, time, endTime, repeat, until, people, place, note, reminder, skipped } = value;
     ensure(isText(name) && name === name.trim());
     ensure([endDate, until].every((day) => day === undefined || isDay(day)));
-    ensure([time, repeat].every((text) => text === undefined || typeof text === 'string'));
-    const known = Object.entries({ name, endDate, time, repeat, until }).filter(([, field]) => field !== undefined);
+    ensure([time, endTime, repeat, reminder].every((text) => text === undefined || typeof text === 'string'));
+    ensure([place, note].every((text) => text === undefined || (isText(text) && text === text.trim())));
+    ensure(skipped === undefined || (Array.isArray(skipped) && skipped.every(isDay)));
+    const known = Object.entries({ name, endDate, time, endTime, repeat, until, place, note, reminder, skipped })
+      .filter(([, field]) => field !== undefined);
     const clean = Object.fromEntries(known);
     ensure(!eventProblem(clean, date));
     return { ...clean, ...(people !== undefined && { people: readPeople(people) }) };
   },
   due(value, tracker) {
     ensure(isObject(value));
-    const { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, people, note, cost } = value;
+    const { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, people, note, cost, time, reminder } = value;
     ensure(isText(name) && name.length <= DUE_NAME_LIMIT);
     ensure(repeat === undefined || Object.hasOwn(REPEATS, repeat));
     ensure(repeatDay === undefined || (Number.isInteger(repeatDay) && repeatDay >= 1 && repeatDay <= 31));
@@ -537,9 +540,11 @@ const valueReaders = {
     ensure(skipped === undefined || (skipped === true && doneOn !== undefined && paid === undefined));
     ensure(people === undefined || tracker.hasPeople);
     ensure(note === undefined || (tracker.hasNote && isTrimmed(note, DUE_NOTE_LIMIT)));
-    ensure(cost === undefined || (tracker.hasCost && doneOn !== undefined && isNumberFor(cost, AMOUNT_RULES)));
+    ensure(cost === undefined || (tracker.hasCost && isNumberFor(cost, AMOUNT_RULES)));
+    ensure(time === undefined || (typeof time === 'string' && TIME.test(time)));
+    ensure(reminder === undefined || Object.hasOwn(reminderChoices(time), reminder));
     const known = {
-      name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, note, cost,
+      name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, note, cost, time, reminder,
       people: people === undefined ? undefined : readPeople(people),
     };
     return Object.fromEntries(Object.entries(known).filter(([, field]) => field !== undefined));

@@ -85,10 +85,11 @@ test('note, cost and the spending entry survive a backup, and old backups are un
 
 test('note and cost are refused where they do not belong', () => {
   const bad = [
-    ['checkups', { cost: 5 }], ['checkups', { doneOn: TODAY, cost: 0 }], ['checkups', { doneOn: TODAY, cost: '5' }],
+    ['checkups', { doneOn: TODAY, cost: 0 }], ['checkups', { doneOn: TODAY, cost: '5' }],
     ['checkups', { note: '' }], ['checkups', { note: ' a' }], ['checkups', { note: 'x'.repeat(501) }],
     ['cleaning', { note: 'a' }], ['cleaning', { doneOn: TODAY, cost: 5 }], ['expirations', { note: 'a' }],
-    ['bills', { doneOn: TODAY, cost: 5 }],
+    ['bills', { doneOn: TODAY, cost: 5 }], ['bills', { cost: 5 }], ['cleaning', { cost: 5 }],
+    ['checkups', { time: '25:00' }], ['checkups', { reminder: '1d', time: '09:00' }], ['cleaning', { reminder: '10m' }],
   ];
   for (const [id, extra] of bad) {
     assert.deepEqual(parse([record(id, TODAY, { name: 'x', ...extra })]), { error: DAMAGED }, `${id} ${JSON.stringify(extra)}`);

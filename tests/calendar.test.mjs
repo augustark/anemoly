@@ -1,6 +1,8 @@
 import test from 'node:test';
+import { layoutLanes } from '../app/calendar.js';
+import { moveEvent } from '../app/events.js';
 import assert from 'node:assert/strict';
-import { calendarItems, calendarList, calendarOptions, hiddenKinds } from '../app/calendar.js';
+import { calendarItems, calendarList, calendarOptions, hiddenKinds, describeItem, usualTime } from '../app/calendar.js';
 import { STARTERS, planSavePlan, planSaveProgram, comingWorkouts } from '../app/workout.js';
 import { TRACKERS } from '../app/trackers.js';
 
@@ -175,4 +177,45 @@ test('unreadable or unknown calendar options fall back to the month view', () =>
   const usual = { view: 'month', sort: 'earliest', history: false };
   for (const saved of [null, '{', '5', '{"view":"x","sort":"toString","history":1}']) assert.deepEqual(calendarOptions(saved), usual);
   assert.deepEqual(calendarOptions('{"view":"list","sort":"tracker","history":true}'), { view: 'list', sort: 'tracker', history: true });
+});
+
+test('a range of days can cross two months', () => {
+  const records = [record('event', '2026-12-31', { name: 'Trip', endDate: '2027-01-02' }, 'e')];
+  const byDate = on(records, '2026-12-01', { from: '2026-12-28', to: '2027-01-03' });
+  assert.deepEqual(dates(byDate), ['2026-12-31', '2027-01-01', '2027-01-02']);
+  assert.deepEqual(describeItem(byDate.get('2027-01-01')[0]).end, '2027-01-02');
+});
+
+test('each item is described with its mark, name and detail', () => {
+  const records = [
+    record('event', TODAY, { name: 'Dinner', time: '18:00', endTime: '19:30', repeat: 'week' }, 'e'),
+    record('bills', TODAY, { name: 'Rent', amount: 750, repeat: 'month' }, 'b'),
+    record('cleaning', '2026-12-01', { name: 'Windows', doneOn: TODAY }, 'c'),
+  ];
+  const described = on(records, '2026-12-01').get(TODAY).map(describeItem)
+    .map(({ mark, name, detail }) => [mark, name, detail]);
+  assert.deepEqual(described.sort(), [
+    ['due', 'Rent, 750', 'Bill'],
+    ['due', 'Windows', 'Cleaning, done'],
+    ['event', 'Dinner', '6:00 PM to 7:30 PM, every week'],
+  ]);
+});
+
+test('the usual workout time is the middle of the recent start times', () => {
+  const at = (day, hour) => record('workout', `2026-12-0${day}`, { startedAt: new Date(2026, 11, day, hour).toISOString() }, `w${day}`);
+  assert.equal(usualTime([at(1, 7), at(2, 18), at(3, 17)]), '17:00');
+  assert.equal(usualTime([]), undefined);
+});
+
+test('overlapping blocks take separate lanes and a free lane is reused', () => {
+  const { placed, count } = layoutLanes([{ from: 600, long: 60 }, { from: 540, long: 90 }, { from: 660, long: 30 }]);
+  assert.equal(count, 2);
+  assert.deepEqual(placed.map(({ lane }) => lane), [0, 1, 0]);
+});
+
+test('moving an event shifts its dates and drops an end time it is not given', () => {
+  const record = { id: 'a', date: '2026-12-01', value: { name: 'Swim', time: '09:00', endTime: '10:00', repeat: 'week', until: '2026-12-29', skipped: ['2026-12-08'] } };
+  const moved = moveEvent(record, { days: 1, time: '11:00', endTime: '' });
+  assert.equal(moved.date, '2026-12-02');
+  assert.deepEqual(moved.value, { name: 'Swim', time: '11:00', repeat: 'week', until: '2026-12-30', skipped: ['2026-12-09'] });
 });

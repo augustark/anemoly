@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { eventValue, eventProblem, occurrences, eventDetail } from '../app/events.js';
+import { eventValue, eventProblem, occurrences, eventDetail, splitEvent } from '../app/events.js';
 import { clockText } from '../app/sleep.js';
 
 const event = (date, value) => ({ date, value: { name: 'E', ...value } });
@@ -59,4 +59,26 @@ test('the detail line', () => {
   const record = event('2026-12-28', { endDate: '2027-01-03', time: '14:30', repeat: 'month', until: '2027-03-03' });
   assert.equal(eventDetail(record, '2026-12-28', '2026-12-29'),
     `${clockText(870)}, 28 Dec 2026 to 3 Jan 2027, day 2 of 7, every month until 3 Mar 2027`);
+});
+
+test('end time, place, note, reminder and skipped dates are kept only where they mean something', () => {
+  const fields = { name: 'E', time: '23:00', endTime: '01:00', endDate: '2027-01-02', place: ' Hall ', reminder: '10m', repeat: 'week', skipped: ['2027-01-08'] };
+  const value = eventValue(fields, '2027-01-01');
+  assert.equal(value.place, 'Hall');
+  assert.equal(eventProblem(value, '2027-01-01'), undefined);
+  assert.deepEqual(starts({ date: '2027-01-01', value }, '2027-01-01', '2027-01-15'), ['2027-01-01', '2027-01-15']);
+  assert.equal(eventValue({ name: 'E', endTime: '01:00', skipped: ['2027-01-08'] }, '2027-01-01').endTime, undefined);
+  assert.equal(eventProblem({ name: 'E', time: '10:00', endTime: '09:00' }, '2027-01-01'), 'The end must be after the start.');
+  assert.equal(eventProblem({ name: 'E', reminder: '10m' }, '2027-01-01'), 'Choose a reminder.');
+});
+
+test('splitEvent changes one date or it and later ones', () => {
+  const weekly = { id: 'a', trackerId: 'event', date: '2026-12-01', value: { name: 'Class', repeat: 'week', until: '2026-12-29' } };
+  const [one, copy] = splitEvent(weekly, '2026-12-08', {}, 'b');
+  assert.deepEqual(one.value.skipped, ['2026-12-08']);
+  assert.deepEqual(copy, { id: 'b', trackerId: 'event', date: '2026-12-08', value: { name: 'Class' } });
+  const [old, rest] = splitEvent(weekly, '2026-12-15', { later: true }, 'c');
+  assert.equal(old.value.until, '2026-12-14');
+  assert.equal(rest.value.repeat, 'week');
+  assert.equal(splitEvent(weekly, '2026-12-01', { later: true })[0].deleted, true);
 });

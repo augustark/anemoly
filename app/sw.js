@@ -11,7 +11,7 @@ const FILES = [
   'workoutactions.js', 'planspage.js', 'trainingpage.js', 'rest.js', 'compare.js', 'sleep.js',
   'conditions.js', 'conditionspage.js', 'facts.js', 'trackerpage.js', 'programpage.js',
   'sleeppage.js', 'sleeptimer.js', 'feelings.js', 'feelingpanel.js', 'feelingspage.js',
-  'calendar.js', 'calendarpage.js', 'events.js', 'money.js', 'moneypage.js', 'categories.js', 'categorypanel.js', 'balances.js', 'balancepanel.js',
+  'calendar.js', 'calendarpage.js', 'calendardate.js', 'calendarday.js', 'events.js', 'money.js', 'moneypage.js', 'categories.js', 'categorypanel.js', 'balances.js', 'balancepanel.js',
   'people.js', 'peoplepicker.js', 'peoplepage.js', 'namespanel.js', 'units.js', 'unitspanel.js', 'weightpage.js',
   'measurements.js', 'measurementspage.js', 'readingsheet.js', 'timer.js', 'fasting.js', 'fasttimer.js', 'fastingpage.js',
   'interests.js', 'sessiontimer.js', 'interestpage.js', 'habits.js', 'habitactions.js', 'habitpage.js',

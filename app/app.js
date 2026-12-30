@@ -55,10 +55,9 @@ const settingsPage = (part, show) => ({
   },
 });
 
-// Swapped for the plain address at once, so reload and Back don't reopen the form and the link works again.
-function showAddDate() {
-  history.replaceState(history.state, '', CALENDAR_HASH);
-  return showCalendarPage({ adding: true });
+function calendarDatePageFor(hash) {
+  const [, id, date] = hash.match(/^#\/calendar\/date\/([^/]+)\/(\d{4}-\d{2}-\d{2})$/) ?? [];
+  return id && { id: 'calendar', show: () => showCalendarPage({ date: { id: decodeURIComponent(id), date } }) };
 }
 
 const pages = {
@@ -67,7 +66,7 @@ const pages = {
   [UNITS_HASH]: settingsPage('units', () => showUnitsSettings(byId('units'))),
   [APPEARANCE_HASH]: settingsPage('appearance', showAppearanceSettings),
   [CALENDAR_HASH]: { id: 'calendar', show: () => showCalendarPage() },
-  [ADD_DATE_HASH]: { id: 'calendar', show: showAddDate },
+  [ADD_DATE_HASH]: { id: 'calendar', show: () => showCalendarPage({ adding: true }) },
   [DECISIONS_HASH]: { id: 'decisions', show: showDecisionsPage },
   [PROJECTS_HASH]: { id: 'projects', show: showProjectsPage },
   [CHARTS_HASH]: { id: 'insights', show: showChartsPage },
@@ -87,7 +86,8 @@ function markBar(current) {
   }
 }
 
-const pageFor = (hash) => pages[hash] ?? notePageFor(hash) ?? photoPageFor(hash) ?? projectPageFor(hash) ?? trackerPageFor(hash);
+const pageFor = (hash) => pages[hash] ?? notePageFor(hash) ?? photoPageFor(hash) ?? projectPageFor(hash) ?? trackerPageFor(hash)
+  ?? calendarDatePageFor(hash);
 
 function route() {
   const page = pageFor(location.hash);
