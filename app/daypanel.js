@@ -5,8 +5,9 @@ import {
 import { el, field, say } from './ui.js';
 import { changeTrackers } from './store.js';
 
-export const saveDayDetails = (of, date, patch) => changeTrackers([DAY_DETAILS.id, readingSource(of)],
-  (records) => planDayDetails(records, date, of, patch).writes);
+export const saveDayDetails = async (of, date, patch) => {
+  await changeTrackers([DAY_DETAILS.id, readingSource(of)], (records) => planDayDetails(records, date, of, patch).writes);
+};
 
 // The minutes and note of one target on one day. Built once and kept, so typing survives other saves.
 export function detailFields({ of, name, noteLabel = 'Note' }, write) {

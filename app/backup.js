@@ -26,6 +26,7 @@ import { UNITS, WEIGHT_UNITS, LENGTH_UNITS } from './units.js';
 import { APPEARANCE, WEEK_STARTS, BAR_NAMES } from './appearance.js';
 import {
   HABIT, HABIT_DONE, HABIT_NAME_LIMIT, FIRST_HABIT_ID, isHabitId, isHabitWatch, habitDoneId,
+  HABIT_SKIP, habitSkipId, DAY_PARTS, SKIP_REASON_LIMIT,
 } from './habits.js';
 import {
   ROUTINE, ROUTINE_DAY, ROUTINE_NAME_LIMIT, ROUTINE_CUE_LIMIT, STEP_LIMIT, STEP_TEXT_LIMIT, STEP_KINDS, TYPED_KINDS, READINGS, STEP_TRACKERS, routineDayId,
@@ -55,7 +56,7 @@ const given = (fields) => Object.fromEntries(Object.entries(fields).filter(([, f
 
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, SLEEP_ALARM, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, TRANSFER, HOLDING, EVENT, PERSON, PEOPLE_DETAILS, UNITS, APPEARANCE, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, SLEEP_ALARM, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, TRANSFER, HOLDING, EVENT, PERSON, PEOPLE_DETAILS, UNITS, APPEARANCE, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, HABIT_SKIP, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 // Photos have a file of their own, so this one only says how many it leaves out.
 export const buildBackup = ({ entries, settings, photosLeftOut = 0 }, now = new Date()) =>
@@ -198,6 +199,8 @@ function readPeople(people) {
 }
 
 const isTrimmed = (value, limit) => isText(value) && value === value.trim() && value.length <= limit;
+
+const isDayList = (days) => areWeekdays(days) && days.every((day, index) => !index || day > days[index - 1]);
 
 function readUniqueById(items, read) {
   ensure(Array.isArray(items));
@@ -378,10 +381,19 @@ const valueReaders = {
   },
   habit(value, tracker, { id }) {
     ensure(isObject(value) && isHabitId(id));
-    const { name, away } = value;
+    const { name, away, part, days } = value;
     ensure(isText(name) && name === name.trim() && name.length <= HABIT_NAME_LIMIT);
     ensure(away === undefined || away === true);
-    return { name, ...(away && { away }) };
+    ensure(part === undefined || DAY_PARTS.includes(part));
+    ensure(days === undefined || isDayList(days));
+    return { name, ...(away && { away }), ...(part && { part }), ...(days && { days: [...days] }) };
+  },
+  habitSkip(value, tracker, { id, date }) {
+    ensure(isObject(value));
+    const { habit, why } = value;
+    ensure(isHabitId(habit) && id === habitSkipId(date, habit));
+    ensure(why === undefined || isTrimmed(why, SKIP_REASON_LIMIT));
+    return { habit, ...(why && { why }) };
   },
   habitDone(value, tracker, { id, date }) {
     ensure(isObject(value));
@@ -391,14 +403,15 @@ const valueReaders = {
   },
   routine(value, tracker, { id }) {
     ensure(isObject(value) && isHabitId(id));
-    const { name, cue, days, steps } = value;
+    const { name, cue, days, steps, part } = value;
     ensure(isTrimmed(name, ROUTINE_NAME_LIMIT));
+    ensure(part === undefined || DAY_PARTS.includes(part));
     ensure(cue === undefined || isTrimmed(cue, ROUTINE_CUE_LIMIT));
-    ensure(areWeekdays(days) && days.every((day, index) => !index || day > days[index - 1]));
+    ensure(isDayList(days));
     const clean = readUniqueById(steps, readStep);
     const targets = clean.map((step) => step.habit ?? step.tracker ?? step.reading).filter(Boolean);
     ensure(clean.length <= STEP_LIMIT && new Set(targets).size === targets.length);
-    return { name, ...(cue && { cue }), days: [...days], steps: clean };
+    return { name, ...(cue && { cue }), ...(part && { part }), days: [...days], steps: clean };
   },
   routineDay(value, tracker, { id, date }) {
     ensure(isObject(value));

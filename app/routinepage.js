@@ -1,6 +1,6 @@
 import { localDate, dayLabel } from './trackers.js';
 import { weekdaysText } from './workout.js';
-import { doneOn } from './habits.js';
+import { doneOn, skipsOn, DAY_PARTS, ANY_TIME, EVERY_DAY } from './habits.js';
 import { tapHabit } from './habitactions.js';
 import {
   ROUTINE, ROUTINE_SOURCES, ROUTINE_NAME_LIMIT, ROUTINE_CUE_LIMIT, STEP_TEXT_LIMIT, STEP_KINDS, TYPED_KINDS, READINGS, STEP_TRACKERS, routineList,
@@ -10,11 +10,14 @@ import {
 import { JOURNAL, JOURNAL_LIMIT, entryText } from './journal.js';
 import { passageOn } from './passages.js';
 import {
-  el, button, field, say, note, lineItem, reconcile, twoStep, replaceHash, isRepeatTap, nameForm, saveChange,
+  el, button, field, say, note, replaceHash, isRepeatTap, saveChange, saveWithUndo, setPageAdd, redrawPage,
 } from './ui.js';
+import { openMenu } from './menu.js';
+import { routineProgress } from './daily.js';
 import { changeTrackers, entriesOfTrackers, entriesOn } from './store.js';
 import { UNITS } from './units.js';
-import { orderedRows, dayPicker, textInput } from './planspage.js';
+import { dayPicker, textInput } from './planspage.js';
+import { daysText, choiceSwitch, moreButton } from './habitparts.js';
 
 const LIST_HASH = '#/tracker/habits/routines';
 const KIND_LABELS = { habit: 'Habit', tracker: 'Tracker', text: 'Text', question: 'Question', reading: 'Reading' };
@@ -52,66 +55,77 @@ const answerStep = (answer) => change(
   (records) => planStepAnswer(records, records, answer, localDate(), crypto.randomUUID()),
   [JOURNAL.id, ROUTINE.id]);
 
-export function routinesView(refresh) {
-  const heading = el('h2', { tabIndex: -1 }, 'Routines');
-  const list = el('ul', { className: 'due-items' });
-  const empty = note('No routines yet.');
-  const add = nameForm({
-    limit: ROUTINE_NAME_LIMIT,
-    buttons: [el('button', { type: 'submit', 'aria-label': 'Add routine' }, 'Add')],
-  }, async (name, form) => {
-    const id = crypto.randomUUID();
-    if (!await saveChange(() => saveRoutine({ name }, id), refresh)) return;
-    form.reset();
-    location.hash = editHash(id);
+export function progressText(routine, data, date) {
+  const steps = routine.steps.filter((step) => !describeStep(step, data.habits, data.settings).hidden);
+  const { done, total } = routineProgress(steps, {
+    date, habitsDone: doneOn(data.records, date), dayEntries: data.dayEntries, routineRecords: data.routineRecords,
+    journalRecords: data.journalRecords, routineId: routine.id,
   });
+  if (!total) return 'No steps';
+  if (!done) return 'Not started';
+  return done === total ? 'All done' : `${done} of ${total}`;
+}
+
+export function routineRows(routines, data, date) {
+  return el('ul', { className: 'entry-rows' }, ...routines.map((routine) => el('li', {},
+    el('div', { className: 'what' },
+      el('a', { className: 'open-row', href: runHash(routine.id) }, routine.name),
+      el('span', { className: 'detail' }, [routine.cue, daysText(routine.days)].filter(Boolean).join(', '))),
+    el('span', { className: 'muted small' }, progressText(routine, data, date)))));
+}
+
+export function routinesView() {
+  const element = el('div', {});
   return {
-    element: el('div', {}, heading, list, empty, el('details', {}, el('summary', {}, 'Add a routine'), add)),
-    show({ routineRecords }) {
-      const routines = routineList(routineRecords);
-      empty.hidden = routines.length > 0;
-      reconcile(list, routines.map(({ id, name, cue, days }) => ({
-        key: id,
-        signature: JSON.stringify([name, cue, days]),
-        build: () => lineItem(el('a', { href: runHash(id) }, name), cue, weekdaysText(days) || 'No days'),
-      })), heading);
+    element,
+    show(data) {
+      setPageAdd('Add a routine', () => { location.hash = editHash('new'); });
+      const routines = routineList(data.routineRecords);
+      element.replaceChildren(routines.length
+        ? routineRows(routines, data, localDate())
+        : note('No routines yet. The + button adds one.'));
     },
   };
 }
 
 export function runView(item, refresh) {
   const { id, date, invalid } = runAddress(item);
-  const day = el('p', {});
+  const day = el('p', { className: 'muted small' });
+  const bar = el('div', { className: 'step-bar', 'aria-hidden': 'true' });
   const element = el('div', {});
   const updates = [];
   let built = false;
 
-  function toggle({ id: stepId }, name, isDone, write, attributes) {
-    const node = button(name, () => {
+  const card = (name, control, ...below) => el('section', { className: 'card step' },
+    el('div', { className: 'line-head' }, el('h3', {}, name), ...(control ? [control] : [])), ...below);
+
+  function toggle({ id: stepId }, name, text, isDone, write) {
+    const node = button(text, () => {
       if (!isRepeatTap(`step ${stepId}`)) saveChange(write, refresh);
-    }, attributes);
+    }, { 'aria-label': `${text}: ${name}` });
     updates.push((data) => node.setAttribute('aria-pressed', String(isDone(data))));
-    return runStep(node);
+    return node;
   }
 
-  const runStep = (node, ...below) =>
-    el('div', { className: 'tracker habit-taps run-step' }, el('div', { className: 'options' }, node), ...below);
+  const tickButton = (routineId, step, name, text = 'Done') => toggle(step, name, text,
+    ({ routineRecords }) => textsDone(routineRecords, id, date).some((done) => done.id === step.id),
+    () => tapText(routineId, step.id, date));
 
   function writingStep(routineId, { id: stepId, question }) {
-    const box = el('textarea', { rows: 3, maxLength: JOURNAL_LIMIT });
+    const box = el('textarea', { rows: 3, maxLength: JOURNAL_LIMIT, 'aria-label': question });
     const written = el('p', { className: 'answer' });
-    const form = el('form', { className: 'due-form', noValidate: true, hidden: true },
-      field(question, box), el('div', { className: 'actions' }, el('button', { type: 'submit' }, 'Save')));
+    const form = el('form', { noValidate: true, hidden: true }, box,
+      el('div', { className: 'actions' }, el('button', { type: 'submit' }, 'Save')));
     const open = (shown) => {
       form.hidden = !shown;
       written.hidden = shown || !written.textContent;
       node.setAttribute('aria-expanded', String(shown));
     };
-    const node = button(question, () => {
+    const node = button('Write', () => {
       if (isRepeatTap(`step ${stepId}`)) return;
       open(form.hidden);
       if (!form.hidden) box.focus();
-    }, { 'aria-expanded': 'false' });
+    }, { 'aria-expanded': 'false', 'aria-label': `Write: ${question}` });
     let saving = false;
     form.onsubmit = async (event) => {
       event.preventDefault();
@@ -136,38 +150,39 @@ export function runView(item, refresh) {
       const untouched = box.value === box.defaultValue;
       box.defaultValue = saved;
       if (untouched) box.value = saved;
-      node.setAttribute('aria-pressed', String(Boolean(answer)));
+      node.textContent = answer ? 'Edit' : 'Write';
+      node.setAttribute('aria-label', `${node.textContent}: ${question}`);
       written.textContent = saved;
       written.hidden = !answer || !form.hidden;
     });
-    return runStep(node, written, form);
+    return card(question, node, written, form);
   }
 
-  const tickStep = (routineId, step, name, attributes) => toggle(step, name,
-    ({ routineRecords }) => textsDone(routineRecords, id, date).some((done) => done.id === step.id),
-    () => tapText(routineId, step.id, date), attributes);
-
-  function readingStep(routineId, step, name) {
-    const { text, source } = passageOn(date);
-    const row = tickStep(routineId, step, 'Read', { 'aria-label': `Read: ${name}` });
-    row.prepend(el('blockquote', {}, text), el('span', { className: 'detail' }, source));
-    return row;
-  }
-
-  function stepRow(routine, step, described, shared) {
-    if (step.reading !== undefined) return readingStep(routine.id, step, described.name);
-    if (step.question !== undefined) return writingStep(routine.id, step);
-    if (step.tracker !== undefined) return stepControl(described.tracker, date, shared);
-    if (step.habit !== undefined) {
-      return toggle(step, described.name, ({ records }) => doneOn(records, date).has(step.habit), () => tapHabit(step.habit, date));
+  function stepCard(routine, step, described, shared) {
+    if (step.reading !== undefined) {
+      const { text, source } = passageOn(date);
+      return card(described.name, tickButton(routine.id, step, described.name, 'Read'),
+        el('blockquote', {}, text), el('p', { className: 'small-note' }, source));
     }
-    return tickStep(routine.id, step, described.name);
+    if (step.question !== undefined) return writingStep(routine.id, step);
+    if (step.tracker !== undefined) return el('div', { className: 'step-tracker' }, stepControl(described.tracker, date, shared));
+    if (step.habit !== undefined) {
+      const reason = el('p', { className: 'small-note' });
+      updates.push(({ records }) => {
+        const why = skipsOn(records, date).get(step.habit);
+        reason.hidden = why === undefined;
+        reason.textContent = why ? `Not today: ${why}` : 'Not today';
+      });
+      return card(described.name, toggle(step, described.name, 'Done',
+        ({ records }) => doneOn(records, date).has(step.habit), () => tapHabit(step.habit, date)), reason);
+    }
+    return card(described.name, tickButton(routine.id, step, described.name));
   }
 
   function minimumToggle(rows) {
     const others = rows.filter(([step]) => !step.minimum);
     if (!others.length || others.length === rows.length) return [];
-    const node = button('Minimum', () => {
+    const node = button('Minimum only', () => {
       const only = node.getAttribute('aria-pressed') !== 'true';
       node.setAttribute('aria-pressed', String(only));
       for (const [, row] of others) row.hidden = only;
@@ -177,16 +192,13 @@ export function runView(item, refresh) {
 
   async function build(data, routine) {
     const shared = { entries: await entriesOn(date), unitRecords: await entriesOfTrackers([UNITS.id]) };
-    const steps = routine.steps
+    const rows = routine.steps
       .map((step) => [step, describeStep(step, data.habits, data.settings)])
-      .filter(([, described]) => !described.hidden);
-    const rows = steps.map(([step, described]) => [step, el('li', {}, stepRow(routine, step, described, shared))]);
+      .filter(([, described]) => !described.hidden)
+      .map(([step, described]) => [step, stepCard(routine, step, described, shared)]);
     element.replaceChildren(
-      el('h2', { className: 'person-name' }, routine.name),
-      ...(routine.cue ? [el('p', { className: 'detail' }, routine.cue)] : []),
-      day, ...minimumToggle(rows),
-      rows.length ? el('ul', {}, ...rows.map(([, row]) => row)) : note('No steps yet.'),
-      el('a', { className: 'workout-link routine-link', href: editHash(id), 'aria-label': `Edit ${routine.name}` }, 'Edit'));
+      day, bar, ...minimumToggle(rows),
+      ...(rows.length ? rows.map(([, row]) => row) : [note(`${routine.name} has no steps yet.`)]));
   }
 
   return {
@@ -195,133 +207,164 @@ export function runView(item, refresh) {
       const routine = routineList(data.routineRecords).find((candidate) => candidate.id === id);
       if (!routine) return replaceHash(LIST_HASH);
       if (invalid) return replaceHash(runHash(id));
-      // Built once, so a half-typed number survives the other steps' saves.
+      document.getElementById('tracker-title').textContent = routine.name;
+      // Built once, so a half-typed answer survives the other steps' saves.
       if (!built) {
         built = true;
         await build(data, routine);
+        element.prepend(el('div', { className: 'page-more' }, moreButton('this routine', () => [
+          [{ name: 'Edit', run: () => { location.hash = editHash(id); } }],
+          [{
+            name: 'Remove',
+            isDanger: true,
+            run: async () => {
+              const load = () => entriesOfTrackers(ROUTINE_SOURCES);
+              await saveWithUndo('Removed. Its past days stay.', () => removeRoutine(id), load, redrawPage);
+            },
+          }],
+        ])));
       }
-      day.textContent = dayLabel(date, localDate());
+      day.textContent = [routine.cue, dayLabel(date, localDate()), progressText(routine, { ...data, dayEntries: await entriesOn(date) }, date)]
+        .filter(Boolean).join(', ');
+      const steps = routine.steps.filter((step) => !describeStep(step, data.habits, data.settings).hidden);
+      const dayEntries = await entriesOn(date);
+      bar.replaceChildren(...steps.map((step) => el('i', {
+        className: routineProgress([step], {
+          date, habitsDone: doneOn(data.records, date), dayEntries, routineRecords: data.routineRecords,
+          journalRecords: data.journalRecords, routineId: id,
+        }).done ? 'yes' : '',
+      })));
       for (const update of updates) update(data);
     },
   };
 }
 
-function editForm(routine, habits, settings, save) {
-  const name = textInput({ maxLength: ROUTINE_NAME_LIMIT, value: routine.name });
-  const cue = textInput({ maxLength: ROUTINE_CUE_LIMIT, value: routine.cue ?? '', placeholder: 'After washing dishes' });
-  const days = dayPicker('Days (optional)');
-  days.show(routine.days);
-  const list = el('ul', { className: 'due-items' });
-  const kind = el('select', {}, ...STEP_KINDS.map((key) => el('option', { value: key }, KIND_LABELS[key])));
-  const choice = el('select', {});
-  const text = textInput({ maxLength: STEP_TEXT_LIMIT });
-  const choiceField = field(KIND_LABELS.habit, choice);
-  const textField = field(TYPED_FIELD_LABELS.text, text);
-  const ideas = el('datalist', { id: QUESTION_IDEAS_ID }, ...QUESTION_IDEAS.map((idea) => el('option', { value: idea })));
-  const steps = () => rows.all().map(({ step }) => step);
-
-  const offer = () => {
-    const writing = Object.hasOwn(TYPED_KINDS, kind.value);
-    textField.hidden = !writing;
-    choiceField.hidden = writing;
-    if (writing) {
-      textField.firstChild.data = TYPED_FIELD_LABELS[kind.value];
-      // input.list is read only as a property, so the attribute is set.
-      if (kind.value === 'question') text.setAttribute('list', QUESTION_IDEAS_ID);
-      else text.removeAttribute('list');
-      return;
-    }
-    const choices = {
-      habit: () => habits.filter(({ away }) => !away),
-      tracker: () => STEP_TRACKERS.filter(({ id }) => describeStep({ tracker: id }, habits, settings).hidden === undefined)
-        .map(({ id, label }) => ({ id, name: label })),
-      reading: () => Object.entries(READINGS).map(([id, name]) => ({ id, name })),
-    };
-    const offered = choices[kind.value]();
-    const taken = new Set(steps().map((step) => step[kind.value]));
-    const chosen = choice.value;
-    choiceField.firstChild.data = KIND_LABELS[kind.value];
-    choice.replaceChildren(el('option', { value: '' }, `Choose a ${kind.value}`),
-      ...offered.filter(({ id }) => !taken.has(id)).map((item) => el('option', { value: item.id }, item.name)));
-    choice.value = [...choice.options].some(({ value }) => value === chosen) ? chosen : '';
-  };
-  kind.onchange = offer;
-
-  const rows = orderedRows(list, kind, offer);
-  const minimumButton = (row, label) => {
-    const node = button('Minimum', () => {
-      const { minimum, ...step } = row.step;
-      row.step = minimum ? step : { ...step, minimum: true };
-      node.setAttribute('aria-pressed', String(!minimum));
-    }, { 'aria-label': `Minimum: ${label}`, 'aria-pressed': String(Boolean(row.step.minimum)) });
-    return node;
-  };
-  const append = (step) => {
-    const { name: label, hidden } = describeStep(step, habits, settings);
-    const row = { step, element: el('li', {}) };
-    row.element.append(el('span', { className: 'item-name' }, label),
-      ...(hidden && hidden !== label ? [el('span', { className: 'detail' }, hidden)] : []),
-      rows.actions(row, label));
-    row.element.lastChild.prepend(minimumButton(row, label));
-    rows.append(row);
-  };
-
-  const include = button('Add step', () => {
-    const value = Object.hasOwn(TYPED_KINDS, kind.value) ? text.value : choice.value;
-    const { steps: next, error } = addStep(steps(), { id: crypto.randomUUID(), [kind.value]: value });
-    if (error) return say(error);
-    say('');
-    append(next.at(-1));
-    text.value = '';
-    choice.value = '';
-    offer();
-  });
-  text.onkeydown = (event) => {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    include.click();
-  };
-
-  routine.steps.forEach(append);
-  offer();
-
-  const form = el('form', { className: 'due-form', noValidate: true },
-    field('Name', name), field('Cue (optional)', cue), days.element, list,
-    field('Add a step', kind), choiceField, textField, ideas, el('div', { className: 'actions' }, include),
-    el('div', { className: 'actions' }, el('button', { type: 'submit' }, 'Save')));
-  let saving = false;
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (saving || isRepeatTap('save routine')) return;
-    saving = true;
-    await save({ id: routine.id, name: name.value, cue: cue.value, days: days.read(), steps: steps() });
-    saving = false;
-  };
-  return form;
-}
-
-export function editView(id, refresh) {
+// Saves as it goes. A new routine is kept once it has a name.
+export function editView(item, refresh) {
   const element = el('div', {});
-  let built = false;
+  let draft;
+  let habits;
+  let settings;
 
-  async function save(routine) {
-    if (!await saveChange(() => saveRoutine(routine), refresh)) return;
-    if (history.state?.fromApp) history.back();
-    else replaceHash(runHash(id));
+  async function persist() {
+    if (!draft.name.trim()) return;
+    const newId = draft.id ?? crypto.randomUUID();
+    const { id, ...rest } = draft;
+    if (await saveChange(() => saveRoutine({ ...rest, ...(id && { id }) }, newId), refresh)) draft.id = newId;
+  }
+
+  function build() {
+    const name = textInput({ maxLength: ROUTINE_NAME_LIMIT, value: draft.name, placeholder: 'Name', 'aria-label': 'Name' });
+    const cue = textInput({ maxLength: ROUTINE_CUE_LIMIT, value: draft.cue, placeholder: 'After washing dishes' });
+    name.onchange = () => { draft.name = name.value; persist(); };
+    cue.onchange = () => { draft.cue = cue.value; persist(); };
+    const part = choiceSwitch('Time of day', DAY_PARTS, draft.part, (next) => { draft.part = next; persist(); });
+    const days = dayPicker('Days');
+    days.show(draft.days);
+    days.element.addEventListener('click', ({ target }) => {
+      if (!target.closest('button')) return;
+      draft.days = days.read();
+      persist();
+    });
+
+    const list = el('ul', { className: 'entry-rows' });
+    const kind = el('select', {}, ...STEP_KINDS.map((key) => el('option', { value: key }, KIND_LABELS[key])));
+    const choice = el('select', {});
+    const text = textInput({ maxLength: STEP_TEXT_LIMIT });
+    const choiceField = field(KIND_LABELS.habit, choice);
+    const textField = field(TYPED_FIELD_LABELS.text, text);
+    const ideas = el('datalist', { id: QUESTION_IDEAS_ID }, ...QUESTION_IDEAS.map((idea) => el('option', { value: idea })));
+
+    const offer = () => {
+      const writing = Object.hasOwn(TYPED_KINDS, kind.value);
+      textField.hidden = !writing;
+      choiceField.hidden = writing;
+      if (writing) {
+        textField.firstChild.data = TYPED_FIELD_LABELS[kind.value];
+        // input.list is read only as a property, so the attribute is set.
+        if (kind.value === 'question') text.setAttribute('list', QUESTION_IDEAS_ID);
+        else text.removeAttribute('list');
+        return;
+      }
+      const choices = {
+        habit: () => habits.filter(({ away }) => !away),
+        tracker: () => STEP_TRACKERS.filter(({ id }) => describeStep({ tracker: id }, habits, settings).hidden === undefined)
+          .map(({ id, label }) => ({ id, name: label })),
+        reading: () => Object.entries(READINGS).map(([id, label]) => ({ id, name: label })),
+      };
+      const taken = new Set(draft.steps.map((step) => step[kind.value]));
+      choiceField.firstChild.data = KIND_LABELS[kind.value];
+      choice.replaceChildren(el('option', { value: '' }, `Choose a ${kind.value}`),
+        ...choices[kind.value]().filter(({ id }) => !taken.has(id)).map((entry) => el('option', { value: entry.id }, entry.name)));
+    };
+    kind.onchange = offer;
+
+    const setSteps = (steps, focusIndex) => {
+      draft.steps = steps;
+      draw();
+      offer();
+      (list.querySelectorAll('.more')[Math.min(focusIndex, steps.length - 1)] ?? kind).focus();
+      persist();
+    };
+    const swapped = (from, to) => draft.steps.map((step, index, all) => (index === from ? all[to] : index === to ? all[from] : step));
+    function draw() {
+      list.replaceChildren(...draft.steps.map((step, index) => {
+        const described = describeStep(step, habits, settings);
+        const key = STEP_KINDS.find((candidate) => step[candidate] !== undefined);
+        const detail = [KIND_LABELS[key], step.minimum && 'Minimum', described.hidden !== described.name && described.hidden];
+        const { minimum, ...plain } = step;
+        return el('li', {},
+          el('div', { className: 'what' }, el('span', {}, described.name), el('span', { className: 'detail' }, detail.filter(Boolean).join(', '))),
+          moreButton(described.name, () => [
+            [
+              { name: minimum ? 'Not in Minimum' : 'In Minimum', run: () => setSteps(draft.steps.with(index, minimum ? plain : { ...plain, minimum: true }), index) },
+              ...(index ? [{ name: 'Move up', run: () => setSteps(swapped(index, index - 1), index - 1) }] : []),
+              ...(index < draft.steps.length - 1 ? [{ name: 'Move down', run: () => setSteps(swapped(index, index + 1), index + 1) }] : []),
+            ],
+            [{ name: 'Remove', isDanger: true, run: () => setSteps(draft.steps.toSpliced(index, 1), index) }],
+          ]));
+      }));
+      if (!draft.steps.length) list.replaceChildren(el('li', { className: 'muted' }, 'No steps yet.'));
+    }
+
+    const include = button('Add step', () => {
+      const value = Object.hasOwn(TYPED_KINDS, kind.value) ? text.value : choice.value;
+      const { steps, error } = addStep(draft.steps, { id: crypto.randomUUID(), [kind.value]: value });
+      if (error) return say(error);
+      say(draft.name.trim() ? '' : 'Name the routine to save it.');
+      draft.steps = steps;
+      text.value = '';
+      draw();
+      offer();
+      persist();
+    });
+    text.onkeydown = (event) => {
+      if (event.key === 'Enter') include.click();
+    };
+
+    draw();
+    offer();
+    element.replaceChildren(
+      el('div', { className: 'card' }, field('Name', name), field('Cue (optional)', cue)),
+      el('div', { className: 'card' }, el('h2', {}, 'Time of day'), part),
+      el('div', { className: 'card' }, days.element),
+      el('div', { className: 'card' }, el('h2', {}, 'Steps'), list),
+      el('div', { className: 'card' }, el('h2', {}, 'Add a step'), field('Kind', kind), choiceField, textField, ideas,
+        el('div', { className: 'actions' }, include)));
   }
 
   return {
     element,
-    show({ routineRecords, habits, settings }) {
-      const routine = routineList(routineRecords).find((candidate) => candidate.id === id);
-      if (!routine) return replaceHash(LIST_HASH);
-      if (built) return;
-      built = true;
-      element.replaceChildren(editForm(routine, habits, settings, save), twoStep({
-        action: `remove routine ${id}`, trigger: 'Remove routine', confirm: 'Remove', className: 'remove',
-        question: 'Remove this routine? Its past days stay.', 'aria-label': `Remove routine ${routine.name}`,
-        run: () => saveChange(() => removeRoutine(id), refresh),
-      }));
+    show(data) {
+      ({ habits, settings } = data);
+      if (draft) return;
+      const found = routineList(data.routineRecords).find((candidate) => candidate.id === item);
+      if (!found && item !== 'new') return replaceHash(LIST_HASH);
+      draft = found
+        ? { id: found.id, name: found.name, cue: found.cue ?? '', days: found.days, part: found.part ?? ANY_TIME, steps: found.steps }
+        : { name: '', cue: '', days: EVERY_DAY, part: ANY_TIME, steps: [] };
+      document.getElementById('tracker-title').textContent = found ? 'Edit routine' : 'Add a routine';
+      build();
     },
   };
 }

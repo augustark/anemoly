@@ -2,7 +2,7 @@ import { TRACKERS, localDate, dateLabel, nearLabel, formatAmount, amountOf, sumM
 import { DECISION, dueForRevisit } from './decisions.js';
 import { NOTE, dailyTodos, shortened, wishesToLookAt } from './notes.js';
 import { noteHash } from './notebook.js';
-import { HABITS, habitList, doneOn, dayHabits } from './habits.js';
+import { HABITS, habitList, doneOn, dayHabits, skipsOn, isTimeFor, byDayPart } from './habits.js';
 import { habitRecords, tapHabit } from './habitactions.js';
 import { ROUTINE_SOURCES, routineList, routinesOn, runHash, describeStep } from './routines.js';
 import { JOURNAL } from './journal.js';
@@ -146,11 +146,14 @@ export function todayPanel(settings, refreshAll) {
       line(id, value.name, what(value.name, TRAINING_HASH, 'Workout'), link('Start', TRAINING_HASH, value.name)));
 
     const done = doneOn(habits.records, today);
-    const habitRows = on(HABITS.id) ? dayHabits(habits.list, done).filter(({ id }) => !done.has(id)).map(({ id, name }) =>
+    const hour = new Date().getHours();
+    const due = dayHabits(habits.list, done, today, skipsOn(habits.records, today))
+      .filter(({ id, part }) => !done.has(id) && isTimeFor(part, hour)).sort(byDayPart);
+    const habitRows = on(HABITS.id) ? due.map(({ id, name }) =>
       line(`habit ${id}`, name, what(name, '#/tracker/habits', 'Habit'),
         button('Done', () => tapDueHabit(id, today), { 'aria-label': `Done: ${name}` }))) : [];
 
-    const routineRows = on(HABITS.id) ? routinesOn(routineList(records), today).flatMap((routine) => {
+    const routineRows = on(HABITS.id) ? routinesOn(routineList(records), today).filter(({ part }) => isTimeFor(part, hour)).flatMap((routine) => {
       const steps = routine.steps.filter((step) => !describeStep(step, habits.list, settings).hidden);
       const progress = routineProgress(steps, {
         date: today, habitsDone: done, dayEntries: habits.dayEntries, routineRecords: records,
@@ -223,7 +226,7 @@ export function todayPanel(settings, refreshAll) {
     };
     return WEEK_ROWS.filter((id) => on(id)).map((id) => {
       const states = weekMarks(today, id === HABITS.id
-        ? (day) => habitState(habits.list, doneOn(habits.records, day))
+        ? (day) => habitState(habits.list, doneOn(habits.records, day), day, skipsOn(habits.records, day))
         : logged(id));
       if (RUNNING_ROWS[id]?.(records)) states[weekOf(today).indexOf(today)] = 'running';
       return { name: WEEK_ROW_NAMES[id] ?? tracker(id).label, states };

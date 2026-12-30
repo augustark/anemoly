@@ -1,10 +1,11 @@
-import { AMOUNT_RULES, localDate, parseNumber, formatAmount } from './trackers.js';
+import { AMOUNT_RULES, localDate, nearLabel, parseNumber, formatAmount } from './trackers.js';
+import { openSheet } from './sheet.js';
 import {
   REPEATS, DUE_NAME_LIMIT, DUE_NOTE_LIMIT, openItems, dueValue, planDone, planUndo, planCorrection, canUndo,
   isOpen, fullDate, pastOccurrences, pastStatement, lastDone, costId,
 } from './due.js';
 import {
-  byId, el, button, field, note, say, saveThenRefresh, reconcile, twoStep, isRepeatTap, isOn, guarded,
+  el, button, field, note, say, saveThenRefresh, reconcile, twoStep, isRepeatTap, isOn, offNote, setPageAdd,
 } from './ui.js';
 import { CATEGORY, categoryList, categoryName } from './categories.js';
 import { personList, withText } from './people.js';
@@ -274,7 +275,10 @@ export function dueSection(tracker, refresh, title = tracker.label, emptyText = 
   };
 }
 
-function doneSection(tracker, refresh, comingUp) {
+const chainOf = ({ record, earlier }) => earlier.at(-1)?.id ?? record.id;
+
+// With `only`, the one chain of done times of that id.
+function doneSection(tracker, refresh, comingUp, only) {
   // "Last replaced" and the like would be a guess about an expiry.
   const word = tracker.phrase === 'expiry' ? 'Done' : 'Last done';
   const heading = el('h2', { tabIndex: -1 }, word);
@@ -328,7 +332,7 @@ function doneSection(tracker, refresh, comingUp) {
     };
     const latest = { ...facts(record), lead: `${word} `, undoable: canUndo(record, byId.get(record.value.nextId), localDate()) };
     const before = earlier.map((done) => ({ ...facts(done), lead: '' }));
-    const chain = earlier.at(-1)?.id ?? record.id;
+    const chain = chainOf({ record, earlier });
     return {
       key: chain,
       signature: JSON.stringify([latest, ...before].map(({ record: { id, editedAt }, entry, categoryLabel, undoable }) =>
@@ -352,30 +356,108 @@ function doneSection(tracker, refresh, comingUp) {
   return {
     element,
     show(records) {
-      const items = lastDone(records, tracker);
+      const items = lastDone(records, tracker).filter((done) => !only || chainOf(done) === only);
       element.hidden = !items.length;
       reconcile(list, items.map((done) => item(records, done)), heading);
     },
   };
 }
 
-export function dueTrackerPages(tracker) {
-  const view = (refresh) => {
-    const comingUp = dueSection(tracker, refresh, 'Coming up', 'Nothing coming up.');
-    const done = doneSection(tracker, refresh, comingUp.element);
-    return guarded({
-      element: el('div', {}, comingUp.element, done.element),
-      show({ records }) {
-        comingUp.show(records);
-        done.show(records);
+// The next one first, then one line each for later and done ones. A line opens everything that can be done with it.
+function duePageView(tracker) {
+  const word = tracker.phrase === 'expiry' ? 'Done' : 'Last done';
+  return (refresh) => {
+    const element = el('div', {});
+    let records = [];
+    let shownSheet;
+
+    function open(title, content, show) {
+      const dialog = openSheet({ title, content: [content], actions: [button('Close', () => dialog.close())] });
+      shownSheet = { dialog, show };
+      dialog.addEventListener('close', () => { shownSheet = undefined; });
+      show(records);
+      return dialog;
+    }
+
+    function openItem(id) {
+      const list = el('ul', { className: 'due-items' });
+      const row = dueRows(list, refresh);
+      open(tracker.label, list, (next) => {
+        const items = openItems(next, tracker, localDate()).filter(({ record }) => record.id === id);
+        if (!items.length) return shownSheet.dialog.close();
+        return reconcile(list, items.map((item) => row(next, item)), list);
+      });
+    }
+
+    function openDone(chain) {
+      const done = doneSection(tracker, refresh, element, chain);
+      open(tracker.label, done.element, (next) => {
+        if (!lastDone(next, tracker).some((one) => chainOf(one) === chain)) return shownSheet.dialog.close();
+        return done.show(next);
+      });
+    }
+
+    function add() {
+      const form = dueForm(tracker, {
+        save: async (fields, date) => {
+          const saved = await addDue(tracker, crypto.randomUUID(), fields, date, refresh);
+          if (saved) shownSheet?.dialog.close();
+          return saved;
+        },
+      });
+      open(`Add to ${tracker.label}`, form, () => {});
+    }
+
+    const line = (key, name, details, onOpen) => el('li', {}, el('div', { className: 'what' },
+      button(name, onOpen, { className: 'open-row', 'data-key': key }),
+      ...details.filter(Boolean).map((detail) => el('span', { className: 'detail' }, detail))));
+
+    function draw() {
+      const today = localDate();
+      const [next, ...later] = openItems(records, tracker, today);
+      const done = lastDone(records, tracker);
+      const lastOf = (name) => {
+        const found = done.find(({ record }) => record.value.name === name);
+        return found ? `${word} ${fullDate(found.record.value.doneOn)}` : '';
+      };
+      const focused = element.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      element.replaceChildren(
+        ...(next ? [
+          el('p', { className: 'muted reading-label' }, next.record.value.name),
+          el('p', { className: 'reading' }, nearLabel(next.date, today)),
+          el('p', { className: 'muted' }, [lastOf(next.record.value.name), next.record.value.note].filter(Boolean).join('. ')),
+          el('div', { className: 'actions' },
+            ...(tracker.yearly ? [] : [Object.assign(doneButton(next, refresh), { className: 'main' })]),
+            button('Edit', () => openItem(next.record.id), { 'aria-label': `Edit ${next.record.value.name}`, 'data-key': 'next' })),
+        ] : [note('Nothing coming up. The + button adds one.')]),
+        ...(later.length ? [el('h2', {}, 'Later'), el('ul', { className: 'entry-rows' }, ...later.map(({ record, date }) =>
+          line(record.id, record.value.name, [nearLabel(date, today), lastOf(record.value.name)], () => openItem(record.id))))] : []),
+        ...(done.length ? [el('h2', {}, 'Done'), el('ul', { className: 'entry-rows' }, ...done.map((one) => {
+          const { name, doneOn, cost, note: text } = one.record.value;
+          return line(`done ${chainOf(one)}`, name, [fullDate(doneOn), cost != null && formatAmount(cost), text], () => openDone(chainOf(one)));
+        }))] : []));
+      if (focused) element.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    }
+
+    return {
+      element,
+      show(data) {
+        records = data.records;
+        if (!data.on.length) return element.replaceChildren(offNote(`${tracker.label} is off. `));
+        setPageAdd(`Add to ${tracker.label}`, add);
+        draw();
+        return shownSheet?.show(records);
       },
-    }, `${tracker.label} is off. `);
+    };
   };
+}
+
+export function dueTrackerPages(tracker) {
   const load = async () => ({
     records: await entriesOfTrackers([tracker.id, CATEGORY.id, 'spending']),
     on: isOn(tracker, await getSettings()) ? [tracker] : [],
   });
-  return { load, pages: [{ path: '', label: tracker.label, view }] };
+  return { load, pages: [{ path: '', label: tracker.label, view: duePageView(tracker) }] };
 }
 
 export function allDueSections(trackers, refresh) {

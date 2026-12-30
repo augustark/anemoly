@@ -1,28 +1,35 @@
-import { localDate } from './trackers.js';
-import { fullDate } from './due.js';
-import { EVENT } from './events.js';
+import { localDate, shiftDay, dayLabel, nearLabel } from './trackers.js';
+import { addMonths, monthStart, nextAnniversary, isOpen } from './due.js';
+import { EVENT, occurrences } from './events.js';
 import { readingsOf, usualWeekdays, lastDate } from './facts.js';
-import { weekdaysText } from './workout.js';
+import { WEEKDAYS, weekdaysText, weekOrder, startOfWeek } from './workout.js';
 import {
-  PERSON, PEOPLE_DETAILS, PEOPLE_TRACKERS, PERSON_NAME_LIMIT, personList, namesOf, withText, planPerson,
-  planRemovePerson, peopleDays, lastSeen, comingFor, pastFor, nextDate,
+  PERSON, PEOPLE_DETAILS, PEOPLE_TRACKERS, PERSON_NAME_LIMIT, personList, planPerson, planRemovePerson, peopleDays,
+  planNames, planClearingGroups, toggled, lastSeen, comingFor, pastFor,
 } from './people.js';
-import { showPeople } from './peoplepicker.js';
-import { dueSection } from './duepage.js';
+import { doneButton } from './duepage.js';
+import { dateHash } from './calendardate.js';
+import { prefillDate } from './calendarpage.js';
 import {
-  el, button, say, note, factList, reconcile, replaceHash, twoStep, isOn, saveThenRefresh, nameForm, lineItem, offNote,
-  guarded,
+  el, button, say, note, factList, isOn, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage, offNote, guarded,
 } from './ui.js';
-import { entriesOfTrackers, getSettings, changeTracker } from './store.js';
+import { entriesOfTrackers, getSettings, changeTracker, changeTrackers, readingId } from './store.js';
+import { textInput } from './planspage.js';
+import { moreButton } from './habitparts.js';
+import { section, small, latestReading, monthWord } from './trackerparts.js';
 
-const SAVE_FAILED = "Couldn't save that. Try again.";
-const LOAD_FAILED = "Couldn't open your readings. Close the app and open it again.";
 const PEOPLE_HASH = '#/tracker/people';
 const PAST_LIMIT = 20;
+// Long enough to hold the next date of a yearly repeat.
+const MONTHS_AHEAD = 13;
 const ALL_OFF = 'Time with people, Catch-ups and Important dates are off. ';
 const TIME_OFF = 'Time with people is off. ';
 
 const [TIME] = PEOPLE_TRACKERS;
+
+const personHash = (id) => `${PEOPLE_HASH}/person/${encodeURIComponent(id)}`;
+const offersPerson = () => setPageAdd('Add a person', () => { location.hash = personHash('new'); });
+const dayCount = (count) => `${count} ${count === 1 ? 'day' : 'days'}`;
 
 async function load() {
   const settings = await getSettings();
@@ -34,134 +41,204 @@ async function load() {
   return { on, records: records.filter(({ trackerId }) => !off.includes(trackerId)) };
 }
 
-// Answers true once saved. A refused name is said after the refresh, which would otherwise clear it.
-async function savePerson(change, refresh) {
-  let problem;
-  const saved = await saveThenRefresh(() => changeTracker(PERSON.id, (records) => {
-    const planned = planPerson(records, change, localDate(), crypto.randomUUID());
-    problem = planned.error;
-    return planned.writes ?? [];
-  }), refresh, SAVE_FAILED, LOAD_FAILED);
-  if (problem) say(problem);
-  return saved && !problem;
+// Resolves to whether it was saved. A refused name is said after the refresh, which would otherwise clear it.
+async function savePerson(change, newId, refresh) {
+  return saveChange(async () => {
+    let problem;
+    await changeTracker(PERSON.id, (records) => {
+      const planned = planPerson(records, change, localDate(), newId);
+      problem = planned.error;
+      return planned.writes ?? [];
+    });
+    return problem;
+  }, refresh);
 }
 
-const itemName = (name) => el('span', { className: 'item-name' }, name);
+function seenText(records, id, today) {
+  const date = lastSeen(records, id, today);
+  if (!date) return 'Not seen yet';
+  const label = dayLabel(date, today);
+  return `Seen ${['Today', 'Yesterday'].includes(label) ? label.toLowerCase() : label}`;
+}
 
-const lastSeenText = (date) => date && `Last seen ${fullDate(date)}`;
+const rows = (items) => el('ul', { className: 'entry-rows' }, ...items);
+
+const row = (name, details, side) => el('li', {},
+  el('div', { className: 'what' }, name, ...details.filter(Boolean).map((line) => el('span', { className: 'detail' }, line))),
+  ...(side ? [side] : []));
+
+const trackerOf = (record) => PEOPLE_TRACKERS.find(({ id }) => id === record.trackerId);
+const KINDS = { [EVENT.id]: 'Event', 'catch-ups': 'Catch-up', 'important-dates': 'Important date' };
+const kindOf = (record) => KINDS[record.trackerId];
+
+// A date as a row that opens it. A catch-up that is due has Done.
+function dateRow({ record, date }, today, refresh, details = []) {
+  const link = el('a', { className: 'open-row', href: dateHash(record.id, date) }, record.value.name);
+  const isDue = record.trackerId === 'catch-ups' && !record.value.doneOn && date <= today;
+  return row(link, [nearLabel(date, today), ...details],
+    isDue ? doneButton({ record, tracker: trackerOf(record) }, refresh) : null);
+}
+
+function comingUp(records, today) {
+  const live = (trackerId) => records.filter((record) => record.trackerId === trackerId && !record.deleted);
+  return [
+    ...live('catch-ups').filter(isOpen).map((record) => ({ record, date: record.date })),
+    ...live('important-dates').map((record) => ({ record, date: nextAnniversary(record.date, today) })),
+    ...live(EVENT.id).filter(({ value }) => value.people?.length).flatMap((record) => {
+      const until = addMonths(record.date > today ? record.date : today, MONTHS_AHEAD);
+      const [next] = occurrences(record, today, until);
+      return next ? [{ record, date: next.start }] : [];
+    }),
+  ].sort((a, b) => a.date.localeCompare(b.date) || a.record.value.name.localeCompare(b.record.value.name));
+}
 
 function listView(refresh) {
-  const heading = el('h2', { tabIndex: -1 }, 'People');
-  const list = el('ul', { className: 'due-items' });
-  const empty = note('No people yet.');
-  const addButton = el('button', { type: 'submit', 'aria-label': 'Add person' }, 'Add');
-  const add = nameForm({ limit: PERSON_NAME_LIMIT, buttons: [addButton] }, async (name, form) => {
-    if (await savePerson({ name }, refresh) && form.querySelector('input').value === name) form.reset();
-  });
-  const sections = PEOPLE_TRACKERS.filter(({ type }) => type === 'due')
-    .map((tracker) => ({ tracker, ...dueSection(tracker, refresh) }));
-  const element = el('div', {}, heading, list, empty,
-    el('details', {}, el('summary', { 'aria-label': 'Add a person' }, 'Add'), add),
-    ...sections.map((section) => section.element));
-  return {
-    element,
-    show({ on, records }) {
-      const today = localDate();
-      const people = personList(records);
-      empty.hidden = people.length > 0;
-      reconcile(list, people.map(({ id, name }) => {
-        const seen = lastSeenText(lastSeen(records, id, today));
-        const next = nextDate(records, id, today);
-        const details = [seen, next && `Next: ${next.label}, ${fullDate(next.date)}`];
-        return {
-          key: id,
-          signature: JSON.stringify([name, details]),
-          build: () => lineItem(el('a', { href: `${PEOPLE_HASH}/person/${encodeURIComponent(id)}` }, name), ...details),
-        };
-      }), heading);
-      showPeople(element, records);
-      for (const section of sections) {
-        section.element.hidden = !on.includes(section.tracker);
-        section.show(records);
-      }
-    },
-  };
-}
-
-const span = ({ date, end }) => (end && end !== date ? `${fullDate(date)} to ${fullDate(end)}` : fullDate(date));
-
-function personDetails(records, personId, today) {
-  const people = personList(records);
-  const row = (item, kind) => lineItem(itemName(item.record.value.name),
-    [kind, span(item), withText(item.record.value.people, people)].filter(Boolean).join(', '));
-  const block = (title, rows) => (rows.length ? [el('h2', {}, title), el('ul', { className: 'due-items' }, ...rows)] : []);
-  const seen = lastSeenText(lastSeen(records, personId, today));
-  const { catchUps, dates, events } = comingFor(records, personId, today);
-  const past = pastFor(records, personId, today);
-  return [
-    ...(seen ? [el('p', {}, seen)] : []),
-    ...block('Next catch-up', catchUps.slice(0, 1).map((item) => row(item))),
-    ...block('Important dates', dates.map((item) => row(item))),
-    ...block('Coming events', events.map((item) => row(item))),
-    ...block('Past events and catch-ups', past.slice(0, PAST_LIMIT)
-      .map((item) => row(item, item.record.trackerId === EVENT.id ? 'Event' : 'Catch-up'))),
-    ...(past.length > PAST_LIMIT ? [el('p', { className: 'hint' }, `Only the newest ${PAST_LIMIT} are shown.`)] : []),
-  ];
-}
-
-function personView(itemId, refresh) {
-  let person;
-  const title = el('h2', { className: 'person-name' });
-  const edit = button('Edit', showForm);
-  const remove = twoStep({
-    action: 'remove person', trigger: 'Remove', confirm: 'Remove', className: 'remove',
-    question: 'Remove this person? Their dates and events stay.',
-    run: () => saveThenRefresh(() => changeTracker(PERSON.id, (records) => planRemovePerson(records, person.id)),
-      refresh, SAVE_FAILED, LOAD_FAILED),
-  });
-  const actions = el('div', { className: 'actions' }, edit, remove);
-  const body = el('div', {});
-
-  function showForm() {
-    const close = () => {
-      form.replaceWith(actions);
-      edit.focus();
-    };
-    const buttons = [
-      el('button', { type: 'submit', 'aria-label': `Save ${person.name}` }, 'Save'),
-      button('Cancel', close, { 'aria-label': `Cancel editing ${person.name}` }),
-    ];
-    const form = nameForm({ limit: PERSON_NAME_LIMIT, value: person.name, buttons }, async (name) => {
-      if (await savePerson({ id: person.id, name }, refresh) && form.isConnected) close();
-    });
-    actions.replaceWith(form);
-    form.querySelector('input').focus();
-  }
-
-  return {
-    element: el('div', {}, title, actions, body),
-    show({ records }) {
-      person = personList(records).find(({ id }) => encodeURIComponent(id) === itemId);
-      if (!person) return replaceHash(PEOPLE_HASH);
-      title.textContent = person.name;
-      edit.setAttribute('aria-label', `Edit ${person.name}`);
-      remove.querySelector('button').setAttribute('aria-label', `Remove ${person.name}`);
-      body.replaceChildren(...personDetails(records, person.id, localDate()));
-    },
-  };
-}
-
-function timeView({ monthCalendar }) {
   const element = el('div', {});
   return {
     element,
+    show({ records }) {
+      offersPerson();
+      const today = localDate();
+      const people = personList(records);
+      const coming = comingUp(records, today);
+      element.replaceChildren(
+        ...(coming.length ? [section('Coming up', rows(coming.map((item) => dateRow(item, today, refresh, [kindOf(item.record)]))))] : []),
+        section('Everyone', people.length
+          ? rows(people.map(({ id, name }) => row(el('a', { className: 'open-row', href: personHash(id) }, name), [seenText(records, id, today)])))
+          : note('No people yet. The + button adds one.')));
+    },
+  };
+}
+
+function personDates(records, personId, today, refresh) {
+  const { catchUps, dates, events } = comingFor(records, personId, today);
+  const past = pastFor(records, personId, today);
+  const block = (title, items) => (items.length ? [section(title, rows(items))] : []);
+  const blocks = [
+    ...block('Next catch-up', catchUps.slice(0, 1).map((item) => dateRow(item, today, refresh))),
+    ...block('Important dates', dates.map((item) => dateRow(item, today, refresh))),
+    ...block('Coming events', events.map((item) => dateRow(item, today, refresh))),
+    ...block('Past events and catch-ups', past.slice(0, PAST_LIMIT).map((item) => dateRow(item, today, refresh, [kindOf(item.record)]))),
+  ];
+  return [
+    ...(blocks.length ? blocks : [note('No dates yet. The + button adds one.')]),
+    ...(past.length > PAST_LIMIT ? [small(`Only the newest ${PAST_LIMIT} are shown.`)] : []),
+  ];
+}
+
+// The name saves as it is changed. A new person is kept once there is one.
+function personView(itemId, refresh) {
+  let id = itemId === 'new' ? null : decodeURIComponent(itemId);
+  const name = textInput({ maxLength: PERSON_NAME_LIMIT, placeholder: 'Name', 'aria-label': 'Name' });
+  const seen = el('p', { className: 'muted' });
+  const body = el('div', {});
+  const more = el('div', { className: 'page-more' });
+  const element = el('div', {}, more, el('div', { className: 'card' }, name), seen, body);
+  let shownName = '';
+
+  name.onchange = async () => {
+    const newId = id ?? crypto.randomUUID();
+    if (await savePerson({ ...(id && { id }), name: name.value }, newId, async () => {
+      if (!id) id = newId;
+      await refresh();
+    })) return;
+    name.value = shownName;
+  };
+
+  const groups = () => [[{
+    name: 'Remove',
+    isDanger: true,
+    run: () => saveWithUndo(`${shownName} removed. Their dates stay.`,
+      () => changeTracker(PERSON.id, (records) => planRemovePerson(records, id)).then(() => {}),
+      () => entriesOfTrackers([PERSON.id]), redrawPage),
+  }]];
+
+  return {
+    element,
+    show({ records }) {
+      const today = localDate();
+      const person = personList(records).find((candidate) => candidate.id === id);
+      document.getElementById('tracker-title').textContent = person ? person.name : 'Add a person';
+      // Removed, or an address that leads nowhere. A new person not yet saved has no record either.
+      if (!person && id && (shownName || itemId !== 'new')) return replaceHash(PEOPLE_HASH);
+      seen.hidden = !person;
+      body.hidden = !person;
+      if (!person) {
+        offersPerson();
+        return undefined;
+      }
+      if (name.value === shownName) name.value = person.name;
+      shownName = person.name;
+      if (!more.firstChild) more.append(moreButton(person.name, groups));
+      setPageAdd('Add a date', () => {
+        prefillDate({ people: [id] });
+        location.hash = '#/calendar/add';
+      });
+      seen.textContent = seenText(records, id, today).replace(/^Seen/, 'Last seen');
+      body.replaceChildren(...personDates(records, id, today, refresh));
+      return undefined;
+    },
+  };
+}
+
+function weekGrid(readings, today) {
+  const first = startOfWeek(today);
+  const week = Array.from({ length: 7 }, (_, index) => shiftDay(first, index));
+  const count = week.filter((date) => readings.has(date)).length;
+  return el('div', { className: 'day-grid habit-grid', role: 'img', 'aria-label': `Days with each group this week, ${count} with time together` },
+    el('span', {}), ...weekOrder().map((day) => el('b', {}, WEEKDAYS[day][0])),
+    ...TIME.options.flatMap((group) => [el('span', {}, group),
+      ...week.map((date) => el('i', { className: readings.get(date)?.includes(group) ? 'yes' : '' }))]));
+}
+
+function timeView({ monthCalendar }, refresh) {
+  const element = el('div', {});
+  let month;
+
+  const toggleGroup = (group, today) => saveChange(async () => {
+    await changeTrackers([TIME.id, PEOPLE_DETAILS.id], (records) => {
+      const id = readingId(TIME, today);
+      const chosen = toggled(records.find((record) => record.id === id && !record.deleted)?.value ?? [], group);
+      const value = TIME.options.filter((option) => chosen.includes(option));
+      return value.length ? [{ id, trackerId: TIME.id, date: today, value }] : planClearingGroups(TIME, today, records);
+    });
+  }, refresh);
+
+  const toggleName = (personId, today) => saveChange(async () => {
+    await changeTracker(PEOPLE_DETAILS.id, (records) => planNames(today, records, (ids) => toggled(ids, personId)));
+  }, refresh);
+
+  const pressed = (text, isPressed, run, label) => {
+    const node = button(text, run, { 'aria-pressed': String(isPressed), 'aria-label': label ?? text });
+    node.dataset.key = label ?? text;
+    return node;
+  };
+
+  return {
+    element,
     show({ on, records }) {
+      offersPerson();
       if (!on.includes(TIME)) return element.replaceChildren(offNote(TIME_OFF));
       const today = localDate();
       const people = personList(records);
+      const readings = readingsOf(records, TIME.id, today);
       const days = peopleDays(records, today);
-      const namesOn = (date) => namesOf(days.get(date)?.ids, people).join(', ');
-      element.replaceChildren(...monthCalendar(TIME, readingsOf(records, TIME.id, today), today, namesOn));
+      const groups = readings.get(today) ?? [];
+      const inMonth = [...readings.keys()].filter((date) => monthStart(date) === monthStart(today)).length;
+      const focused = element.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      month ??= el('details', {}, el('summary', {}, 'Earlier days'));
+      month.replaceChildren(month.firstChild, ...monthCalendar(TIME, readings, today,
+        (date) => personList(records).filter(({ id }) => days.get(date)?.ids.includes(id)).map(({ name }) => name).join(', ')));
+      element.replaceChildren(
+        ...latestReading(`In ${monthWord(today)}`, dayCount(inMonth)),
+        section('Today', rows(TIME.options.map((group) => row(el('span', {}, group), [],
+          pressed('Done', groups.includes(group), () => toggleGroup(group, today), `${group}: done`))))),
+        ...(groups.length && people.length ? [section('With (optional)', el('div', { className: 'chips', role: 'group', 'aria-label': 'With' },
+          ...people.map(({ id, name }) => pressed(name, Boolean(days.get(today)?.ids.includes(id)), () => toggleName(id, today)))))] : []),
+        section('This week', weekGrid(readings, today), small('Filled: time together.')),
+        month);
+      if (focused) element.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      return undefined;
     },
   };
 }
@@ -171,17 +248,17 @@ function groupBlocks(records, today, optionTable) {
   const hasGroup = (group) => (date) => Boolean(readings.get(date)?.includes(group));
   const usual = (group) => {
     const weekdays = usualWeekdays(readings, today, hasGroup(group));
-    if (!weekdays) return 'Usual days appear after 4 weeks of readings.';
+    if (!weekdays) return 'After 4 weeks of readings';
     return weekdaysText(weekdays) || 'No usual days';
   };
   const last = (group) => {
     const date = lastDate(new Map([...readings].filter(([, groups]) => groups.includes(group))));
-    return date ? fullDate(date) : 'No readings yet';
+    return date ? dayLabel(date, today) : 'Not yet';
   };
   return [
-    el('h2', {}, 'Days by group'), optionTable(TIME, readings, today),
-    el('h2', {}, 'Usual days'), factList(TIME.options.map((group) => [group, usual(group)])),
-    el('h2', {}, 'Last time by group'), factList(TIME.options.map((group) => [group, last(group)])),
+    section('Days by group', optionTable(TIME, readings, today)),
+    section('Usual days', factList(TIME.options.map((group) => [group, usual(group)]))),
+    section('Last seen, by group', factList(TIME.options.map((group) => [group, last(group)]))),
   ];
 }
 
@@ -190,16 +267,17 @@ function patternsView({ optionTable }) {
   return {
     element,
     show({ on, records }) {
+      offersPerson();
       const today = localDate();
       const people = personList(records);
       const seen = (id) => {
         const date = lastSeen(records, id, today);
-        return date ? fullDate(date) : 'No date yet';
+        return date ? dayLabel(date, today) : 'Not yet';
       };
       element.replaceChildren(
         ...(on.includes(TIME) ? groupBlocks(records, today, optionTable) : [offNote(TIME_OFF)]),
-        el('h2', {}, 'Last time by person'),
-        people.length ? factList(people.map(({ id, name }) => [name, seen(id)])) : note('No people yet.'));
+        section('Last seen, by person', people.length
+          ? factList(people.map(({ id, name }) => [name, seen(id)])) : note('No people yet.')));
     },
   };
 }
@@ -209,7 +287,7 @@ export const peoplePages = (shared) => ({
   load,
   pages: [
     { path: '', label: 'People', view: (refresh) => guarded(listView(refresh), ALL_OFF) },
-    { path: 'time', label: 'Time', view: () => guarded(timeView(shared), ALL_OFF) },
+    { path: 'time', label: 'Time', view: (refresh) => guarded(timeView(shared, refresh), ALL_OFF) },
     { path: 'patterns', label: 'Patterns', view: () => guarded(patternsView(shared), ALL_OFF) },
     { path: 'person', backPath: '', itemView: (itemId, refresh) => guarded(personView(itemId, refresh), ALL_OFF) },
   ],

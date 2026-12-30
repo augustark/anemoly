@@ -5,7 +5,7 @@ import { readingsOf, usualValue, USUAL_WINDOW_DAYS } from './facts.js';
 import { lengthText } from './sleep.js';
 import { occurrences, eventDetail, EVENT } from './events.js';
 import { todos } from './notes.js';
-import { doneOn, dayHabits } from './habits.js';
+import { doneOn, dayHabits, skipsOn } from './habits.js';
 import { textsDone, answerOn } from './routines.js';
 
 const AVERAGE_DAYS = 7;
@@ -18,8 +18,8 @@ export const weekOf = (date) => Array.from({ length: 7 }, (_, index) => shiftDay
 
 export const weekMarks = (date, stateOn) => weekOf(date).map((day) => (day > date ? 0 : stateOn(day)));
 
-export const habitState = (habits, done) => {
-  const offered = dayHabits(habits, done);
+export const habitState = (habits, done, date, skips) => {
+  const offered = dayHabits(habits, done, date, skips);
   const count = offered.filter(({ id }) => done.has(id)).length;
   if (!count) return 0;
   return count === offered.length ? 1 : 'half';
@@ -175,14 +175,14 @@ export function dueFacts(records, tracker, today) {
 
 export function habitFacts(habits, records, date) {
   const done = doneOn(records, date);
-  const offered = dayHabits(habits, done);
+  const offered = dayHabits(habits, done, date, skipsOn(records, date));
   const left = offered.filter(({ id }) => !done.has(id));
   const names = left.map(({ name }) => name).join(', ');
-  if (!offered.length) return { value: null, detail: 'No habits yet' };
+  if (!offered.length) return { value: null, detail: habits.length ? 'Nothing planned' : 'No habits yet' };
   return { value: left.length ? `${left.length} to do` : 'Nothing left', detail: names };
 }
 
-export const habitMarks = (habits, records, date) => weekMarks(date, (day) => habitState(habits, doneOn(records, day)));
+export const habitMarks = (habits, records, date) => weekMarks(date, (day) => habitState(habits, doneOn(records, day), day, skipsOn(records, day)));
 
 // Steps of a routine done on the day, out of those shown.
 export function routineProgress(steps, { date, habitsDone, dayEntries, routineRecords, journalRecords, routineId }) {

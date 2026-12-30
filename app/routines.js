@@ -1,6 +1,6 @@
 import { TRACKERS, localDate, shiftDay } from './trackers.js';
 import { weekdayOf } from './workout.js';
-import { HABITS } from './habits.js';
+import { HABITS, ANY_TIME } from './habits.js';
 import { JOURNAL, JOURNAL_LIMIT } from './journal.js';
 import { passageOn } from './passages.js';
 
@@ -69,7 +69,7 @@ export function describeStep(step, habits, settings) {
   return { name: habit.name, ...(habit.away && { hidden: 'Put away' }) };
 }
 
-export function planRoutine(records, { id, name, cue, days, steps }, today, newId) {
+export function planRoutine(records, { id, name, cue, days, steps, part }, today, newId) {
   const routines = routineList(records);
   const previous = routines.find((routine) => routine.id === id);
   if (id && !previous) return { writes: [] };
@@ -86,7 +86,9 @@ export function planRoutine(records, { id, name, cue, days, steps }, today, newI
     if (added.error) return added;
     checked = added.steps;
   }
+  const when = part ?? previous?.part;
   const value = {
+    ...(when && when !== ANY_TIME && { part: when }),
     name: trimmed, ...(follows && { cue: follows }), days: [...new Set(days ?? previous?.days ?? [])].sort(), steps: checked,
   };
   return { writes: [{ id: previous?.id ?? newId, trackerId: ROUTINE.id, date: previous?.date ?? today, value }] };

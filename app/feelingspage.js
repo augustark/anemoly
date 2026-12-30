@@ -1,137 +1,291 @@
-import { DAY_TAG, localDate, dayLabel, shiftDay } from './trackers.js';
-import { monthStart } from './due.js';
-import { FEELINGS, feelingDays } from './feelings.js';
+import { DAY_TAG, localDate, dayLabel, nearLabel, shiftDay } from './trackers.js';
 import {
-  MONTH_MEDIAN_DAYS, REASON_LEVEL_DAYS, USUAL_WINDOW_DAYS, readingsOf, optionCounts, commonLevels, levelsByWeekday,
-  levelsByTag, reasonsByLevel,
+  FEELINGS, FEELING_NOTE_LIMIT, REASON_LIMIT, feelingDays, matchReason, planClearing, planDetails, reasonChoices,
+  sortedReasons,
+} from './feelings.js';
+import {
+  REASON_LEVEL_DAYS, readingsOf, optionCounts, commonLevels, levelsByWeekday, levelsByTag, reasonsByLevel,
 } from './facts.js';
-import { chartFor } from './charts.js';
+import { SLEEP_TIMES } from './sleep.js';
 import { entryText } from './journal.js';
-import { figure, forgetFigures } from './chartspage.js';
-import { el, factList, note, table, monthNav, isOn } from './ui.js';
-import { entriesOfTrackers, getSettings } from './store.js';
-import { WEEKDAYS, weekOrder } from './workout.js';
+import { entryHash } from './journalpage.js';
+import {
+  el, button, field, factList, note, table, isOn, say, saveChange, saveWithUndo, offNote,
+} from './ui.js';
+import { entriesOfTrackers, getSettings, changeTracker, changeTrackers, readingId, savedValue } from './store.js';
+import { WEEKDAYS, weekOrder, startOfWeek } from './workout.js';
+import {
+  section, small, historyByWeek, weeklyCycle, weekdayName, findingsSection, comparedWithSleep,
+} from './trackerparts.js';
 
+const PAGE_HASH = '#/tracker/feelings';
 const JOURNAL_ID = 'journal';
-const CHART_DAYS = 4 * 7;
+const STRIP_DAYS = 4 * 7;
 const NOT_ENOUGH = 'Not enough readings';
+
+const dayHash = (date) => `${PAGE_HASH}/day/${date}`;
+const idsOf = ({ id, detailsId }) => [id, detailsId];
+
+const readingRecords = () => entriesOfTrackers(FEELINGS.flatMap(idsOf));
 
 const load = async () => ({
   settings: await getSettings(),
-  records: await entriesOfTrackers([
-    ...FEELINGS.flatMap(({ id, detailsId }) => [id, detailsId]), DAY_TAG.id, JOURNAL_ID,
-  ]),
+  records: await entriesOfTrackers([...FEELINGS.flatMap(idsOf), DAY_TAG.id, JOURNAL_ID, 'sleep', SLEEP_TIMES.id]),
 });
 
-const readingLines = (name, day) => [
-  el('span', { className: 'detail' }, `${name}: ${day.level}`),
-  ...(day.reasons.length ? [el('span', { className: 'detail' }, `Reasons: ${day.reasons.join(', ')}`)] : []),
-  ...(day.note ? [el('span', { className: 'detail' }, `Note: ${day.note}`)] : []),
-];
+const journalLines = ({ settings, records }) => Map.groupBy(
+  settings.get(JOURNAL_ID)?.on
+    ? records.filter(({ trackerId, deleted }) => trackerId === JOURNAL_ID && !deleted)
+      .sort((a, b) => a.editedAt.localeCompare(b.editedAt))
+    : [],
+  ({ date }) => date);
+
+// ---------------------------------------------------------------- One day
+
+// Built once and updated in place, so a half-typed note and the focus survive a save.
+function feelingCard(tracker, date, refresh) {
+  const name = tracker.label;
+  const lower = name.toLowerCase();
+  const load = () => entriesOfTrackers(idsOf(tracker));
+  const hasLevel = async () => await savedValue(tracker, date) !== null;
+
+  const writeDetails = (change) => saveChange(async () => {
+    // A queued tap can arrive after the level was cleared.
+    if (await hasLevel()) await changeTracker(tracker.detailsId, (records) => planDetails(tracker, date, records, change));
+  }, refresh);
+
+  const choose = async (option) => {
+    if (await savedValue(tracker, date) === option) {
+      return saveWithUndo(`${name} cleared.`, async () => {
+        await changeTrackers(idsOf(tracker), (records) => planClearing(tracker, date, records));
+      }, load, refresh);
+    }
+    return saveChange(async () => {
+      await changeTracker(tracker.id, () => [{ id: readingId(tracker, date), trackerId: tracker.id, date, value: option }]);
+    }, refresh);
+  };
+
+  const levels = tracker.options.map((option) => button(option, () => choose(option)));
+  const reasons = el('div', { className: 'chips', role: 'group', 'aria-label': `${name} reasons` });
+  const chips = new Map();
+  const toggle = (reason) => writeDetails(({ reasons: chosen = [], note: text }) => ({
+    reasons: chosen.includes(reason) ? chosen.filter((other) => other !== reason) : [...chosen, reason],
+    note: text,
+  }));
+
+  const own = el('input', { type: 'text', maxLength: REASON_LIMIT, autocomplete: 'off', placeholder: 'Your own reason', 'aria-label': `Your own ${lower} reason` });
+  const form = el('form', { className: 'own-reason', noValidate: true }, own, el('button', { type: 'submit' }, 'Add'));
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const typed = own.value;
+    const reason = matchReason(chips.keys(), typed);
+    if (!reason) return say('Enter a reason.');
+    const added = await writeDetails(({ reasons: chosen = [], note: text }) => ({ reasons: [...new Set([...chosen, reason])], note: text }));
+    if (added && own.value === typed) own.value = '';
+  };
+
+  const remark = el('input', { type: 'text', maxLength: FEELING_NOTE_LIMIT, autocomplete: 'off' });
+  remark.onchange = () => {
+    const text = remark.value;
+    writeDetails(({ reasons: chosen }) => ({ reasons: chosen, note: text }));
+  };
+
+  const details = el('div', { className: 'feeling-details' },
+    el('p', { className: 'muted small' }, 'Reasons'), reasons, form, field('Note (optional)', remark));
+  const element = el('section', { className: 'card' }, el('h2', {}, name),
+    el('div', { className: tracker.options.length > 4 ? 'chips' : 'switch', role: 'group', 'aria-label': name }, ...levels),
+    details);
+
+  let savedNote = '';
+  return {
+    element,
+    show(day, choices) {
+      levels.forEach((level) => level.setAttribute('aria-pressed', String(level.textContent === day?.level)));
+      details.hidden = !day;
+      if ((day?.note ?? '') !== savedNote) remark.value = day?.note ?? '';
+      savedNote = day?.note ?? '';
+      sortedReasons([...choices, ...chips.keys()]).forEach((reason, index) => {
+        if (!chips.has(reason)) chips.set(reason, button(reason, () => toggle(reason)));
+        const chip = chips.get(reason);
+        chip.setAttribute('aria-pressed', String(Boolean(day?.reasons.includes(reason))));
+        if (reasons.children[index] !== chip) reasons.insertBefore(chip, reasons.children[index] ?? null);
+      });
+    },
+  };
+}
+
+function dayView(date, refresh) {
+  const today = localDate();
+  const isDay = /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today;
+  const intro = el('p', { className: 'muted small' });
+  const off = offNote('Mood, Energy and Stress are off. ');
+  const journal = el('div', {});
+  const cards = isDay ? FEELINGS.map((tracker) => ({ tracker, ...feelingCard(tracker, date, refresh) })) : [];
+  const element = el('div', {}, intro, off, ...cards.map((card) => card.element), journal);
+  return {
+    element,
+    show(data) {
+      const { settings, records } = data;
+      if (!isDay) return intro.replaceChildren('There is no day to show here.');
+      const tag = readingsOf(records, DAY_TAG.id, today).get(date);
+      intro.textContent = date === today
+        ? 'Today. It saves as you tap.'
+        : `${dayLabel(date, today)}. It saves as you tap${tag ? `, tagged ${tag}` : ''}.`;
+      off.hidden = cards.some(({ tracker }) => isOn(tracker, settings));
+      const choices = reasonChoices(records, today);
+      for (const card of cards) {
+        card.element.hidden = !isOn(card.tracker, settings);
+        card.show(feelingDays(records, card.tracker, today).get(date), choices);
+      }
+      const written = journalLines(data).get(date) ?? [];
+      journal.replaceChildren(...(written.length
+        ? [section('Journal', ...written.map(({ id, value }) => el('a', { className: 'card answer journal-line', href: entryHash(id) }, entryText(value))))]
+        : []));
+    },
+  };
+}
+
+// ---------------------------------------------------------------- Overview
+
+function todayRows(trackers, records, today) {
+  return el('ul', { className: 'entry-rows' }, ...trackers.map((tracker) => {
+    const day = feelingDays(records, tracker, today).get(today);
+    const open = () => { location.hash = dayHash(today); };
+    return el('li', {},
+      el('div', { className: 'what' },
+        day ? button(tracker.label, open, { className: 'open-row' }) : el('span', {}, tracker.label),
+        ...(day ? [day.reasons.join(', '), day.note] : []).filter(Boolean).map((line) => el('span', { className: 'detail' }, line))),
+      day ? el('strong', { className: 'value' }, day.level)
+        : button('Log', open, { 'aria-label': `Log ${tracker.label.toLowerCase()}` }));
+  }));
+}
+
+function levelStrip(tracker, readings, today) {
+  const first = shiftDay(startOfWeek(today), 7 - STRIP_DAYS);
+  const dates = Array.from({ length: STRIP_DAYS }, (_, index) => shiftDay(first, index));
+  const weekGap = (index) => (index && index % 7 === 0 ? [el('span', {})] : []);
+  const rows = [...tracker.options].reverse().flatMap((option) => [
+    el('span', {}, option),
+    ...dates.flatMap((date, index) => [...weekGap(index), el('i', { className: readings.get(date) === option ? 'on' : '' })]),
+  ]);
+  const counted = dates.filter((date) => readings.has(date)).length;
+  return el('div', { className: 'level-strip', role: 'img', 'aria-label': `${tracker.label} by day, past 4 weeks, ${counted} days logged` },
+    ...rows, el('span', {}), el('span', { className: 'ends' }, el('span', {}, dayLabel(first, today)), el('span', {}, 'This week')));
+}
 
 function overview({ trackers, records, today }) {
-  const rows = trackers.map((tracker) => {
-    const name = tracker.label;
-    const day = feelingDays(records, tracker, today).get(today);
-    return el('li', {}, ...(day ? readingLines(name, day) : [el('span', { className: 'detail' }, `${name}: No reading yet`)]));
-  });
-  forgetFigures();
-  const charts = trackers.map((tracker) => {
-    const name = tracker.label;
-    const chart = chartFor(tracker, records, [], today, CHART_DAYS);
-    return chart ? figure(name, chart) : note(`${name}: no readings in the past 4 weeks.`);
-  });
-  return [el('h2', {}, 'Today'), el('ul', { className: 'due-items' }, ...rows), el('h2', {}, 'Past 4 weeks'), ...charts];
+  return [
+    section('Today', todayRows(trackers, records, today)),
+    ...trackers.map((tracker) => section(`${tracker.label}, past 4 weeks`,
+      levelStrip(tracker, readingsOf(records, tracker.id, today), today))),
+  ];
 }
+
+// ---------------------------------------------------------------- History
 
 function history({ trackers, settings, records, today }) {
   const columns = trackers.map((tracker) => ({ name: tracker.label, days: feelingDays(records, tracker, today) }));
   const tags = readingsOf(records, DAY_TAG.id, today);
-  const journal = settings.get(JOURNAL_ID)?.on
-    ? records.filter(({ trackerId }) => trackerId === JOURNAL_ID).sort((a, b) => a.editedAt.localeCompare(b.editedAt))
-    : [];
-  const lines = Map.groupBy(journal, ({ date }) => date);
+  const journal = journalLines({ settings, records });
   const dates = [...new Set(columns.flatMap(({ days }) => [...days.keys()]))].sort().reverse();
-
-  const dayRow = (date) => el('li', {},
-    el('span', { className: 'item-name' }, dayLabel(date, today)),
-    ...columns.flatMap(({ name, days }) => (days.has(date) ? readingLines(name, days.get(date)) : [])),
-    ...(tags.has(date) ? [el('span', { className: 'detail' }, `${DAY_TAG.label}: ${tags.get(date)}`)] : []),
-    ...(lines.get(date) ?? []).map(({ value }) => el('span', { className: 'detail answer' }, `Journal: ${entryText(value)}`)));
-
-  const list = el('ul', { className: 'due-items' });
-  const empty = note('No readings this month.');
-  const nav = monthNav(today, (month) => {
-    const shown = dates.filter((date) => monthStart(date) === month);
-    empty.hidden = shown.length > 0;
-    list.replaceChildren(...shown.map(dayRow));
+  if (!dates.length) return [note('No readings yet.')];
+  const [first, ...others] = columns;
+  const items = dates.map((date) => {
+    const lines = [
+      ...columns.flatMap(({ name, days }) => {
+        const { reasons = [], note: text = '' } = days.get(date) ?? {};
+        return reasons.length || text ? [`${name}: ${[reasons.join(', '), text].filter(Boolean).join('. ')}`] : [];
+      }),
+      ...(tags.has(date) ? [`${DAY_TAG.label}: ${tags.get(date)}`] : []),
+      ...(journal.get(date) ?? []).map(({ value }) => `Journal: ${entryText(value)}`),
+    ];
+    return {
+      date,
+      key: date,
+      name: nearLabel(date, today),
+      detail: others.filter(({ days }) => days.has(date))
+        .map(({ name, days }) => `${name} ${days.get(date).level.toLowerCase()}`).join(', '),
+      note: lines.join('\n'),
+      value: first.days.get(date)?.level ?? 'Not logged',
+      onOpen: () => { location.hash = dayHash(date); },
+    };
   });
-  nav.show(monthStart(today));
-  return [nav.element, empty, list];
+  return historyByWeek(items, (week) => `${week.length} ${week.length === 1 ? 'day' : 'days'}`, today);
 }
 
-const levelTable = (tracker, heading, rows) =>
-  table([heading, ...tracker.options], rows.map(([name, counts]) => [name, ...counts]), 'counts');
+// ---------------------------------------------------------------- Patterns
 
-function commonBlock(tracker, readings, today) {
-  const { thisMonth, lastMonth } = commonLevels(tracker, readings, today);
-  const text = (levels) => levels?.join(', ') ?? NOT_ENOUGH;
-  return [
-    el('h3', {}, 'Most common reading'),
-    factList([['This month', text(thisMonth)], ['Last month', text(lastMonth)]]),
-    el('p', { className: 'hint' }, `A month needs ${MONTH_MEDIAN_DAYS} logged days.`),
-  ];
+function reasonsBlock(tracker, records, today) {
+  const levels = reasonsByLevel(tracker, feelingDays(records, tracker, today));
+  return section('Reasons', small('Only days with a reason are counted.'), ...(levels.length
+    ? levels.flatMap(({ level, days: total, reasons }) => [
+      el('p', { className: 'muted small' }, `${level} ${tracker.label.toLowerCase()} days`),
+      factList(reasons.map(({ reason, count }) => [reason, `${count} of ${total} days`])),
+    ])
+    : [note(`A level appears here once it has ${REASON_LEVEL_DAYS} days with reasons.`)]));
 }
 
-function weekdayBlock(tracker, readings, today) {
+function cycleBlock(tracker, readings, today) {
   const counts = levelsByWeekday(tracker, readings, today);
-  const recent = [...readings.keys()].some((date) => date >= shiftDay(today, -USUAL_WINDOW_DAYS) && date < today);
-  let content;
-  if (!counts) content = note('This appears after 4 weeks of readings.');
-  else if (!recent) content = note('No readings in the last 8 weeks.');
-  else content = levelTable(tracker, 'Day', weekOrder().map((day) => [WEEKDAYS[day], counts[day]]));
-  return [el('h3', {}, 'By weekday, last 8 weeks'), content];
+  if (!counts) return section('Weekly cycle', note('This appears after 4 weeks of readings.'));
+  const values = counts.map((levels) => levels.reduce((total, count, index) =>
+    total + (tracker.counted.includes(tracker.options[index]) ? count : 0), 0));
+  const says = tracker.counted.join(' or ');
+  const highest = Math.max(...values);
+  const peak = highest ? values.indexOf(highest) : -1;
+  return section('Weekly cycle', ...weeklyCycle({
+    statement: peak < 0 ? `No ${says} days in the last 8 weeks.` : `Most ${says} days: ${weekdayName(peak)}.`,
+    values,
+    peak,
+    words: String,
+    caption: `Each column: ${says} ${tracker.label.toLowerCase()} days, over the last 8 weeks.`,
+  }));
 }
 
-function tagBlock(tracker, readings, tags) {
-  const rows = levelsByTag(tracker, readings, tags);
+function pattern(tracker, settings, records, today) {
+  const name = tracker.label;
+  const readings = readingsOf(records, tracker.id, today);
+  const tags = readingsOf(records, DAY_TAG.id, today);
+  const { thisMonth, lastMonth } = commonLevels(tracker, readings, today);
+  const counts = optionCounts(tracker, readings, today).reverse();
+  const tagged = levelsByTag(tracker, readings, tags);
+  const says = tracker.counted.join(' or ');
+  const sleepOn = isOn({ id: 'sleep', defaultOn: true }, settings);
   return [
-    el('h3', {}, 'On tagged days'),
-    rows.length
-      ? levelTable(tracker, 'Tag', rows.map(({ tag, counts }) => [tag, counts]))
-      : note('No readings on tagged days yet.'),
+    section('What is usual', factList([
+      ['This month', thisMonth?.join(', ') ?? NOT_ENOUGH], ['Last month', lastMonth?.join(', ') ?? NOT_ENOUGH]])),
+    section('Days at each level', table(['', 'This month', 'Last month'],
+      counts.map(({ option, thisMonth: now, lastMonth: before }) => [option, now, before]), 'counts')),
+    cycleBlock(tracker, readings, today),
+    reasonsBlock(tracker, records, today),
+    section('On tagged days', tagged.length
+      ? factList(tagged.map(({ tag, counts: levels }) => [tag, tracker.options
+        .map((option, index) => (levels[index] ? `${option} ${levels[index]}` : '')).filter(Boolean).reverse().join(', ')]))
+      : note('No readings on tagged days yet.')),
+    findingsSection([tracker.id], name),
+    ...(sleepOn ? [section('Compared with Sleep', ...comparedWithSleep(records, today, [{
+      name, what: `${says} ${name.toLowerCase()}`,
+      marked: new Set([...readings].filter(([, level]) => tracker.counted.includes(level)).map(([date]) => date)),
+    }]))] : []),
   ];
 }
 
-function reasonsBlock(tracker, name, days) {
-  const levels = reasonsByLevel(tracker, days);
-  return [
-    el('h3', {}, 'Reasons'),
-    el('p', { className: 'hint' }, 'Only days with at least one reason are counted.'),
-    ...(levels.length
-      ? levels.flatMap(({ level, days: total, reasons }) => [
-        el('h4', {}, `${level} ${name.toLowerCase()} days`),
-        factList(reasons.map(({ reason, count }) => [reason, `${count} of ${total} days`])),
-      ])
-      : [note(`A level appears here once it has ${REASON_LEVEL_DAYS} days with reasons.`)]),
-  ];
-}
+// Kept outside the view, so the chosen reading stays after a visit to a day.
+let patternOf = FEELINGS[0].id;
 
 function patterns({ trackers, settings, records, today }) {
-  const tags = readingsOf(records, DAY_TAG.id, today);
-  return trackers.map((tracker) => {
-    const name = tracker.label;
-    const readings = readingsOf(records, tracker.id, today);
-    return el('section', { className: 'feeling' },
-      el('h2', {}, name),
-      ...commonBlock(tracker, readings, today),
-      el('h3', {}, 'Days at each level'),
-      table(['Days', 'This month', 'Last month'], optionCounts(tracker, readings, today)
-        .map(({ option, thisMonth, lastMonth }) => [option, thisMonth, lastMonth])),
-      ...weekdayBlock(tracker, readings, today),
-      ...tagBlock(tracker, readings, tags),
-      ...reasonsBlock(tracker, name, feelingDays(records, tracker, today)));
-  });
+  const panel = el('div', {});
+  const tabs = trackers.map((tracker) => button(tracker.label, () => show(tracker)));
+  function show(chosen) {
+    patternOf = chosen.id;
+    tabs.forEach((tab, index) => tab.setAttribute('aria-pressed', String(trackers[index] === chosen)));
+    panel.replaceChildren(...pattern(chosen, settings, records, today));
+  }
+  show(trackers.find(({ id }) => id === patternOf) ?? trackers[0]);
+  return [
+    ...(tabs.length > 1 ? [el('div', { className: 'switch', role: 'group', 'aria-label': 'Reading' }, ...tabs)] : []),
+    panel,
+  ];
 }
 
 const view = (render) => () => {
@@ -142,7 +296,7 @@ const view = (render) => () => {
       const trackers = FEELINGS.filter((tracker) => isOn(tracker, settings));
       element.replaceChildren(...(trackers.length
         ? render({ trackers, settings, records, today: localDate() })
-        : [el('p', { className: 'empty' }, 'Mood, Energy and Stress are off. ', el('a', { href: '#/trackers' }, 'Choose trackers'))]));
+        : [offNote('Mood, Energy and Stress are off. ')]));
     },
   };
 };
@@ -153,5 +307,6 @@ export const FEELING_PAGES = {
     { path: '', label: 'Overview', view: view(overview) },
     { path: 'history', label: 'History', view: view(history) },
     { path: 'patterns', label: 'Patterns', view: view(patterns) },
+    { path: 'day', backPath: '', full: 'plain', itemView: dayView },
   ],
 };

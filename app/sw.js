@@ -14,7 +14,7 @@ const FILES = [
   'calendar.js', 'calendarpage.js', 'calendardate.js', 'calendarday.js', 'events.js', 'money.js', 'moneypage.js', 'moneysheet.js', 'categories.js', 'ledger.js', 'balances.js', ,
   'people.js', 'peoplepicker.js', 'peoplepage.js', 'namespanel.js', 'units.js', 'unitspanel.js', 'weightpage.js',
   'measurements.js', 'measurementspage.js', 'readingsheet.js', 'timer.js', 'fasting.js', 'fasttimer.js', 'fastingpage.js',
-  'interests.js', 'sessiontimer.js', 'interestpage.js', 'habits.js', 'habitactions.js', 'habitpage.js',
+  'interests.js', 'sessiontimer.js', 'interestpage.js', 'habits.js', 'habitactions.js', 'habitpage.js', 'habitparts.js', 'smallpages.js',
   'routines.js', 'routinepage.js', 'passages.js',
   'daydetails.js', 'daypanel.js', 'journal.js', 'journalpage.js', 'findings.js', 'findingspage.js', 'notes.js', 'noteblocks.js', 'noteeditor.js', 'capture.js', 'notespage.js', 'todaypage.js', 'logpage.js', 'daily.js', 'livecard.js', 'trackerparts.js', 'settingspanel.js', 'backuppanel.js', 'appearance.js', 'allnotes.js', 'noterow.js', 'aboutnotes.js', 'notebook.js', 'notepage.js', 'projects.js', 'projectspage.js', 'photos.js', 'photosection.js', 'photofile.js',
 ];

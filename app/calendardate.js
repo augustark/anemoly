@@ -49,7 +49,7 @@ function reminderSelect(time, chosen) {
   return node;
 }
 
-function eventFields({ record, date, lastDay, time, endTime }) {
+function eventFields({ record, date, lastDay, time, endTime, people }) {
   const value = record?.value ?? {};
   const first = input('date', record?.date ?? date, { min: EARLIEST_EVENT_DATE });
   const last = input('date', value.endDate ?? (lastDay > date ? lastDay : ''), { min: EARLIEST_EVENT_DATE });
@@ -66,7 +66,7 @@ function eventFields({ record, date, lastDay, time, endTime }) {
   const showUntil = () => { untilField.hidden = !repeat.value; };
   repeat.addEventListener('change', showUntil);
   showUntil();
-  who.show(value.people);
+  who.show(value.people ?? people);
   return {
     who,
     nodes: [
@@ -98,7 +98,7 @@ function eventFields({ record, date, lastDay, time, endTime }) {
   };
 }
 
-function dueFields(tracker, { record, date, time: startTime }) {
+function dueFields(tracker, { record, date, time: startTime, people }) {
   const value = record?.value ?? {};
   const name = textarea(value.name, DUE_NAME_LIMIT);
   const when = input('date', record?.date ?? date, { min: EARLIEST_EVENT_DATE });
@@ -110,7 +110,7 @@ function dueFields(tracker, { record, date, time: startTime }) {
   const note = textarea(value.note, DUE_NOTE_LIMIT);
   const cost = input('text', value.cost ?? '', { inputMode: 'decimal' });
   const who = peopleFold('People', 'People');
-  who.show(value.people);
+  who.show(value.people ?? people);
   return {
     who,
     nodes: [
@@ -172,8 +172,8 @@ export function addPage(ctx, prefill) {
   const paint = () => {
     const tracker = dueTrackers().find(({ id }) => id === kind.value);
     const fields = tracker
-      ? dueFields(tracker, { date, time: prefill.time })
-      : eventFields({ date, lastDay, time: prefill.time, endTime: prefill.endTime });
+      ? dueFields(tracker, { date, time: prefill.time, people: prefill.people })
+      : eventFields({ date, lastDay, time: prefill.time, endTime: prefill.endTime, people: prefill.people });
     slot.replaceChildren(formElement(fields, 'Add', (result) => add(ctx, tracker, result)));
   };
   kind.addEventListener('change', paint);

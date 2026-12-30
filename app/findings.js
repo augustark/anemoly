@@ -3,7 +3,7 @@ import { loggedDatesOf, measured } from './compare.js';
 import { median } from './charts.js';
 import { sleepDays } from './facts.js';
 import { clockMinutes, clockText, lengthText, SLEEP_TIMES } from './sleep.js';
-import { HABITS, HABIT, HABIT_DONE, habitList, habitTrackers, asHabitReading } from './habits.js';
+import { HABITS, HABIT, HABIT_DONE, habitList, habitTrackers, asHabitReading, HABIT_SKIP, watchId } from './habits.js';
 import { UNITS, KG_PER_LB, weightUnit } from './units.js';
 
 export const CAVEAT = 'This shows what moved together, not why.';
@@ -66,7 +66,7 @@ export const findingChoices = (data) => thingsOf(data)
   .map(({ id, label, role }) => ({ id, label, role }));
 
 export const findingSources = () =>
-  [...TRACKERS, DAY_TAG, SLEEP_TIMES, HABIT, HABIT_DONE, UNITS].map(({ id }) => id);
+  [...TRACKERS, DAY_TAG, SLEEP_TIMES, HABIT, HABIT_DONE, HABIT_SKIP, UNITS].map(({ id }) => id);
 
 function readingValue(tracker, values) {
   if (tracker.type === 'amount') return sumMoney(values.map(amountOf));
@@ -96,7 +96,7 @@ function valuesOf(thing, context) {
   }
   const last = NIGHT_IDS.has(thing.id) ? context.today : context.today - 1;
   return new Map([...readings]
-    .filter(([day]) => day >= context.today - LONGEST_DAYS && day <= last)
+    .filter(([day]) => day >= context.today - LONGEST_DAYS && day <= last && !context.skips.get(thing.id)?.has(day))
     .sort(([a], [b]) => a - b));
 }
 
@@ -328,6 +328,9 @@ function comparisonsOf(id, { settings, records, today }) {
     byTracker: Map.groupBy(live, ({ trackerId }) => trackerId),
     logged: [...loggedDatesOf(live)].map(dayNumber),
     nights: sleepDays(records, today),
+    // A day marked "Not today" says nothing about the habit either way.
+    skips: new Map([...Map.groupBy(live.filter(({ trackerId }) => trackerId === HABIT_SKIP.id), ({ value }) => watchId(value.habit))]
+      .map(([id, marked]) => [id, new Set(marked.map(({ date }) => dayNumber(date)))])),
   };
   const things = thingsOf({ settings, records, today }).map((thing) => ({ ...thing, values: valuesOf(thing, context) }));
   const chosen = things.find((thing) => thing.id === id);

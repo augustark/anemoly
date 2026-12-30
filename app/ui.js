@@ -138,6 +138,9 @@ export const saving = (trackerId, plan) => async () => {
   await changeTracker(trackerId, plan);
 };
 
+// A refresh that draws whichever page is open, for a change whose page is left behind, such as a removal.
+export const redrawPage = async () => replaceHash(location.hash);
+
 // Saves, then offers to put every record the write touched back as it was. load reads the records it can touch,
 // and also undoes what was kept outside them, such as a timer's start.
 export async function saveWithUndo(message, write, load, refresh, also) {

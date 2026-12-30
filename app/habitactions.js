@@ -1,5 +1,5 @@
 import {
-  FIRST_HABIT_ID, HABIT, HABIT_DONE, HABIT_SOURCES, planHabit, planHabitAway, planRemoveHabit, planTapHabit,
+  FIRST_HABIT_ID, HABIT, HABIT_DONE, HABIT_SOURCES, planHabit, planHabitAway, planRemoveHabit, planTapHabit, planSkipHabit, HABIT_SKIP,
 } from './habits.js';
 import { localDate } from './trackers.js';
 import { changeTrackers, entriesOfTrackers, entriesWithTotals, getEntry, getSettings } from './store.js';
@@ -10,7 +10,7 @@ export const removedFirstHabit = async () => [await getEntry(FIRST_HABIT_ID)].fi
 export const habitRecords = async () => [...await entriesOfTrackers(HABIT_SOURCES), ...await removedFirstHabit()];
 
 export const entriesWithHabits = async (trackerIds) =>
-  [...await entriesWithTotals([...trackerIds, HABIT.id, HABIT_DONE.id]), ...await removedFirstHabit()];
+  [...await entriesWithTotals([...trackerIds, HABIT.id, HABIT_DONE.id, HABIT_SKIP.id]), ...await removedFirstHabit()];
 
 // Resolves to why nothing was written, if so.
 async function change(plan) {
@@ -34,3 +34,6 @@ export const removeHabit = (id) => change((records, settings) => planRemoveHabit
 
 export const tapHabit = (id, date) => change((records, settings) =>
   planTapHabit(records, settings, id, date, localDate()));
+
+export const skipHabit = (id, date, why) => change((records, settings) =>
+  planSkipHabit(records, settings, id, date, why, localDate()));

@@ -404,6 +404,11 @@ async function render() {
   else itemPage(ctx, state.screen);
 }
 
+// What the next "Add a date" page starts with.
+export const prefillDate = (prefill) => {
+  state.prefill = prefill;
+};
+
 export function showCalendarPage({ adding = false, date } = {}) {
   state.screen = date ?? (adding ? { add: true, ...state.prefill } : null);
   state.prefill = null;
