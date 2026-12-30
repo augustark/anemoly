@@ -1,12 +1,11 @@
 // Capture: the sheet the + button opens, and the photo pages behind "Take a photo".
-import { TRACKERS, AMOUNT_RULES, localDate, dayLabel, parseNumber } from './trackers.js';
+import { TRACKERS, localDate } from './trackers.js';
 import { NOTE_TEXT_LIMIT, planAddNote, planRemoveNote, planWrite } from './notes.js';
 import { TITLE_LIMIT } from './noteblocks.js';
 import { noteHash } from './notebook.js';
-import { CATEGORY, categoryList } from './categories.js';
+import { entrySheet } from './moneysheet.js';
 import { shrunk } from './photos.js';
 import { openSheet } from './sheet.js';
-import { dateSheet } from './pickers.js';
 import { icon, loadNotes, change } from './noterow.js';
 import { weighNow } from './weightpage.js';
 import { byId, el, button, field, say, enqueue, pageAdd, saveWithUndo, saving, isOn, isRepeatTap, undoToast, replaceHash } from './ui.js';
@@ -32,42 +31,6 @@ function choiceSwitch(label, names, chosen, choose) {
     return option;
   }));
   return node;
-}
-
-const dayField = (start, choose) => {
-  const node = button(dayLabel(start, localDate()), () => dateSheet({ title: 'Day', start: node.value, max: localDate() }, (date) => {
-    if (!date) return;
-    node.value = date;
-    node.textContent = dayLabel(date, localDate());
-    choose?.(date);
-  }), { value: start, className: 'sheet-picker', 'aria-haspopup': 'dialog' });
-  return el('div', { className: 'field' }, el('span', {}, 'Day'), node);
-};
-
-// A spending or an income amount.
-async function amountSheet(id) {
-  const spending = tracker(id);
-  const categories = spending.categories && categoryList(await entriesOfTrackers([id, CATEGORY.id]));
-  const amount = el('input', { type: 'text', inputMode: 'decimal', autocomplete: 'off' });
-  const category = categories && el('select', {}, el('option', { value: '' }, 'Choose'), ...categories.map(({ key, name }) => el('option', { value: key }, name)));
-  const problem = el('p', { className: 'small-muted', role: 'status' });
-  const day = dayField(localDate());
-  const save = async () => {
-    const { value, error } = parseNumber(amount.value, AMOUNT_RULES);
-    if (error || value === null) return (problem.textContent = error ?? 'Enter an amount.');
-    if (category && !category.value) return (problem.textContent = 'Choose a category.');
-    if (isRepeatTap('capture amount')) return;
-    const entry = { id: crypto.randomUUID(), trackerId: id, date: day.lastChild.value, value: category ? { amount: value, category: category.value } : value };
-    dialog.close();
-    await saveWithUndo(`${spending.label} saved.`, saving(id, () => [entry]), () => entriesOfTrackers([id]), redraw);
-  };
-  const form = el('form', { className: 'amount-form', noValidate: true }, field('Amount', amount), ...(category ? [field('Category', category)] : []), day, problem);
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    save();
-  };
-  const dialog = openSheet({ title: spending.label, content: [form], actions: [button('Save', save, { className: 'main' }), button('Close', () => dialog.close())] });
-  amount.focus();
 }
 
 async function moodSheet() {
@@ -130,11 +93,11 @@ async function showChoices() {
   const photo = button('Take a photo', go(() => { location.hash = PHOTO_HASH; }), { className: 'main take-photo' });
   photo.prepend(icon('camera'));
   photo.append(el('span', {}, 'A receipt, a note, a letter, anything'));
-  // Room is kept in the grid for Transfer, which comes with Money.
   choices().replaceChildren(photo, el('div', { className: 'tiles' },
     ...[
-      on('spending') && tile('money-out', 'Spending', () => amountSheet('spending')),
-      on('income') && tile('money-in', 'Income', () => amountSheet('income')),
+      on('spending') && tile('money-out', 'Spending', () => entrySheet({ type: 'spending' })),
+      on('income') && tile('money-in', 'Income', () => entrySheet({ type: 'income' })),
+      (on('spending') || on('income')) && tile('transfer', 'Transfer', () => entrySheet({ type: 'transfer' })),
       on('weight') && tile('scale', 'Weight', () => weighNow(redraw)),
       on('mood') && tile('feeling', 'Mood', moodSheet),
       tile('calendar-line', 'Date or bill', () => { location.hash = '#/calendar/add'; }),
@@ -290,7 +253,15 @@ function showCheck(host) {
     });
   }, { className: 'main' });
   host.replaceChildren(picture,
-    choiceSwitch('Save as', { note: 'Note', todo: 'To-do' }, noteKind, (value) => {
+    choiceSwitch('Save as', { note: 'Note', todo: 'To-do', spending: 'Spending' }, noteKind, (value) => {
+      // A receipt: the money sheet keeps the photo with what was spent.
+      if (value === 'spending') {
+        const photo = taken;
+        taken = null;
+        replaceHash('#/tracker/money');
+        entrySheet({ type: 'spending', photo });
+        return;
+      }
       noteKind = value;
       labelled.firstChild.textContent = value === 'note' ? 'Title' : 'What to do';
     }),

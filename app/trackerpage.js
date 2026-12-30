@@ -49,7 +49,7 @@ const NAMED_PAGES = {
   money: {
     title: 'Money',
     trackerIds: ['spending', 'income', 'budget', 'bills', 'debt', 'savings', 'investments'],
-    trackerPaths: { budget: 'budget', bills: 'bills', debt: 'balances', savings: 'balances', investments: 'balances' },
+    trackerPaths: { budget: 'budget', bills: 'bills', debt: 'accounts', savings: 'accounts', investments: 'investments' },
     ...MONEY_PAGES,
   },
   people: {

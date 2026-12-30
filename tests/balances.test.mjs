@@ -87,7 +87,7 @@ test('damaged balance records are refused', () => {
   const bad = [
     named('car', ' '), named('car', 'x'.repeat(41)), named('car', 'A', TODAY, 'income'), named('', 'A'),
     named('a/b', 'A'), named('savings', 'A'), { ...named('car', 'A'), id: 'car' }, { ...named('car', 'A'), value: null },
-    amount('car', '2026-12-02', 1), amount('car', '2026-12-01', -1), amount('car', '2026-12-01', 1.005),
+    amount('car', '2026-12-02', 1), amount('car', '2026-12-01', 1.005),
     amount('debt', '2026-12-01', 1), { ...good, id: '2026-11-01-amount-car' }, { ...good, value: { amount: 1 } },
   ];
   for (const entry of bad) assert.deepEqual(restored(entry), { error: DAMAGED }, JSON.stringify(entry));

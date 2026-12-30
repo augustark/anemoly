@@ -416,7 +416,7 @@ const controls = {
 // With several balances, one field would change only one of them.
 function totalRow(tracker, control, statement) {
   const total = el('p', { className: 'total', hidden: true });
-  const link = el('a', { className: 'workout-link', href: '#/tracker/money/balances', hidden: true }, 'Update balances');
+  const link = el('a', { className: 'workout-link', href: '#/tracker/money/accounts', hidden: true }, 'Update balances');
   control.element.append(total, statement, link);
   return (balances, month) => {
     const several = balances.some(({ first }) => !first);

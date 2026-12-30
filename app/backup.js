@@ -9,7 +9,7 @@ import {
   CATEGORY, CATEGORY_LIMIT, CATEGORY_NAME_LIMIT, CATEGORY_KEY_LIMIT, categoryId, limitId,
 } from './categories.js';
 import {
-  BALANCE, BALANCE_AMOUNT, BALANCE_NAME_LIMIT, BALANCE_TYPES, amountId, balanceKey,
+  BALANCE, BALANCE_AMOUNT, BALANCE_NAME_LIMIT, BALANCE_TYPES, ACCOUNT_TYPES, TRANSFER, HOLDING, amountId, balanceKey,
 } from './balances.js';
 import { SLEEP_TIMES, SLEEP_ALARM, ALARM_TIME, isSleep } from './sleep.js';
 import { FAST_TIMES, isFast } from './fasting.js';
@@ -49,9 +49,13 @@ export const NOT_A_BACKUP = "That isn't an Anemoly backup file.";
 export const DAMAGED = 'That backup file is damaged. Nothing was changed.';
 export const TOO_NEW = 'This backup was made by a newer version of Anemoly.';
 
+const MONEY_NAME_LIMIT = 80;
+const isMoneyName = (text) => typeof text === 'string' && text.length > 0 && text.length <= MONEY_NAME_LIMIT;
+const given = (fields) => Object.fromEntries(Object.entries(fields).filter(([, field]) => field !== undefined && field !== null && field !== false));
+
 const settingTrackers = new Map(TRACKERS.map((tracker) => [tracker.id, tracker]));
 const entryTrackers = new Map(settingTrackers);
-for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, SLEEP_ALARM, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, EVENT, PERSON, PEOPLE_DETAILS, UNITS, APPEARANCE, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
+for (const tracker of [DAY_TAG, DAY_DETAILS, DECISION, EXERCISE, WORKOUT, PLAN, PROGRAM, SLEEP_TIMES, SLEEP_ALARM, FAST_TIMES, CATEGORY, CATEGORY_LIMIT, BALANCE, BALANCE_AMOUNT, TRANSFER, HOLDING, EVENT, PERSON, PEOPLE_DETAILS, UNITS, APPEARANCE, MEASUREMENT, MEASURED_PARTS, PROJECT, SESSION, HABIT, HABIT_DONE, ROUTINE, ROUTINE_DAY, NOTE, ...FEELING_DETAILS]) entryTrackers.set(tracker.id, tracker);
 
 // Photos have a file of their own, so this one only says how many it leaves out.
 export const buildBackup = ({ entries, settings, photosLeftOut = 0 }, now = new Date()) =>
@@ -252,12 +256,15 @@ const valueReaders = {
     return value;
   },
   amount(value, { categories }) {
-    if (!categories) {
+    if (!categories && !isObject(value)) {
       ensure(isNumberFor(value, AMOUNT_RULES));
       return value;
     }
-    ensure(isObject(value) && isNumberFor(value.amount, AMOUNT_RULES) && isText(value.category));
-    return { amount: value.amount, category: value.category };
+    ensure(isObject(value) && isNumberFor(value.amount, AMOUNT_RULES) && (!categories || isText(value.category)));
+    const { amount, category, kind, name, account, before } = value;
+    ensure([kind, name, account].every((text) => text === undefined || isMoneyName(text)));
+    ensure(before === undefined || isNumberFor(before, AMOUNT_RULES));
+    return given({ amount, category: categories && category, kind, name, account, before });
   },
   note(value) {
     if (!isObject(value)) {
@@ -453,15 +460,32 @@ const valueReaders = {
     ensure(isObject(value));
     const { type, name } = value;
     const key = balanceKey(id);
-    ensure(BALANCE_TYPES.includes(type) && isText(key) && (!BALANCE_TYPES.includes(key) || key === type));
+    ensure(ACCOUNT_TYPES.includes(type) && isText(key) && (!ACCOUNT_TYPES.includes(key) || key === type));
     ensure(isText(name) && name.length <= BALANCE_NAME_LIMIT);
-    return { type, name };
+    const { goal } = value;
+    ensure(goal === undefined || isNumberFor(goal, AMOUNT_RULES));
+    return given({ type, name, goal });
+  },
+  transfer(value) {
+    ensure(isObject(value));
+    const { amount, from, to, name, holding, units, before } = value;
+    ensure(isNumberFor(amount, AMOUNT_RULES) && [from, to, name].every(isMoneyName) && from !== to);
+    ensure(before === undefined || isNumberFor(before, AMOUNT_RULES));
+    ensure(holding === undefined ? units === undefined : isId(holding) && Number.isFinite(units) && units !== 0);
+    return given({ amount, from, to, name, holding, units, before });
+  },
+  holding(value) {
+    ensure(isObject(value));
+    const { name, units, paid, price, pricedOn } = value;
+    ensure(isMoneyName(name) && [units, paid, price].every((number) => Number.isFinite(number) && number >= 0) && isDay(pricedOn));
+    return { name, units, paid, price, pricedOn };
   },
   balanceAmount(value, tracker, { id, date }) {
     ensure(isObject(value));
     const { balance, amount } = value;
     ensure(isText(balance) && !BALANCE_TYPES.includes(balance) && date.endsWith('-01') && id === amountId(date, balance));
-    ensure(isNumberFor(amount, settingTrackers.get('debt')));
+    // Below zero is an overdrawn account or an overpaid debt.
+    ensure(isNumberFor(Math.abs(amount), settingTrackers.get('debt')));
     return { balance, amount };
   },
   units(value, tracker, { id }) {
@@ -529,7 +553,8 @@ const valueReaders = {
   },
   due(value, tracker) {
     ensure(isObject(value));
-    const { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, people, note, cost, time, reminder } = value;
+    const { name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, people, note, cost, time, reminder, account } = value;
+    ensure(account === undefined || (doneOn !== undefined && isMoneyName(account)));
     ensure(isText(name) && name.length <= DUE_NAME_LIMIT);
     ensure(repeat === undefined || Object.hasOwn(REPEATS, repeat));
     ensure(repeatDay === undefined || (Number.isInteger(repeatDay) && repeatDay >= 1 && repeatDay <= 31));
@@ -544,7 +569,7 @@ const valueReaders = {
     ensure(time === undefined || (typeof time === 'string' && TIME.test(time)));
     ensure(reminder === undefined || Object.hasOwn(reminderChoices(time), reminder));
     const known = {
-      name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, note, cost, time, reminder,
+      name, repeat, repeatDay, amount, paid, skipped, doneOn, nextId, note, cost, time, reminder, account,
       people: people === undefined ? undefined : readPeople(people),
     };
     return Object.fromEntries(Object.entries(known).filter(([, field]) => field !== undefined));

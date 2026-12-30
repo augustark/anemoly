@@ -96,7 +96,7 @@ test('statements', () => {
 test('done creates one next occurrence, and undo removes it', () => {
   const open = record('bills', '2026-12-28', { name: 'Rent', repeat: 'month', repeatDay: 28, amount: 5000 });
   const [done, next] = planDone(open, tracker('bills'), TODAY, 'n');
-  assert.deepEqual(done.value, { ...open.value, doneOn: TODAY, nextId: 'n' });
+  assert.deepEqual(done.value, { ...open.value, doneOn: TODAY, account: 'everyday', nextId: 'n' });
   assert.equal(next.date, '2027-01-28');
   assert.deepEqual(planDone(done, tracker('bills'), TODAY, 'again'), []);
   const [reopened, removed] = planUndo(done, next, TODAY);

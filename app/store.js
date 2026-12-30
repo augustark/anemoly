@@ -1,4 +1,4 @@
-import { BALANCE, BALANCE_AMOUNT, withTotals } from './balances.js';
+import { BALANCE, BALANCE_AMOUNT, LEDGER_IDS, withTotals } from './balances.js';
 import { UNITS, inShownUnit, restoredUnits } from './units.js';
 import { costId } from './due.js';
 
@@ -162,7 +162,9 @@ export async function entriesOfTrackers(trackerIds) {
 
 // For every reader outside Money, where debt, savings and investments mean the total of their balances.
 export const entriesWithTotals = async (trackerIds) => inShownUnit(withTotals(
-  await entriesOfTrackers([...new Set([...trackerIds, BALANCE.id, BALANCE_AMOUNT.id, UNITS.id])])));
+  await entriesOfTrackers([...new Set([...trackerIds, BALANCE.id, BALANCE_AMOUNT.id, ...LEDGER_IDS, UNITS.id])]))
+  // The money records are read for the totals only.
+  .filter(({ trackerId }) => !LEDGER_IDS.includes(trackerId) || trackerIds.includes(trackerId)));
 
 // Planned against every record of the trackers inside one transaction. A plan may also write other records.
 export async function changeTrackers(trackerIds, plan) {

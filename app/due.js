@@ -93,7 +93,7 @@ export function planCorrection(record, tracker, { note, cost, spend }, entry) {
 }
 
 // A note left undefined, as by one tap, keeps the open one.
-export function planDone(record, tracker, today, nextId, { paid, skipped, note, cost, spend } = {}, entry) {
+export function planDone(record, tracker, today, nextId, { paid, account, skipped, note, cost, spend } = {}, entry) {
   if (!isOpen(record) || tracker.yearly) return [];
   const { name, amount } = record.value;
   const repeat = tracker.noRepeat ? undefined : record.value.repeat;
@@ -107,6 +107,8 @@ export function planDone(record, tracker, today, nextId, { paid, skipped, note, 
     doneOn: today,
     ...(skipped && { skipped }),
     ...(paid != null && paid !== amount && { paid }),
+    // A paid bill comes out of the everyday account unless another one is chosen.
+    ...(tracker.id === 'bills' && !skipped && { account: account ?? 'everyday' }),
   };
   const spent = spend ? planCost(record.id, tracker, today, cost, spend, entry) : [];
   if (!repeat) return [{ ...record, value: done }, ...spent];
@@ -128,7 +130,7 @@ export const canUndo = (record, next, today) =>
 
 export function planUndo(record, next, today, entry) {
   if (!canUndo(record, next, today)) return [];
-  const { doneOn, nextId, paid, skipped, cost, ...value } = record.value;
+  const { doneOn, nextId, paid, account, skipped, cost, ...value } = record.value;
   // Without a Spending record the cost may be the one planned while the item was open.
   const writes = [{ ...record, value: { ...value, ...(cost != null && !entry && { cost }) } }];
   if (next && !next.deleted && next.trackerId === record.trackerId) writes.push({ ...next, value: null, deleted: true });

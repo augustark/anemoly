@@ -10,6 +10,7 @@ import { CATEGORY, categoryList, categoryName } from './categories.js';
 import { personList, withText } from './people.js';
 import { peopleFold, showPeople } from './peoplepicker.js';
 import { putEntry, changeLinked, entriesOfTrackers, getSettings } from './store.js';
+import { accountChoices } from './moneysheet.js';
 
 const SAVE_FAILED = "Couldn't save that. Try again.";
 const LOAD_FAILED = "Couldn't open your due dates. Close the app and open it again.";
@@ -98,9 +99,11 @@ function paidForm(item, refresh, cancel) {
   const amount = el('input', {
     type: 'text', inputMode: 'decimal', autocomplete: 'off', placeholder: usual ?? '', 'aria-label': `Amount paid: ${name}`,
   });
+  const account = item.accounts && el('select', {}, ...item.accounts.map(([key, label]) => el('option', { value: key }, label)));
   const form = el('form', { className: 'due-form', noValidate: true },
     el('span', { className: 'item-name' }, name),
     field('Amount paid', amount),
+    ...(account ? [field('Paid from', account)] : []),
     el('div', { className: 'actions' },
       el('button', { type: 'submit', 'aria-label': `Paid: ${name}` }, 'Paid'),
       button('Cancel', cancel, { 'aria-label': `Cancel: ${name}` })));
@@ -108,7 +111,7 @@ function paidForm(item, refresh, cancel) {
     event.preventDefault();
     const { value, error } = parseNumber(amount.value, AMOUNT_RULES);
     if (error || value === null) return say(`${tracker.label}: ${error ?? 'Enter the amount paid.'}`);
-    act(markDone(item, { paid: value }), refresh);
+    act(markDone(item, { paid: value, account: account?.value }), refresh);
   };
   return form;
 }
@@ -246,7 +249,7 @@ export function dueRows(list, refresh) {
       signature: JSON.stringify([
         item.record.editedAt, item.date, names, undoable, categoryLabel, past.map(({ id, editedAt }) => [id, editedAt]),
       ]),
-      build: () => itemRow({ ...item, names, past, undoable, categoryLabel }, refresh, unfolded, undoPast),
+      build: () => itemRow({ ...item, names, past, undoable, categoryLabel, accounts: tracker.id === 'bills' && accountChoices(records) }, refresh, unfolded, undoPast),
     };
   };
 }
