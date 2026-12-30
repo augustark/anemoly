@@ -1,15 +1,15 @@
 import { localDate, dayLabel } from './trackers.js';
-import { monthName } from './due.js';
+import { shortMonthAndYear } from './due.js';
 import {
   JOURNAL, JOURNAL_LIMIT, EARLIEST_ENTRY, journalEntries, searchEntries, entriesByMonth, planJournalEntry, planRemoveEntry,
   entryText, eventsNear,
 } from './journal.js';
 import { EVENT } from './events.js';
 import {
-  el, button, field, note, isOn, guarded, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage,
+  el, button, field, isOn, guarded, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage,
 } from './ui.js';
 import { moreButton } from './habitparts.js';
-import { section } from './trackerparts.js';
+import { section, entryRows, titleAction } from './trackerparts.js';
 import { changeTracker, entriesOfTrackers, getSettings } from './store.js';
 
 const PAGE_SIZE = 100;
@@ -45,7 +45,7 @@ function journalView() {
   let records = [];
   let limit = PAGE_SIZE;
   const places = new Map();
-  const search = el('input', { type: 'search', autocomplete: 'off' });
+  const search = el('input', { type: 'search', autocomplete: 'off', className: 'boxed' });
   const status = el('p', { className: 'hint', role: 'status' });
   const list = el('div', {});
   const older = button('Show older', () => {
@@ -53,9 +53,13 @@ function journalView() {
     render();
   });
 
-  const row = ({ id, date, value }) => el('li', {}, el('div', { className: 'what' },
-    el('a', { className: 'open-row clamp', href: entryHash(id) }, entryText(value)),
-    el('span', { className: 'detail' }, [dayLabel(date, localDate()), value.question].filter(Boolean).join(', '))));
+  const row = ({ id, date, value }) => ({
+    key: id,
+    name: entryText(value),
+    detail: [dayLabel(date, localDate()), value.question].filter(Boolean).join(', '),
+    onward: true,
+    onOpen: () => { location.hash = entryHash(id); },
+  });
 
   // ponytail: every keystroke sorts and folds every entry; cache the folded text if a journal outgrows a few thousand.
   function render() {
@@ -65,7 +69,7 @@ function journalView() {
     else if (!search.value.trim()) status.textContent = '';
     else status.textContent = found.length ? `${found.length} ${found.length === 1 ? 'entry matches' : 'entries match'}.` : 'No entries match.';
     list.replaceChildren(...entriesByMonth(found.slice(0, limit))
-      .map(([month, ofMonth]) => section(monthName(month), el('ul', { className: 'entry-rows' }, ...ofMonth.map(row)))));
+      .map(([month, ofMonth]) => section(shortMonthAndYear(month), entryRows(ofMonth.map(row)))));
     older.hidden = found.length <= limit;
   }
 
@@ -94,8 +98,11 @@ function entryView(itemId, refresh) {
   const date = el('input', { type: 'date', min: EARLIEST_ENTRY, max: localDate(), value: localDate() });
   const eventChoice = el('select', {});
   const eventField = field('Event (optional)', eventChoice);
-  const more = el('div', { className: 'page-more' });
-  const element = el('div', {}, more, question, text, el('div', { className: 'card' }, field('Date', date), eventField));
+  let more;
+  const dateField = field('Date', date);
+  dateField.classList.add('beside');
+  eventField.classList.add('beside');
+  const element = el('div', {}, question, text, el('div', { className: 'card' }, el('h2', {}, 'About'), dateField, eventField));
 
   function showEvents(chosen = eventChoice.value) {
     const near = eventsNear(events, date.value);
@@ -148,7 +155,7 @@ function entryView(itemId, refresh) {
       }
       showEvents(filled ? eventChoice.value : entry?.value.event ?? '');
       filled = Boolean(entry);
-      if (entry && !more.firstChild) more.append(moreButton('this entry', groups));
+      if (entry) more ??= titleAction(moreButton('this entry', groups)) ?? true;
       return undefined;
     },
   };

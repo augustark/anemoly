@@ -1,10 +1,9 @@
 import { TRACKERS, dayLabel } from './trackers.js';
 import { monthStart } from './due.js';
 import { readingsByDate } from './conditions.js';
-import { optionCounts } from './facts.js';
 import { trackerNotes } from './aboutnotes.js';
 import { JOURNAL_PAGES } from './journalpage.js';
-import { byId, el, enqueue, replaceHash, table, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
+import { byId, el, enqueue, replaceHash, monthNav, dayButton, fillMonth, pressDay } from './ui.js';
 import { smallTrackerPages } from './smallpages.js';
 import { TRAINING_PAGES } from './trainingpage.js';
 import { SLEEP_PAGES } from './sleeppage.js';
@@ -29,7 +28,7 @@ const PATHS_WITH_NOTES = ['', 'patterns'];
 // Journal is writing already.
 const PAGE_WITHOUT_NOTES = 'journal';
 const NAMED_PAGES = {
-  ...smallTrackerPages({ calendar, optionTable }),
+  ...smallTrackerPages({ calendar }),
   training: { title: 'Training', trackerIds: ['training'], ...TRAINING_PAGES },
   sleep: { title: 'Sleep', trackerIds: ['sleep'], ...SLEEP_PAGES },
   fasting: { title: 'Fasting', trackerIds: ['fasting'], ...FASTING_PAGES },
@@ -45,7 +44,7 @@ const NAMED_PAGES = {
   people: {
     title: 'People',
     trackerIds: PEOPLE_TRACKERS.map(({ id }) => id),
-    ...peoplePages({ monthCalendar: calendar, optionTable }),
+    ...peoplePages({ monthCalendar: calendar }),
   },
   journal: { title: 'Journal', trackerIds: ['journal'], ...JOURNAL_PAGES },
   habits: { title: 'Habits', trackerIds: [HABITS.id], ...habitPages() },
@@ -109,11 +108,6 @@ function calendar(tracker, readings, today, detailOn = () => '', onSelect = unde
   return Object.assign([nav.element, grid, reading], { redraw });
 }
 
-function optionTable(tracker, readings, today) {
-  return table(['Days', 'This month', 'Last month'], optionCounts(tracker, readings, today)
-    .map(({ option, thisMonth, lastMonth }) => [option, thisMonth, lastMonth]));
-}
-
 // Training and People are reached from the side menu; the other trackers from Log.
 export const isSideTracker = (id) => ['training', 'people'].includes(id);
 const tabHash = ({ id }) => (isSideTracker(id) ? '#/' : '#/log');
@@ -134,6 +128,7 @@ function pageLink(tracker, { path, label, inUse }, current) {
 function frame(tracker, backHash, links = []) {
   // Set before the readings load, so the focused heading is never empty or the last tracker's.
   byId('tracker-title').textContent = tracker.label;
+  byId('tracker-actions').replaceChildren();
   byId('tracker').querySelector('.back').setAttribute('href', backHash);
   const nav = byId('tracker-pages');
   nav.hidden = !links.length;

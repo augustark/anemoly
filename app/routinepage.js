@@ -1,5 +1,4 @@
 import { localDate, dayLabel } from './trackers.js';
-import { weekdaysText } from './workout.js';
 import { doneOn, skipsOn, DAY_PARTS, ANY_TIME, EVERY_DAY } from './habits.js';
 import { tapHabit } from './habitactions.js';
 import {
@@ -12,12 +11,12 @@ import { passageOn } from './passages.js';
 import {
   el, button, field, say, note, replaceHash, isRepeatTap, saveChange, saveWithUndo, setPageAdd, redrawPage,
 } from './ui.js';
-import { openMenu } from './menu.js';
 import { routineProgress } from './daily.js';
 import { changeTrackers, entriesOfTrackers, entriesOn } from './store.js';
 import { UNITS } from './units.js';
 import { dayPicker, textInput } from './planspage.js';
-import { daysText, choiceSwitch, moreButton } from './habitparts.js';
+import { daysText, choiceSwitch, moreButton, inSentence } from './habitparts.js';
+import { entryRows, doneToggle, titleAction } from './trackerparts.js';
 
 const LIST_HASH = '#/tracker/habits/routines';
 const KIND_LABELS = { habit: 'Habit', tracker: 'Tracker', text: 'Text', question: 'Question', reading: 'Reading' };
@@ -66,12 +65,16 @@ export function progressText(routine, data, date) {
   return done === total ? 'All done' : `${done} of ${total}`;
 }
 
-export function routineRows(routines, data, date) {
-  return el('ul', { className: 'entry-rows' }, ...routines.map((routine) => el('li', {},
-    el('div', { className: 'what' },
-      el('a', { className: 'open-row', href: runHash(routine.id) }, routine.name),
-      el('span', { className: 'detail' }, [routine.cue, daysText(routine.days)].filter(Boolean).join(', '))),
-    el('span', { className: 'muted small' }, progressText(routine, data, date)))));
+// With isWhole each row says its days too, as the Routines list does.
+export function routineRows(routines, data, date, { isWhole = false } = {}) {
+  const open = (id) => () => { location.hash = runHash(id); };
+  return entryRows(routines.map((routine) => {
+    const progress = progressText(routine, data, date);
+    const detail = isWhole
+      ? [routine.cue, inSentence(daysText(routine.days)), /^\d/.test(progress) ? progress : progress.toLowerCase()]
+      : [routine.cue];
+    return { key: routine.id, name: routine.name, detail: detail.filter(Boolean).join(', '), onOpen: open(routine.id), ...(isWhole ? { onward: true } : { value: progress, isQuiet: true }) };
+  }));
 }
 
 export function routinesView() {
@@ -82,7 +85,7 @@ export function routinesView() {
       setPageAdd('Add a routine', () => { location.hash = editHash('new'); });
       const routines = routineList(data.routineRecords);
       element.replaceChildren(routines.length
-        ? routineRows(routines, data, localDate())
+        ? routineRows(routines, data, localDate(), { isWhole: true })
         : note('No routines yet. The + button adds one.'));
     },
   };
@@ -90,7 +93,7 @@ export function routinesView() {
 
 export function runView(item, refresh) {
   const { id, date, invalid } = runAddress(item);
-  const day = el('p', { className: 'muted small' });
+  const day = el('p', { className: 'muted small subtitle' });
   const bar = el('div', { className: 'step-bar', 'aria-hidden': 'true' });
   const element = el('div', {});
   const updates = [];
@@ -104,7 +107,7 @@ export function runView(item, refresh) {
       if (!isRepeatTap(`step ${stepId}`)) saveChange(write, refresh);
     }, { 'aria-label': `${text}: ${name}` });
     updates.push((data) => node.setAttribute('aria-pressed', String(isDone(data))));
-    return node;
+    return doneToggle(node);
   }
 
   const tickButton = (routineId, step, name, text = 'Done') => toggle(step, name, text,
@@ -212,7 +215,7 @@ export function runView(item, refresh) {
       if (!built) {
         built = true;
         await build(data, routine);
-        element.prepend(el('div', { className: 'page-more' }, moreButton('this routine', () => [
+        titleAction(moreButton('this routine', () => [
           [{ name: 'Edit', run: () => { location.hash = editHash(id); } }],
           [{
             name: 'Remove',
@@ -222,9 +225,9 @@ export function runView(item, refresh) {
               await saveWithUndo('Removed. Its past days stay.', () => removeRoutine(id), load, redrawPage);
             },
           }],
-        ])));
+        ]));
       }
-      day.textContent = [routine.cue, dayLabel(date, localDate()), progressText(routine, { ...data, dayEntries: await entriesOn(date) }, date)]
+      day.textContent = [routine.cue, date !== localDate() && dayLabel(date, localDate()), progressText(routine, { ...data, dayEntries: await entriesOn(date) }, date)]
         .filter(Boolean).join(', ');
       const steps = routine.steps.filter((step) => !describeStep(step, data.habits, data.settings).hidden);
       const dayEntries = await entriesOn(date);
@@ -254,12 +257,12 @@ export function editView(item, refresh) {
   }
 
   function build() {
-    const name = textInput({ maxLength: ROUTINE_NAME_LIMIT, value: draft.name, placeholder: 'Name', 'aria-label': 'Name' });
+    const name = textInput({ maxLength: ROUTINE_NAME_LIMIT, value: draft.name, placeholder: 'Name', 'aria-label': 'Name', className: 'boxed' });
     const cue = textInput({ maxLength: ROUTINE_CUE_LIMIT, value: draft.cue, placeholder: 'After washing dishes' });
     name.onchange = () => { draft.name = name.value; persist(); };
     cue.onchange = () => { draft.cue = cue.value; persist(); };
     const part = choiceSwitch('Time of day', DAY_PARTS, draft.part, (next) => { draft.part = next; persist(); });
-    const days = dayPicker('Days');
+    const days = dayPicker('Days', { isInitials: true });
     days.show(draft.days);
     days.element.addEventListener('click', ({ target }) => {
       if (!target.closest('button')) return;
@@ -273,6 +276,10 @@ export function editView(item, refresh) {
     const text = textInput({ maxLength: STEP_TEXT_LIMIT });
     const choiceField = field(KIND_LABELS.habit, choice);
     const textField = field(TYPED_FIELD_LABELS.text, text);
+    choiceField.classList.add('beside');
+    const kindField = field('Kind', kind);
+    kindField.classList.add('beside');
+    const stepCount = el('span', { className: 'muted small' });
     const ideas = el('datalist', { id: QUESTION_IDEAS_ID }, ...QUESTION_IDEAS.map((idea) => el('option', { value: idea })));
 
     const offer = () => {
@@ -308,6 +315,7 @@ export function editView(item, refresh) {
     };
     const swapped = (from, to) => draft.steps.map((step, index, all) => (index === from ? all[to] : index === to ? all[from] : step));
     function draw() {
+      stepCount.textContent = draft.steps.length || '';
       list.replaceChildren(...draft.steps.map((step, index) => {
         const described = describeStep(step, habits, settings);
         const key = STEP_KINDS.find((candidate) => step[candidate] !== undefined);
@@ -345,11 +353,12 @@ export function editView(item, refresh) {
     draw();
     offer();
     element.replaceChildren(
-      el('div', { className: 'card' }, field('Name', name), field('Cue (optional)', cue)),
+      name,
+      el('div', { className: 'card' }, el('h2', {}, 'Routine'), field('Cue (optional)', cue)),
       el('div', { className: 'card' }, el('h2', {}, 'Time of day'), part),
       el('div', { className: 'card' }, days.element),
-      el('div', { className: 'card' }, el('h2', {}, 'Steps'), list),
-      el('div', { className: 'card' }, el('h2', {}, 'Add a step'), field('Kind', kind), choiceField, textField, ideas,
+      el('div', { className: 'card' }, el('div', { className: 'headed' }, el('h2', {}, 'Steps'), stepCount), list),
+      el('div', { className: 'card' }, el('h2', {}, 'Add a step'), kindField, choiceField, textField, ideas,
         el('div', { className: 'actions' }, include)));
   }
 

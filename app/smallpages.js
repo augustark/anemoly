@@ -1,22 +1,25 @@
 // The one-page trackers: a month of ticks or choices, and the hours worked.
 import { TRACKERS, DAY_DETAILS, localDate, shiftDay, dayLabel, nearLabel, parseNumber } from './trackers.js';
 import { monthStart, addMonths } from './due.js';
-import { WEEKDAYS, weekdaysText, inWeekOrder, startOfWeek } from './workout.js';
+import { weekdaysText, inWeekOrder, startOfWeek } from './workout.js';
 import { readingsOf, monthCounts, lastDate, usualWeekdays, usualValue, usualByWeekday, weekTotals } from './facts.js';
 import { usualRange } from './daily.js';
 import { measured } from './compare.js';
 import { NOTED, detailsOn, minuteSums, planDayReading } from './daydetails.js';
 import { detailFields, saveDayDetails } from './daypanel.js';
-import { el, button, field, note, factList, isOn, saveChange, setPageAdd, say, offNote, isRepeatTap } from './ui.js';
+import { el, button, field, note, isOn, saveChange, setPageAdd, say, offNote, isRepeatTap } from './ui.js';
 import { entriesOfTrackers, getSettings, changeTracker, saveValue } from './store.js';
 import { openSheet } from './sheet.js';
 import { textInput } from './planspage.js';
-import { section, small, latestReading, historyByWeek, usualRuler, monthWord } from './trackerparts.js';
+import {
+  section, small, historyByWeek, monthWord, facts, inlineReading, foldRow, doneToggle, monthCountsTable, weekdayName, percent,
+} from './trackerparts.js';
 
 export const HOURS_PAGE = 'work';
 export const SMALL_PAGE_IDS = ['meditation', 'medication', 'spiritual', 'helping', 'food', 'water', 'symptoms', 'leisure', HOURS_PAGE];
 const FEWEST_WEEKS_FOR_USUAL = 4;
 const WEEKS_COMPARED = 12;
+const BAND_HOURS = 60;
 
 const days = (count) => `${count} ${count === 1 ? 'day' : 'days'}`;
 
@@ -58,8 +61,13 @@ function readingControl(tracker, save) {
     if (!tracker.options) return Boolean(saved);
     return isMany ? Boolean(saved?.includes(choice)) : saved === choice;
   };
+  // A plain tick is a row with its Done; choices are chips.
+  const element = tracker.options
+    ? el('div', { className: 'chips', role: 'group', 'aria-label': tracker.label }, ...buttons)
+    : el('ul', { className: 'entry-rows' }, el('li', {},
+      el('div', { className: 'what' }, el('span', {}, tracker.label)), doneToggle(Object.assign(buttons[0], { ariaLabel: `${tracker.label}: done` }))));
   return {
-    element: el('div', { className: 'chips', role: 'group', 'aria-label': tracker.label }, ...buttons),
+    element,
     show(value) {
       saved = value;
       buttons.forEach((node, index) => node.setAttribute('aria-pressed', String(isPressed(choices[index]))));
@@ -85,7 +93,7 @@ function dayFields(tracker, date, current, refresh) {
   };
 }
 
-function monthView(tracker, { calendar, optionTable }) {
+function monthView(tracker, { calendar }) {
   return (refresh) => {
     const head = el('div', {});
     const todayHost = el('div', {});
@@ -125,13 +133,15 @@ function monthView(tracker, { calendar, optionTable }) {
         const last = lastDate(readings);
         const usual = usualWeekdays(readings, today);
         const usualAmount = tracker.type === 'number' ? usualValue(readings, today) : null;
-        head.replaceChildren(...latestReading(`In ${monthWord(today)}`, days(thisMonth),
-          [`Last time: ${last ? dayLabel(last, today) : 'not yet'}.`, usual && (weekdaysText(usual) ? `Usually ${weekdaysText(usual)}.` : 'No usual days.')]
+        const lastDay = last ? dayLabel(last, today).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase()) : 'not yet';
+        head.replaceChildren(inlineReading(days(thisMonth), `in ${monthWord(today)}`), ...[
+          [`Last time: ${lastDay}.`, usual && (weekdaysText(usual) ? `Usually ${weekdaysText(usual)}.` : 'No usual days.')]
             .filter(Boolean).join(' '),
-          usualAmount !== null && `Usually ${measured(usualAmount, tracker.unit)} on a logged day.`));
+          usualAmount !== null && `Usually ${measured(usualAmount, tracker.unit)} on a logged day.`,
+        ].filter(Boolean).map((line) => el('p', { className: 'muted' }, line)));
         if (!month) {
           month = calendar(tracker, marked, today, (date) => detailsOn(records, date, tracker.id)?.note ?? '', undefined, openDay);
-          head.after(...month, small('Tap a day to change it.'));
+          head.after(...month, small(NOTED.includes(tracker.id) ? 'Tap a day to change it, or to add minutes or a note.' : 'Tap a day to change it.'));
           todayFields = dayFields(tracker, today, current, refresh);
           todayHost.replaceChildren(section('Today', todayFields.element));
         } else month.redraw();
@@ -140,11 +150,11 @@ function monthView(tracker, { calendar, optionTable }) {
         const sums = NOTED.includes(tracker.id) ? minuteSums(records, tracker.id, readings, today) : null;
         const lastMonthStart = addMonths(monthStart(today), -1);
         foot.replaceChildren(
-          section('By month', factList([
-            [monthWord(today), [days(thisMonth), sums && `${sums.thisMonth} min`].filter(Boolean).join(', ')],
-            [monthWord(lastMonthStart), [days(lastMonth), sums && `${sums.lastMonth} min`].filter(Boolean).join(', ')],
+          section('By month', facts([
+            [monthWord(today), days(thisMonth), sums?.thisMonth ? `${sums.thisMonth} min` : ''],
+            [monthWord(lastMonthStart), days(lastMonth), sums?.lastMonth ? `${sums.lastMonth} min` : ''],
           ])),
-          ...(tracker.options ? [section('By option', optionTable(tracker, readings, today))] : []));
+          ...(tracker.options ? [section('By option', monthCountsTable(tracker, readings, today))] : []));
         return undefined;
       },
     };
@@ -174,15 +184,19 @@ function hoursView(tracker) {
       input.focus();
     }
 
-    function weekRuler(readings, total, today) {
+    function weekBand(readings, total, today) {
       const thisWeek = startOfWeek(today);
       const past = Array.from({ length: WEEKS_COMPARED }, (_, index) => weekSum(readings, shiftDay(thisWeek, -7 * (index + 1))))
         .filter(Boolean);
       const range = usualRange(past, FEWEST_WEEKS_FOR_USUAL);
       if (!range) return [];
-      const to = Math.ceil(Math.max(range.high, total, 40) / 10) * 10 + 10;
-      return [usualRuler({ to, ...range, now: total, ticks: [[0, '0'], [to, String(to)]] }),
-        small(`Usual for you: ${[...new Set([Math.round(range.low), Math.round(range.high)])].join(' to ')} hours a week`)];
+      const to = Math.ceil(Math.max(range.high, total, BAND_HOURS) / 10) * 10;
+      const at = (hours) => percent(hours / to);
+      return [el('div', { className: 'band' },
+        el('div', { className: 'track', 'aria-hidden': 'true' },
+          el('span', { className: 'usual-part', style: `left: ${at(range.low)}; width: ${at(range.high - range.low)}` }),
+          el('span', { className: 'now', style: `left: ${at(total)}` })),
+        el('p', {}, `Usual for you: ${[...new Set([Math.round(range.low), Math.round(range.high)])].join(' to ')} hours a week`))];
     }
 
     return {
@@ -204,18 +218,18 @@ function hoursView(tracker) {
           return el('li', {}, el('div', { className: 'what' }, el('span', {}, nearLabel(date, today)),
             el('span', { className: 'detail' }, hours === undefined ? 'No reading' : hoursText(hours))), control);
         };
-        const older = earlier.length ? el('details', {}, el('summary', {}, 'Earlier weeks'), ...historyByWeek(
+        const older = earlier.length ? foldRow('Earlier weeks', ...historyByWeek(
           earlier.map(([date, hours]) => ({
             date, key: date, name: dayLabel(date, today), value: hoursText(hours), onOpen: () => ask(date, hours),
           })), (items) => hoursText(items.reduce((total, { date }) => total + readings.get(date), 0)), today)) : null;
         element.replaceChildren(
-          ...latestReading('This week', hoursText(thisWeek ?? 0)),
-          ...weekRuler(readings, thisWeek ?? 0, today),
-          factList([['Last week', lastWeek === null ? 'No readings' : hoursText(lastWeek)]]),
+          inlineReading(hoursText(thisWeek ?? 0), 'this week'),
+          ...weekBand(readings, thisWeek ?? 0, today),
+          facts([['Last week', lastWeek === null ? 'No readings' : hoursText(lastWeek)]], { hasSmallUnits: true }),
           section('This week', el('ul', { className: 'entry-rows' }, ...week.map(row))),
           section('Usual by weekday', usual?.length
-            ? factList(inWeekOrder(usual.map(({ day }) => day)).map((day) =>
-              [WEEKDAYS[day], hoursText(Math.round(usual.find((one) => one.day === day).average * 10) / 10)]))
+            ? facts(inWeekOrder(usual.map(({ day }) => day)).map((day) =>
+              [weekdayName(day), hoursText(Math.round(usual.find((one) => one.day === day).average * 10) / 10)]), { hasSmallUnits: true })
             : note(usual ? 'No usual hours yet.' : 'Usual hours appear after 4 weeks of readings.')),
           ...(older ? [older] : []));
         return undefined;

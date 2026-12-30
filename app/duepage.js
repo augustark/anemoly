@@ -1,5 +1,6 @@
 import { AMOUNT_RULES, localDate, nearLabel, parseNumber, formatAmount } from './trackers.js';
 import { openSheet } from './sheet.js';
+import { inlineReading } from './trackerparts.js';
 import {
   REPEATS, DUE_NAME_LIMIT, DUE_NOTE_LIMIT, openItems, dueValue, planDone, planUndo, planCorrection, canUndo,
   isOpen, fullDate, pastOccurrences, pastStatement, lastDone, costId,
@@ -408,9 +409,10 @@ function duePageView(tracker) {
       open(`Add to ${tracker.label}`, form, () => {});
     }
 
-    const line = (key, name, details, onOpen) => el('li', {}, el('div', { className: 'what' },
+    const line = (key, name, detail, onOpen, side, sideClass) => el('li', {}, el('div', { className: 'what' },
       button(name, onOpen, { className: 'open-row', 'data-key': key }),
-      ...details.filter(Boolean).map((detail) => el('span', { className: 'detail' }, detail))));
+      ...(detail ? [el('span', { className: 'detail' }, detail)] : [])),
+    ...(side ? [el('span', { className: sideClass }, side)] : []));
 
     function draw() {
       const today = localDate();
@@ -418,23 +420,23 @@ function duePageView(tracker) {
       const done = lastDone(records, tracker);
       const lastOf = (name) => {
         const found = done.find(({ record }) => record.value.name === name);
-        return found ? `${word} ${fullDate(found.record.value.doneOn)}` : '';
+        if (found) return `${word} ${fullDate(found.record.value.doneOn)}`;
+        return tracker.yearly ? '' : 'Never done';
       };
       const focused = element.contains(document.activeElement) ? document.activeElement.dataset.key : null;
       element.replaceChildren(
         ...(next ? [
-          el('p', { className: 'muted reading-label' }, next.record.value.name),
-          el('p', { className: 'reading' }, nearLabel(next.date, today)),
+          inlineReading(next.record.value.name, `${next.date < today ? 'since ' : ''}${nearLabel(next.date, today).replace(/^(Today|Tomorrow|Yesterday)$/, (name) => name.toLowerCase())}`),
           el('p', { className: 'muted' }, [lastOf(next.record.value.name), next.record.value.note].filter(Boolean).join('. ')),
           el('div', { className: 'actions' },
             ...(tracker.yearly ? [] : [Object.assign(doneButton(next, refresh), { className: 'main' })]),
             button('Edit', () => openItem(next.record.id), { 'aria-label': `Edit ${next.record.value.name}`, 'data-key': 'next' })),
         ] : [note('Nothing coming up. The + button adds one.')]),
         ...(later.length ? [el('h2', {}, 'Later'), el('ul', { className: 'entry-rows' }, ...later.map(({ record, date }) =>
-          line(record.id, record.value.name, [nearLabel(date, today), lastOf(record.value.name)], () => openItem(record.id))))] : []),
+          line(record.id, record.value.name, lastOf(record.value.name), () => openItem(record.id), nearLabel(date, today), 'row-side')))] : []),
         ...(done.length ? [el('h2', {}, 'Done'), el('ul', { className: 'entry-rows' }, ...done.map((one) => {
           const { name, doneOn, cost, note: text } = one.record.value;
-          return line(`done ${chainOf(one)}`, name, [fullDate(doneOn), cost != null && formatAmount(cost), text], () => openDone(chainOf(one)));
+          return line(`done ${chainOf(one)}`, `${name}, ${fullDate(doneOn)}`, text, () => openDone(chainOf(one)), cost != null && formatAmount(cost), 'value');
         }))] : []));
       if (focused) element.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
     }

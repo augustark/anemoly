@@ -4,6 +4,15 @@ import { el, button } from './ui.js';
 import { icon } from './trackerparts.js';
 
 const WEEKDAYS_ONLY = '01234';
+const SHORTEST_FIRST_WORD = 3;
+
+export function shortHabitName({ name }) {
+  const [first, second] = name.split(' ');
+  return first.length < SHORTEST_FIRST_WORD && second ? `${first} ${second}` : first;
+}
+
+// "Every day" reads "every day" after a comma; weekday names keep their capital.
+export const inSentence = (days) => (days.startsWith('Every') || days.startsWith('No ') || days === 'Weekdays' ? days.toLowerCase() : days);
 
 export function daysText(days = []) {
   if (!days.length) return 'No days';

@@ -1,5 +1,5 @@
 import { localDate, dayLabel, nearLabel, shiftDay } from './trackers.js';
-import { monthStart, addMonths } from './due.js';
+import { monthStart, addMonths, dayAndMonth } from './due.js';
 import { startOfWeek, weekOrder, WEEKDAYS } from './workout.js';
 import {
   HABITS, HABIT_NAME_LIMIT, SKIP_REASON_LIMIT, FIRST_HABIT_ID, DAY_PARTS, ANY_TIME, EVERY_DAY, habitList, habitDays,
@@ -13,13 +13,14 @@ import { ROUTINE_SOURCES, routineList, routinesOn, routineDays, runHash } from '
 import { routinesView, runView, editView, routineRows } from './routinepage.js';
 import { SLEEP_TIMES } from './sleep.js';
 import {
-  el, button, field, note, factList, isOn, isRepeatTap, guarded, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage,
+  el, button, note, field, isOn, isRepeatTap, guarded, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage,
 } from './ui.js';
 import { openSheet } from './sheet.js';
 import { dayPicker, textInput } from './planspage.js';
-import { daysText, choiceSwitch, moreButton } from './habitparts.js';
+import { daysText, choiceSwitch, moreButton, shortHabitName, inSentence } from './habitparts.js';
 import {
-  section, small, historyByWeek, weeklyCycle, weekdayName, findingsSection, comparedWithSleep,
+  section, small, historyByWeek, weeklyCycle, weekdayName, findingsSection, comparedWithSleep, facts, pageLink, foldRow, doneToggle,
+  titleAction, olderStrength, choiceRow, monthWord, entryRows,
 } from './trackerparts.js';
 import { getSettings, entriesOfTrackers, entriesOn } from './store.js';
 
@@ -90,18 +91,12 @@ const view = (render) => (refresh) => {
   return { element, show: (data) => redraw(element, render(data, refresh, localDate())) };
 };
 
-const fold = (title, ...children) => {
-  const node = el('details', {}, el('summary', {}, title), ...children);
-  node.dataset.fold = title;
-  return node;
-};
-
 function doneButton(habit, date, isDone, refresh) {
   const node = button('Done', () => {
     if (!isRepeatTap(`habit ${habit.id}`)) saveChange(() => tapHabit(habit.id, date), refresh);
   }, { 'aria-label': `Done: ${habit.name}`, 'aria-pressed': String(isDone) });
   node.dataset.key = `done-${habit.id}`;
-  return node;
+  return doneToggle(node);
 }
 
 const skipText = (why, date, today) => `${date === today ? 'Not today' : 'Not that day'}${why ? `: ${why}` : ''}`;
@@ -174,7 +169,7 @@ function weekGrid(data, habits, today) {
   const count = habits.reduce((total, habit) => total + week.filter((date) => stateOf(habit, date) === 'yes').length, 0);
   return el('div', { className: 'day-grid habit-grid', role: 'img', 'aria-label': `Each habit this week, ${count} ticks` },
     el('span', {}), ...weekOrder().map((day) => el('b', {}, WEEKDAYS[day][0])),
-    ...habits.flatMap((habit) => [el('span', {}, habit.name),
+    ...habits.flatMap((habit) => [el('span', {}, shortHabitName(habit)),
       ...week.map((date) => el('i', { className: date > today ? (plannedOn(habit, date) ? '' : 'off') : stateOf(habit, date) }))]));
 }
 
@@ -193,11 +188,11 @@ const overview = view((data, refresh, today) => {
       [[habit.part ?? ANY_TIME, skips.has(habit.id) && skipText(skips.get(habit.id), today, today)].filter(Boolean).join(', '),
         !skips.has(habit.id) && remarkOn(data, habit, today, today)],
       doneButton(habit, today, done.has(habit.id), refresh)))) : note('Nothing planned today.')),
-    ...(others.length ? [fold('Not planned today', rows(others.map((habit) => habitRow(habit, [daysText(habit.days ?? EVERY_DAY)],
+    ...(others.length ? [foldRow('Not planned today', rows(others.map((habit) => habitRow(habit, [daysText(habit.days ?? EVERY_DAY)],
       doneButton(habit, today, done.has(habit.id), refresh)))))] : []),
     ...(routines.length ? [section('Routines', routineRows(routines, data, today))] : []),
     ...(active.length ? [section('This week', weekGrid(data, active, today), small(GRID_WORDS))] : []),
-    ...(away.length ? [fold('Put away', rows(away.map((habit) => habitRow(habit, ['Its days are kept'],
+    ...(away.length ? [foldRow('Put away', rows(away.map((habit) => habitRow(habit, ['Its days are kept'],
       button('Bring back', () => saveChange(() => putHabitAway(habit.id, false), refresh), { 'aria-label': `Bring back: ${habit.name}` })))))] : []),
   ];
 });
@@ -229,11 +224,14 @@ function habitGrid(data, habit, today) {
   const skipped = skippedDays(data.records, habit.id);
   const dates = fourWeekDates(today);
   const count = dates.filter((date) => done.has(date)).length;
-  return el('div', { className: 'day-grid', role: 'img', 'aria-label': `${habit.name}: done on ${count} of the last ${dates.length} days` },
+  return el('div', { className: 'day-grid habit-grid', role: 'img', 'aria-label': `${habit.name}: done on ${count} of the last ${dates.length} days` },
     el('span', {}), ...weekOrder().map((day) => el('b', {}, WEEKDAYS[day][0])),
     ...dates.flatMap((date, index) => [
-      ...(index % 7 ? [] : [el('span', {}, `${Number(date.slice(8))}/${Number(date.slice(5, 7))}`)]),
-      el('i', { className: done.has(date) ? 'yes' : skipped.has(date) ? 'skip' : date <= today && !plannedOn(habit, date) ? 'off' : '' }),
+      ...(index % 7 ? [] : [el('span', {}, dayAndMonth(date))]),
+      el('i', {
+        className: done.has(date) ? 'yes' : skipped.has(date) ? 'skip' : date <= today && !plannedOn(habit, date) ? 'off' : '',
+        style: done.has(date) ? `opacity: ${olderStrength(Math.floor(index / 7), WEEKS_SHOWN)}` : '',
+      }),
     ]));
 }
 
@@ -275,26 +273,26 @@ function habitView(id, refresh) {
         },
       }],
     ];
+    titleAction(moreButton(habit.name, groups));
     return [
-      el('div', { className: 'page-more' }, el('p', { className: 'muted' },
-        habit.away ? 'Put away' : `${habit.part ?? ANY_TIME}, ${daysText(habit.days ?? EVERY_DAY)}`), moreButton(habit.name, groups)),
+      el('p', { className: 'muted subtitle' },
+        habit.away ? 'Put away' : `${habit.part ?? ANY_TIME}, ${inSentence(daysText(habit.days ?? EVERY_DAY))}`),
       ...(habit.away
         ? [button('Bring back', () => saveChange(() => putHabitAway(id, false), refresh))]
         : [section('Today', el('div', { className: 'actions' }, doneButton(habit, today, isDone, refresh), skip,
           ...(isDone ? [button(noteWord(data, habit, today), () => askNote(data, habit, today, refresh))] : [])),
         ...(remarkOn(data, habit, today, today) ? [small(remarkOn(data, habit, today, today))] : []))]),
       section('Last 4 weeks', habitGrid(data, habit, today), small(GRID_WORDS),
-        el('a', { className: 'workout-link', href: `${PAGE_HASH}/history` }, 'Change an earlier day')),
-      section('What is usual', factList([
-        ['Usually', usualDays(recent)],
-        ...(recent.length < FEWEST_DAYS_FOR_USUAL ? [] : [['Weekdays', mostOftenOn(recent)]]),
-        ['This month', inMonth(thisMonth)],
-        ['Last month', inMonth(addMonths(thisMonth, -1))],
+        pageLink('Change an earlier day', `${PAGE_HASH}/history`)),
+      section('What is usual', facts([
+        ['Usually', usualDays(recent), recent.length < FEWEST_DAYS_FOR_USUAL ? '' : mostOftenOn(recent)],
+        [monthWord(thisMonth), inMonth(thisMonth)],
+        [monthWord(addMonths(thisMonth, -1)), inMonth(addMonths(thisMonth, -1))],
         ['Last done', last ? dayLabel(last, today) : 'Not yet'],
       ])),
-      ...(written.length ? [section('Notes', rows(written.map((date) => el('li', {},
-        el('div', { className: 'what' }, el('a', { className: 'open-row', href: dayHash(date) }, dayLabel(date, today)),
-          el('span', { className: 'detail' }, remarkOn(data, habit, date, today)))))))] : []),
+      ...(written.length ? [section('Notes', entryRows(written.map((date) => ({
+        key: date, name: dayLabel(date, today), note: remarkOn(data, habit, date, today), onward: true, onOpen: () => go(dayHash(date)),
+      }))))] : []),
     ];
   })(refresh);
 }
@@ -322,9 +320,9 @@ function habitEditView(item, refresh) {
         ? { id: found.id, name: found.name, part: found.part ?? ANY_TIME, days: found.days ?? EVERY_DAY }
         : { name: '', part: ANY_TIME, days: EVERY_DAY };
       document.getElementById('tracker-title').textContent = found ? 'Edit habit' : 'Add a habit';
-      const name = textInput({ maxLength: HABIT_NAME_LIMIT, value: draft.name, placeholder: 'Name', 'aria-label': 'Name' });
+      const name = textInput({ maxLength: HABIT_NAME_LIMIT, value: draft.name, placeholder: 'Name', 'aria-label': 'Name', className: 'boxed' });
       name.onchange = () => { draft.name = name.value; persist(); };
-      const picker = dayPicker('Days');
+      const picker = dayPicker('Days', { isInitials: true });
       picker.show(draft.days);
       picker.element.addEventListener('click', ({ target }) => {
         if (!target.closest('button')) return;
@@ -332,7 +330,7 @@ function habitEditView(item, refresh) {
         persist();
       });
       element.replaceChildren(
-        el('div', { className: 'card' }, field('Name', name)),
+        name,
         el('div', { className: 'card' }, el('h2', {}, 'Time of day'),
           choiceSwitch('Time of day', DAY_PARTS, draft.part, (part) => { draft.part = part; persist(); })),
         el('div', { className: 'card' }, picker.element,
@@ -362,9 +360,9 @@ const historyView = view((data, refresh, today) => {
       detail: names.join(', ') || 'Nothing logged',
       note: active.map((habit) => {
         const remark = remarkOn(data, habit, day, today);
-        return remark && `${habit.name}. ${remark}`;
+        return remark && `${shortHabitName(habit)}. ${remark}`;
       }).filter(Boolean).join('\n'),
-      value: '',
+      onward: true,
       onOpen: () => go(dayHash(day)),
     });
   }
@@ -399,9 +397,9 @@ function dayView(item, refresh) {
     const routines = routineList(data.routineRecords);
     return [
       section('Habits', planned.length ? rows(planned.map(row)) : note('Nothing planned that day.')),
-      ...(others.length ? [fold('Not planned that day', rows(others.map(row)))] : []),
-      ...(steps.length ? [section('Routine steps', factList(steps.map(({ name, texts }) => [name, texts.join(', ')])))] : []),
-      ...routines.map(({ id, name }) => el('a', { className: 'workout-link routine-link', href: runHash(id, item, today) }, `Open ${name}`)),
+      ...(others.length ? [foldRow('Not planned that day', rows(others.map(row)))] : []),
+      ...(steps.length ? [section('Routine steps', facts(steps.map(({ name, texts }) => [name, '', texts.join(', ')])))] : []),
+      ...routines.map(({ id, name }) => pageLink(`Open ${name}`, runHash(id, item, today))),
     ];
   })(refresh);
 }
@@ -417,30 +415,29 @@ const patternsView = view((data, refresh, today) => {
   if (!active.length) return [note('No habits yet.')];
   const recentOf = new Map(active.map(({ id }) => [id, recentDone(data, id, today)]));
   const panel = el('div', {});
-  const tabs = active.map((habit) => button(habit.name, () => show(habit)));
+  const tabs = active.map((habit) => button(shortHabitName(habit), () => show(habit)));
   function show(chosen) {
     patternOf = chosen.id;
     tabs.forEach((tab, index) => tab.setAttribute('aria-pressed', String(active[index] === chosen)));
     const recent = recentOf.get(chosen.id);
     const values = byWeekday(recent);
     panel.replaceChildren(
-      section('Weekly cycle', ...(recent.length < FEWEST_DAYS_FOR_USUAL ? [note(`${NOT_ENOUGH}.`)] : weeklyCycle({
+      ...(recent.length < FEWEST_DAYS_FOR_USUAL ? [note(`${NOT_ENOUGH}.`)] : weeklyCycle({
         statement: `${mostOftenOn(recent)}.`,
         values,
         peak: values.indexOf(Math.max(...values)),
-        words: String,
+        words: (count) => `${count} of ${WEEKS_SHOWN}`,
         caption: 'Each column: days it was done, over the last 4 weeks.',
-      }))),
-      findingsSection([watchId(chosen.id)], chosen.name),
-      section('Compared with Sleep', ...comparedWithSleep(data.sleepRecords, today, [{
-        name: chosen.name, what: `“${chosen.name}” done`, marked: new Set(habitDays(data.records, chosen.id, today).keys()),
-      }])));
+      })));
   }
   show(active.find(({ id }) => id === patternOf) ?? active[0]);
   return [
-    section('What is usual', factList(active.map(({ id, name }) => [name, usualDays(recentOf.get(id))]))),
-    ...(tabs.length > 1 ? [el('div', { className: 'chips', role: 'group', 'aria-label': 'Habit' }, ...tabs)] : []),
-    panel,
+    section('What is usual', facts(active.map(({ id, name }) => [name, usualDays(recentOf.get(id))]))),
+    section('Weekly cycle', ...(tabs.length > 1 ? [choiceRow('Habit', tabs)] : []), panel),
+    findingsSection(active.map(({ id }) => watchId(id)), 'Habits'),
+    section('Compare with Sleep', ...comparedWithSleep(data.sleepRecords, today, active.map((habit) => ({
+      name: shortHabitName(habit), what: `“${habit.name}” done`, marked: new Set(habitDays(data.records, habit.id, today).keys()),
+    })))),
   ];
 });
 

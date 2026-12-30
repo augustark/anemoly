@@ -61,13 +61,14 @@ export function orderedRows(list, emptyFocus, removed = () => {}) {
   };
 }
 
-export function dayPicker(legend) {
+export function dayPicker(legend, { isInitials = false } = {}) {
   const isChosen = (node) => node.getAttribute('aria-pressed') === 'true';
-  const buttons = WEEKDAYS.map((name) => button(name, ({ currentTarget }) =>
-    currentTarget.setAttribute('aria-pressed', String(!isChosen(currentTarget))), { 'aria-pressed': 'false' }));
+  const buttons = WEEKDAYS.map((name) => button(isInitials ? name[0] : name, ({ currentTarget }) =>
+    currentTarget.setAttribute('aria-pressed', String(!isChosen(currentTarget))),
+  { 'aria-pressed': 'false', ...(isInitials && { 'aria-label': name }) }));
   return {
     element: el('fieldset', { className: 'watch-picker' }, el('legend', {}, legend),
-      el('div', { className: 'options weekdays' }, ...weekOrder().map((day) => buttons[day]))),
+      el('div', { className: isInitials ? 'options initials' : 'options weekdays' }, ...weekOrder().map((day) => buttons[day]))),
     read: () => buttons.flatMap((node, day) => (isChosen(node) ? [day] : [])),
     show: (days = []) => buttons.forEach((node, day) => node.setAttribute('aria-pressed', String(days.includes(day)))),
   };

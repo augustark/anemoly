@@ -1,8 +1,8 @@
 import { localDate, shiftDay, dayLabel, nearLabel } from './trackers.js';
 import { addMonths, monthStart, nextAnniversary, isOpen } from './due.js';
 import { EVENT, occurrences } from './events.js';
-import { readingsOf, usualWeekdays, lastDate } from './facts.js';
-import { WEEKDAYS, weekdaysText, weekOrder, startOfWeek } from './workout.js';
+import { readingsOf, usualWeekdays, daysPerWeek, lastDate } from './facts.js';
+import { WEEKDAYS, weekOrder, startOfWeek } from './workout.js';
 import {
   PERSON, PEOPLE_DETAILS, PEOPLE_TRACKERS, PERSON_NAME_LIMIT, personList, planPerson, planRemovePerson, peopleDays,
   planNames, planClearingGroups, toggled, lastSeen, comingFor, pastFor,
@@ -11,12 +11,14 @@ import { doneButton } from './duepage.js';
 import { dateHash } from './calendardate.js';
 import { prefillDate } from './calendarpage.js';
 import {
-  el, button, say, note, factList, isOn, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage, offNote, guarded,
+  el, button, note, isOn, saveChange, saveWithUndo, setPageAdd, replaceHash, redrawPage, offNote, guarded,
 } from './ui.js';
 import { entriesOfTrackers, getSettings, changeTracker, changeTrackers, readingId } from './store.js';
 import { textInput } from './planspage.js';
 import { moreButton } from './habitparts.js';
-import { section, small, latestReading, monthWord } from './trackerparts.js';
+import {
+  section, small, monthWord, facts, inlineReading, foldRow, doneToggle, titleAction, monthCountsTable,
+} from './trackerparts.js';
 
 const PEOPLE_HASH = '#/tracker/people';
 const PAST_LIMIT = 20;
@@ -72,11 +74,15 @@ const KINDS = { [EVENT.id]: 'Event', 'catch-ups': 'Catch-up', 'important-dates':
 const kindOf = (record) => KINDS[record.trackerId];
 
 // A date as a row that opens it. A catch-up that is due has Done.
-function dateRow({ record, date }, today, refresh, details = []) {
+const side = (text) => el('span', { className: 'row-side' }, text);
+
+// With a kind the day sits at the right and the kind under the name.
+function dateRow({ record, date }, today, refresh, kind) {
   const link = el('a', { className: 'open-row', href: dateHash(record.id, date) }, record.value.name);
   const isDue = record.trackerId === 'catch-ups' && !record.value.doneOn && date <= today;
-  return row(link, [nearLabel(date, today), ...details],
-    isDue ? doneButton({ record, tracker: trackerOf(record) }, refresh) : null);
+  const day = nearLabel(date, today);
+  if (isDue) return row(link, [day], doneButton({ record, tracker: trackerOf(record) }, refresh));
+  return row(link, [kind ?? day], kind ? side(day) : null);
 }
 
 function comingUp(records, today) {
@@ -102,9 +108,9 @@ function listView(refresh) {
       const people = personList(records);
       const coming = comingUp(records, today);
       element.replaceChildren(
-        ...(coming.length ? [section('Coming up', rows(coming.map((item) => dateRow(item, today, refresh, [kindOf(item.record)]))))] : []),
+        ...(coming.length ? [section('Coming up', rows(coming.map((item) => dateRow(item, today, refresh, kindOf(item.record)))))] : []),
         section('Everyone', people.length
-          ? rows(people.map(({ id, name }) => row(el('a', { className: 'open-row', href: personHash(id) }, name), [seenText(records, id, today)])))
+          ? rows(people.map(({ id, name }) => row(el('a', { className: 'open-row', href: personHash(id) }, name), [], side(seenText(records, id, today)))))
           : note('No people yet. The + button adds one.')));
     },
   };
@@ -118,7 +124,7 @@ function personDates(records, personId, today, refresh) {
     ...block('Next catch-up', catchUps.slice(0, 1).map((item) => dateRow(item, today, refresh))),
     ...block('Important dates', dates.map((item) => dateRow(item, today, refresh))),
     ...block('Coming events', events.map((item) => dateRow(item, today, refresh))),
-    ...block('Past events and catch-ups', past.slice(0, PAST_LIMIT).map((item) => dateRow(item, today, refresh, [kindOf(item.record)]))),
+    ...block('Past events and catch-ups', past.slice(0, PAST_LIMIT).map((item) => dateRow(item, today, refresh))),
   ];
   return [
     ...(blocks.length ? blocks : [note('No dates yet. The + button adds one.')]),
@@ -129,11 +135,11 @@ function personDates(records, personId, today, refresh) {
 // The name saves as it is changed. A new person is kept once there is one.
 function personView(itemId, refresh) {
   let id = itemId === 'new' ? null : decodeURIComponent(itemId);
-  const name = textInput({ maxLength: PERSON_NAME_LIMIT, placeholder: 'Name', 'aria-label': 'Name' });
-  const seen = el('p', { className: 'muted' });
+  const name = textInput({ maxLength: PERSON_NAME_LIMIT, placeholder: 'Name', 'aria-label': 'Name', className: 'name-title' });
+  const seen = el('p', { className: 'muted small' });
   const body = el('div', {});
-  const more = el('div', { className: 'page-more' });
-  const element = el('div', {}, more, el('div', { className: 'card' }, name), seen, body);
+  let more;
+  const element = el('div', {}, name, seen, body);
   let shownName = '';
 
   name.onchange = async () => {
@@ -158,7 +164,7 @@ function personView(itemId, refresh) {
     show({ records }) {
       const today = localDate();
       const person = personList(records).find((candidate) => candidate.id === id);
-      document.getElementById('tracker-title').textContent = person ? person.name : 'Add a person';
+      document.getElementById('tracker-title').textContent = person ? 'Person' : 'Add a person';
       // Removed, or an address that leads nowhere. A new person not yet saved has no record either.
       if (!person && id && (shownName || itemId !== 'new')) return replaceHash(PEOPLE_HASH);
       seen.hidden = !person;
@@ -169,7 +175,7 @@ function personView(itemId, refresh) {
       }
       if (name.value === shownName) name.value = person.name;
       shownName = person.name;
-      if (!more.firstChild) more.append(moreButton(person.name, groups));
+      more ??= titleAction(moreButton(person.name, groups)) ?? true;
       setPageAdd('Add a date', () => {
         prefillDate({ people: [id] });
         location.hash = '#/calendar/add';
@@ -226,15 +232,16 @@ function timeView({ monthCalendar }, refresh) {
       const groups = readings.get(today) ?? [];
       const inMonth = [...readings.keys()].filter((date) => monthStart(date) === monthStart(today)).length;
       const focused = element.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-      month ??= el('details', {}, el('summary', {}, 'Earlier days'));
+      month ??= foldRow('Earlier days');
       month.replaceChildren(month.firstChild, ...monthCalendar(TIME, readings, today,
         (date) => personList(records).filter(({ id }) => days.get(date)?.ids.includes(id)).map(({ name }) => name).join(', ')));
       element.replaceChildren(
-        ...latestReading(`In ${monthWord(today)}`, dayCount(inMonth)),
+        inlineReading(dayCount(inMonth), `in ${monthWord(today)}`),
         section('Today', rows(TIME.options.map((group) => row(el('span', {}, group), [],
-          pressed('Done', groups.includes(group), () => toggleGroup(group, today), `${group}: done`))))),
-        ...(groups.length && people.length ? [section('With (optional)', el('div', { className: 'chips', role: 'group', 'aria-label': 'With' },
-          ...people.map(({ id, name }) => pressed(name, Boolean(days.get(today)?.ids.includes(id)), () => toggleName(id, today)))))] : []),
+          doneToggle(pressed('Done', groups.includes(group), () => toggleGroup(group, today), `${group}: done`)))))),
+        ...(groups.length && people.length ? [el('section', { className: 'card' }, el('h2', {}, 'With (optional)'),
+          el('div', { className: 'chips', role: 'group', 'aria-label': 'With' },
+            ...people.map(({ id, name }) => pressed(name, Boolean(days.get(today)?.ids.includes(id)), () => toggleName(id, today)))))] : []),
         section('This week', weekGrid(readings, today), small('Filled: time together.')),
         month);
       if (focused) element.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
@@ -243,26 +250,29 @@ function timeView({ monthCalendar }, refresh) {
   };
 }
 
-function groupBlocks(records, today, optionTable) {
+function groupBlocks(records, today) {
   const readings = readingsOf(records, TIME.id, today);
   const hasGroup = (group) => (date) => Boolean(readings.get(date)?.includes(group));
+  const daysWith = (group) => new Map([...readings].filter(([, groups]) => groups.includes(group)));
   const usual = (group) => {
     const weekdays = usualWeekdays(readings, today, hasGroup(group));
-    if (!weekdays) return 'After 4 weeks of readings';
-    return weekdaysText(weekdays) || 'No usual days';
+    if (!weekdays) return [group, '', 'After 4 weeks of readings'];
+    const perWeek = Math.round(daysPerWeek(daysWith(group), today) ?? 0);
+    const often = weekdays.map((day) => WEEKDAYS[day]).join(', ');
+    return [group, perWeek ? `${dayCount(perWeek)} a week` : 'Under 1 day a week', often ? `Most often ${often}` : 'No usual weekday'];
   };
   const last = (group) => {
-    const date = lastDate(new Map([...readings].filter(([, groups]) => groups.includes(group))));
-    return date ? dayLabel(date, today) : 'Not yet';
+    const date = lastDate(daysWith(group));
+    return date ? nearLabel(date, today) : 'Not yet';
   };
   return [
-    section('Days by group', optionTable(TIME, readings, today)),
-    section('Usual days', factList(TIME.options.map((group) => [group, usual(group)]))),
-    section('Last seen, by group', factList(TIME.options.map((group) => [group, last(group)]))),
+    section('Days by group', monthCountsTable(TIME, readings, today)),
+    section('Usual days', facts(TIME.options.map(usual))),
+    section('Last seen, by group', facts(TIME.options.map((group) => [group, last(group)]))),
   ];
 }
 
-function patternsView({ optionTable }) {
+function patternsView() {
   const element = el('div', {});
   return {
     element,
@@ -272,23 +282,23 @@ function patternsView({ optionTable }) {
       const people = personList(records);
       const seen = (id) => {
         const date = lastSeen(records, id, today);
-        return date ? dayLabel(date, today) : 'Not yet';
+        return date ? nearLabel(date, today) : 'Not yet';
       };
       element.replaceChildren(
-        ...(on.includes(TIME) ? groupBlocks(records, today, optionTable) : [offNote(TIME_OFF)]),
+        ...(on.includes(TIME) ? groupBlocks(records, today) : [offNote(TIME_OFF)]),
         section('Last seen, by person', people.length
-          ? factList(people.map(({ id, name }) => [name, seen(id)])) : note('No people yet.')));
+          ? facts(people.map(({ id, name }) => [name, seen(id)])) : note('No people yet.')));
     },
   };
 }
 
-// The month calendar and option table are handed in, because trackerpage.js imports this module.
+// The month calendar is handed in, because trackerpage.js imports this module.
 export const peoplePages = (shared) => ({
   load,
   pages: [
     { path: '', label: 'People', view: (refresh) => guarded(listView(refresh), ALL_OFF) },
     { path: 'time', label: 'Time', view: (refresh) => guarded(timeView(shared, refresh), ALL_OFF) },
-    { path: 'patterns', label: 'Patterns', view: () => guarded(patternsView(shared), ALL_OFF) },
+    { path: 'patterns', label: 'Patterns', view: () => guarded(patternsView(), ALL_OFF) },
     { path: 'person', backPath: '', itemView: (itemId, refresh) => guarded(personView(itemId, refresh), ALL_OFF) },
   ],
 });

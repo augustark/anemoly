@@ -3,6 +3,7 @@ import { localDate, shiftDay, dayLabel, dateLabel } from './trackers.js';
 import { addMonths, daysUntil, dayAndMonth, monthName, monthStart } from './due.js';
 import { niceTicks } from './charts.js';
 import { usualBands, averageRuns } from './daily.js';
+import { readingsOf, usualValue, optionCounts } from './facts.js';
 import { WEEKDAYS, weekOrder, weekdayOf, startOfWeek } from './workout.js';
 import { lengthText, clockTime } from './sleep.js';
 import { sleepDays } from './facts.js';
@@ -11,7 +12,7 @@ import { planAddNote, NOTE_TEXT_LIMIT } from './notes.js';
 import { act } from './noterow.js';
 import { entriesWithHabits } from './habitactions.js';
 import { getSettings } from './store.js';
-import { el, button, note, withUnits, field, say } from './ui.js';
+import { el, button, note, withUnits, field, say, table } from './ui.js';
 import { openSheet } from './sheet.js';
 import { dateSheet, timeSheet, timeText } from './pickers.js';
 
@@ -20,6 +21,7 @@ const FULL_WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', '
 const WEEKS_SHOWN = 4;
 const OLDEST_STRENGTH = 0.6;
 const NIGHTS_COMPARED = 14;
+const MOST_SWITCH_CHOICES = 4;
 
 export const svg = (tag, attributes = {}, ...children) => {
   const node = document.createElementNS(SVG, tag);
@@ -50,6 +52,43 @@ export const actions = (...buttons) => el('div', { className: 'actions' }, ...bu
 
 export const mainButton = (text, onclick, properties = {}) => button(text, onclick, { className: 'main', ...properties });
 
+// Flat rows: [name, value, detail].
+export function facts(items, { hasSmallUnits = false } = {}) {
+  const list = entryRows(items.map(([name, value = '', detail]) => ({ name, value, detail, isWords: !hasSmallUnits })));
+  list.classList.add('facts');
+  return list;
+}
+
+// The large reading with what it counts beside it.
+export const inlineReading = (value, detail) => el('p', { className: 'reading' }, ...withUnits(value), ' ', el('small', {}, detail));
+
+export const pageLink = (text, href) => el('a', { className: 'row-link', href }, el('span', {}, text), icon('right'));
+
+export function foldRow(title, ...children) {
+  const node = el('details', { className: 'row-fold' }, el('summary', {}, el('span', {}, title), icon('down')), ...children);
+  node.dataset.fold = title;
+  return node;
+}
+
+// The check shows while the button is pressed.
+export function doneToggle(node) {
+  node.classList.add('done-toggle');
+  node.prepend(icon('check'));
+  return node;
+}
+
+// Sits beside the page title. trackerpage.js empties it for each page.
+export const titleAction = (node) => document.getElementById('tracker-actions').replaceChildren(node);
+
+export const olderStrength = (week, weeks) => OLDEST_STRENGTH + (1 - OLDEST_STRENGTH) * (week / (weeks - 1));
+
+// This month and last by option, in a card.
+export function monthCountsTable(tracker, readings, today, counts = optionCounts(tracker, readings, today)) {
+  return el('div', { className: 'card' }, table(
+    ['', monthWord(today), monthWord(addMonths(monthStart(today), -1))],
+    counts.map(({ option, thisMonth, lastMonth }) => [option, thisMonth, lastMonth]), 'month-counts'));
+}
+
 // The latest reading, large, with its name above and what it says below.
 export const latestReading = (label, value, ...lines) => [
   el('p', { className: 'muted reading-label' }, label),
@@ -69,14 +108,18 @@ export function wasChip(was) {
   return chip;
 }
 
-// items: { key, name, detail?, note?, value, was?, onOpen?, label? }. The whole row opens it.
+// items: { key, name, detail?, note?, value, was?, onOpen?, label?, onward?, isWords?, isQuiet? }. The whole row opens it.
+// isWords keeps a unit as large as its number. isQuiet is a value that isn't a reading.
 export function entryRows(items) {
-  return el('ul', { className: 'entry-rows' }, ...items.map(({ key, name, detail, note: remark, value, was, onOpen, label }) => el('li', {},
+  return el('ul', { className: 'entry-rows' }, ...items.map(({ key, name, detail, note: remark, value, was, onOpen, label, onward, isWords, isQuiet }) => el('li', {},
     el('div', { className: 'what' },
       onOpen ? button(name, onOpen, { className: 'open-row', 'data-key': key ?? name, ...(label && { 'aria-label': label }) })
         : el('span', {}, name),
-      ...[detail, remark].filter(Boolean).map((line) => el('span', { className: 'detail' }, line))),
-    el('span', { className: 'reading-value' }, el('strong', { className: 'value' }, ...withUnits(value)), ...(was ? [wasChip(was)] : [])))));
+      ...(detail ? [el('span', { className: 'detail' }, detail)] : []),
+      ...(remark ? [el('span', { className: 'detail remark' }, icon('note'), el('span', {}, remark))] : [])),
+    onward ? icon('right', 'icon onward')
+      : el('span', { className: 'reading-value' }, el(isQuiet ? 'span' : 'strong', { className: isQuiet ? 'muted' : 'value' }, ...(isWords ? [value] : withUnits(value))),
+        ...(was ? [wasChip(was)] : [])))));
 }
 
 const weekName = (start, today) => {
@@ -100,8 +143,8 @@ export function weeklyCycle({ statement, values, words, peak, caption }) {
   const highest = Math.max(...values);
   const columns = el('div', { className: 'columns', role: 'img', 'aria-label': `${statement} ${weekOrder()
     .map((day) => `${WEEKDAYS[day]} ${words(values[day])}`).join(', ')}` },
-  ...weekOrder().map((day) => el('span', { className: day === peak ? 'peak' : '' },
-    el('small', {}, day === peak ? words(values[day]) : ''),
+  ...weekOrder().map((day) => el('span', { className: values[day] === values[peak] ? 'peak' : '' },
+    el('small', {}, values[day] === values[peak] ? words(values[day]) : ''),
     el('i', { style: `height: ${highest ? (values[day] / highest) * 6 : 0}rem` }),
     WEEKDAYS[day])));
   return [el('p', {}, statement), columns, small(caption)];
@@ -114,7 +157,7 @@ export function fourWeeks(today, stateOn, { label, caption, side = '' }) {
   const first = shiftDay(startOfWeek(today), -7 * (WEEKS_SHOWN - 1));
   const rows = Array.from({ length: WEEKS_SHOWN }, (_, week) => {
     const start = shiftDay(first, 7 * week);
-    const strength = OLDEST_STRENGTH + (1 - OLDEST_STRENGTH) * (week / (WEEKS_SHOWN - 1));
+    const strength = olderStrength(week, WEEKS_SHOWN);
     const cells = Array.from({ length: 7 }, (_, day) => {
       const date = shiftDay(start, day);
       const state = date > today ? false : stateOn(date);
@@ -325,8 +368,16 @@ export function nightsBeside(records, today, { marked, what, usual }) {
     usual ? ` Blue line: your usual, ${lengthText(usual)}.` : ''} Dot: ${what} the day before.`));
 }
 
+export const choiceRow = (label, tabs) => el('div',
+  { className: tabs.length > MOST_SWITCH_CHOICES ? 'chips' : 'switch', role: 'group', 'aria-label': label }, ...tabs);
+
 // choices: [{ name, marked: Set of dates, what }]. A switch picks one when there is more than one.
-export function comparedWithSleep(records, today, choices, usual) {
+const usualNight = (records, today) => {
+  const hours = usualValue(readingsOf(records, 'sleep', today), today);
+  return hours === null ? null : Math.round(hours * 60);
+};
+
+export function comparedWithSleep(records, today, choices, usual = usualNight(records, today)) {
   const panel = el('div', {});
   const tabs = choices.map(({ name }, index) => button(name, () => show(index)));
   function show(chosen) {
@@ -335,7 +386,7 @@ export function comparedWithSleep(records, today, choices, usual) {
   }
   show(0);
   return [
-    ...(tabs.length > 1 ? [el('div', { className: 'switch', role: 'group', 'aria-label': 'Tracker to compare' }, ...tabs)] : []),
+    ...(tabs.length > 1 ? [choiceRow('Tracker to compare', tabs)] : []),
     panel,
   ];
 }
